@@ -2,6 +2,9 @@
 
 mod text;
 
+#[cfg(target_family = "wasm")]
+mod browser;
+
 #[cfg(feature = "locale-icu")]
 mod formatting;
 #[cfg(feature = "locale-icu")]
@@ -254,11 +257,15 @@ pub struct LocaleGlobal {
     catalogues: Catalogues,
     selected: usize,
     mode: LocaleMode,
+    #[cfg(target_family = "wasm")]
+    browser: Option<browser::LanguageChanges>,
 }
 
 impl Global for LocaleGlobal {}
 
 /// Installs catalogues and resolves the startup preference before the first render.
+///
+/// On Web, browser language changes re-detect the locale in System mode.
 ///
 /// # Errors
 ///
@@ -267,10 +274,14 @@ pub fn install(cx: &mut App, catalogues: Catalogues, mode: LocaleMode) -> Result
     let selected = resolve(&catalogues, &mode)?;
 
     sync_kit(&catalogues.entries[selected].locale);
+    #[cfg(target_family = "wasm")]
+    let browser = browser::LanguageChanges::listen(cx);
     cx.set_global(LocaleGlobal {
         catalogues,
         selected,
         mode,
+        #[cfg(target_family = "wasm")]
+        browser,
     });
     cx.refresh_windows();
 
