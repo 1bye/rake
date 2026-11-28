@@ -172,6 +172,12 @@ crate-type = ["cdylib"]
 required-features = ["gpui"]
 
 [[example]]
+name = "web-locale"
+path = "examples/web_locale.rs"
+crate-type = ["cdylib"]
+required-features = ["locale"]
+
+[[example]]
 name = "secrets-probe"
 path = "examples/secrets_probe.rs"
 required-features = ["gpui"]
