@@ -19,6 +19,39 @@ pub struct View(Element);
 
 pub use layout::{Layout, LayoutKind};
 
+/// Backend-neutral classification of a parsed element tag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ElementKind {
+    /// A layout container; semantic landmarks carry their GPUI role name while present.
+    Container(Option<&'static str>),
+    /// A composed paragraph.
+    Paragraph,
+    /// A link.
+    Link,
+    /// A heading with its one-based level.
+    Heading(u8),
+    /// A list container.
+    List,
+    /// A list item.
+    ListItem,
+    /// A button.
+    Button,
+    /// An image leaf.
+    Image,
+    /// An SVG leaf.
+    Svg,
+    /// A horizontal rule leaf.
+    Rule,
+    /// A retained backend view entity.
+    Entity,
+    /// A typed Rust component.
+    Component,
+    /// An inline text-formatting tag.
+    Inline,
+    /// A tag the shared grammar does not know.
+    Unsupported,
+}
+
 impl View {
     /// Resolves reactive markup values using the named application context.
     pub fn use_reactive_context(&mut self, context: &Ident) {
@@ -217,6 +250,17 @@ impl View {
         )
     }
 
+    /// Validates one literal class expression with the shared utility grammar.
+    ///
+    /// Backend lowerings use this for syntax validation and then decide which
+    /// validated utilities their style system can represent.
+    ///
+    /// # Errors
+    /// Returns the same utility syntax errors as the GPUI lowering.
+    pub fn validate_class_literal(value: &Expr) -> syn::Result<()> {
+        class_methods(value, &quote!(::rake), None).map(|_| ())
+    }
+
     /// Whether the invocation starts with a reactive context before the root.
     pub fn has_context_prefix(&self) -> bool {
         self.0.reactive_context.is_some()
@@ -290,7 +334,11 @@ pub enum AttributeValue {
 }
 
 impl Attribute {
-    fn expression(&self) -> syn::Result<&Expr> {
+    /// Borrows a Rust expression attribute value, rejecting nested markup properties.
+    ///
+    /// # Errors
+    /// Returns an error when the value is markup rather than a Rust expression.
+    pub fn expression(&self) -> syn::Result<&Expr> {
         match &self.value {
             AttributeValue::Expression(value) => Ok(value),
             AttributeValue::Markup(_) => Err(syn::Error::new(
@@ -1068,6 +1116,46 @@ impl View {
 }
 
 impl Element {
+    /// Returns the backend-neutral tag classification.
+    pub fn kind(&self) -> ElementKind {
+        match self.resolved {
+            Tag::Container(role) => ElementKind::Container(role),
+            Tag::Paragraph => ElementKind::Paragraph,
+            Tag::Link => ElementKind::Link,
+            Tag::Heading(level) => ElementKind::Heading(level),
+            Tag::List => ElementKind::List,
+            Tag::ListItem => ElementKind::ListItem,
+            Tag::Button => ElementKind::Button,
+            Tag::Image => ElementKind::Image,
+            Tag::Svg => ElementKind::Svg,
+            Tag::Rule => ElementKind::Rule,
+            Tag::Entity => ElementKind::Entity,
+            Tag::Component => ElementKind::Component,
+            Tag::Inline => ElementKind::Inline,
+            Tag::Unsupported => ElementKind::Unsupported,
+        }
+    }
+
+    /// Returns the tag spelling shown in diagnostics.
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+
+    /// Whether this element used the self-closing form.
+    pub fn is_self_closing(&self) -> bool {
+        self.self_closing
+    }
+
+    /// Borrows the component defaults expression, when authored.
+    pub fn defaults(&self) -> Option<&Expr> {
+        self.defaults.as_ref()
+    }
+
+    /// Borrows the reactive context identifier written before the root, if any.
+    pub fn reactive_context(&self) -> Option<&Ident> {
+        self.reactive_context.as_ref()
+    }
+
     /// Whether this element starts an inline text flow.
     pub fn composes_text(&self) -> bool {
         self.resolved.composes_text()
@@ -1181,7 +1269,8 @@ impl Element {
         width && height
     }
 
-    fn attribute(&self, name: &str) -> Option<&Attribute> {
+    /// Finds one named attribute.
+    pub fn attribute(&self, name: &str) -> Option<&Attribute> {
         self.attributes
             .iter()
             .find(|attribute| attribute.name == name)
