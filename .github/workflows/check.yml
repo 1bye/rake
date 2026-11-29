@@ -507,9 +507,9 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Build and lint zgx backend
         run: |
-          cargo build --manifest-path crates/rake-zgx/Cargo.toml -p rake-zgx -p rake-zgx-hello --locked
-          cargo clippy --manifest-path crates/rake-zgx/Cargo.toml -p rake-zgx -p rake-zgx-hello --all-targets --locked -- -D warnings
-          cargo test --manifest-path crates/rake-zgx/Cargo.toml -p rake-zgx --locked
+          cargo build --manifest-path crates/rake-zgx/Cargo.toml -p rake-zgx-macros -p rake-zgx -p rake-zgx-hello --locked
+          cargo clippy --manifest-path crates/rake-zgx/Cargo.toml -p rake-zgx-macros -p rake-zgx -p rake-zgx-hello --all-targets --locked -- -D warnings
+          cargo test --manifest-path crates/rake-zgx/Cargo.toml -p rake-zgx-macros -p rake-zgx --locked
       - run: cargo clippy -p rake-app --features native-components --all-targets --locked -- -D warnings
       - run: cargo clippy -p rake-native --features native-tests --all-targets --locked -- -D warnings
       - run: cargo test -p rake-native --doc --locked
