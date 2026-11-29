@@ -120,8 +120,9 @@ its owning conditional/keyed scope is removed. `on:click` accepts a zero-argumen
 handler or a one-argument handler receiving zgx `Modifiers`. `on:event` and the
 supported `on:key-down`, `on:key-up`, `on:pointer-down`, `on:pointer-up`,
 `on:pointer-move`, `on:pointer-enter`, `on:pointer-leave`, `on:pointer-cancel`,
-`on:focus`, `on:blur`, and `on:input` names accept a zero-argument handler or a
-one-argument handler receiving `&mut zgx::input::EventContext`. GPUI's
+`on:focus`, and `on:blur` names accept a zero-argument handler or a
+one-argument handler receiving `&mut zgx::input::EventContext`. `on:input` (or
+`on:text`) listens for zgx `Text` and `ImeCommit` events. GPUI's
 three-argument `(event, window, app)` handlers are intentionally rejected.
 
 Conditionals use zgx's retained regions. An `if` without `else` lowers to
@@ -155,10 +156,19 @@ macro spans are available. Unsupported constructs are compile errors rather
 than silent mis-lowerings. In particular this phase rejects retained GPUI
 `<view>` entities, images, SVGs, horizontal rules, links and inline rich-text
 formatting, conditional/variant classes, theme-token classes, dynamic class
-selectors, interaction variants, percentage spacing other than width/height,
-scroll utilities, shadows, GPUI focus/scroll handles and actions, tooltips,
+selectors, interaction variants, scroll utilities, shadows, GPUI focus/scroll handles and actions, tooltips,
 drag/drop, keyed-loop patterns other than one identifier, guarded match arms,
-and multi-sibling conditional or loop bodies.
+and multi-sibling conditional or loop bodies. Landmark containers whose GPUI
+role has no zgx equivalent (`main`, `nav`, `header`, `footer` and `aside`) are
+also rejected rather than approximated.
+
+One ownership boundary remains explicit follow-up work: zgx conditional and
+keyed builders are repeatable `FnMut` constructors. Rows can use their item
+values naturally, but movable captures placed inside reactive or event closures
+in those repeatable constructors currently produce Rust ownership errors rather
+than the lowering's clearer macro diagnostic. Cloning such captures once before
+`view!` is sufficient for ordinary non-repeating trees; the capture hoisting
+needed inside repeatable branches is not complete in this phase.
 
 The initial utility mapping covers flex direction/wrap, alignment and
 justification, growth and shrinkage, pixel/rem sizing and spacing, fractional
@@ -199,6 +209,8 @@ needs GPUI and zgx in the same resolution.
 
 - Reactive theme-token classes, dynamic class selectors and interaction variants
   in the zgx `view!` lowering. Static literal classes are implemented first.
+- Capture hoisting for movable values used by event/reactive closures inside
+  repeatable conditional and keyed branch constructors.
 - Theme and widget parity. zgx examples currently style with backend-native
   primitives rather than Rake theme tokens.
 - Menus and shortcuts. Command presentation data is reusable, but zgx menu and
