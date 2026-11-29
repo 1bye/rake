@@ -73,6 +73,8 @@ fn lower_element(element: &Element, rake: &TokenStream) -> syn::Result<TokenStre
         }
     };
 
+    view = attributes(element, view, rake, false)?;
+
     if !element.children.is_empty() {
         let children = element
             .children
@@ -82,7 +84,7 @@ fn lower_element(element: &Element, rake: &TokenStream) -> syn::Result<TokenStre
         view.extend(quote!(#(.child(#children))*));
     }
 
-    attributes(element, view, rake, false)
+    Ok(view)
 }
 
 fn text_element(element: &Element, rake: &TokenStream) -> syn::Result<TokenStream> {
@@ -746,7 +748,7 @@ mod tests {
     fn container_button_and_class_expansion_snapshot() {
         assert_eq!(
             expansion(r#"<div class="flex-col gap-2"><button>"Save"</button></div>"#),
-            r#"{ use :: rake_zgx :: zgx :: style :: Styled as _ ; :: rake_zgx :: zgx :: compose :: div () . child (:: rake_zgx :: zgx :: compose :: button () . child (:: rake_zgx :: zgx :: compose :: text ("Save"))) . flex_col () . gap (8f32) }"#
+            r#"{ use :: rake_zgx :: zgx :: style :: Styled as _ ; :: rake_zgx :: zgx :: compose :: div () . flex_col () . gap (8f32) . child (:: rake_zgx :: zgx :: compose :: button () . child (:: rake_zgx :: zgx :: compose :: text ("Save"))) }"#
         );
     }
 
