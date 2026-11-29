@@ -1,0 +1,11 @@
+[package]
+name = "rake-zgx-hello"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+publish = false
+workspace = "../../crates/rake-zgx"
+
+[dependencies]
+rake-core = { version = "=0.1.0-alpha.7", path = "../../crates/rake-core" }
+rake-zgx = { version = "=0.1.0-alpha.7", path = "../../crates/rake-zgx" }
