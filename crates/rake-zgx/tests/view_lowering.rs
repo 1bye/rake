@@ -1,12 +1,14 @@
-use rake_zgx::{ZgxComponent, view};
 use rake_zgx::zgx::{compose::View, scene::NodeKind, widgets::Ui};
+use rake_zgx::{ZgxComponent, view};
 
 #[test]
 fn signal_text_updates_after_mount() {
     let mut ui = Ui::new(300., 200.);
     let message = ui.signal(String::from("before"));
     let shown = message.clone();
-    let handle = ui.mount(view!(<div id="root">{shown.get()}</div>));
+    let handle = ui.mount(view!(
+        <div id="root">{shown.get()}</div>
+    ));
 
     ui.prepare_frame();
     assert_eq!(text_of_first_child(&ui, handle.node()), "before");
@@ -73,7 +75,11 @@ fn containers_buttons_conditionals_styles_and_components_compile() {
                     aria-label="Increment"
                     disabled={false}
                     class="rounded border border-[#ffffff] px-2 py-1 cursor-pointer"
-                    on:click={move || { clicked.update(|count| *count += 1); }}
+                    on:click={
+                        move || {
+                            clicked.update(|count| *count += 1);
+                        }
+                    }
                 >
                     "Increment"
                 </button>
@@ -103,8 +109,12 @@ fn match_patterns_bind_values_in_rebuilt_branches() {
     let handle = ui.mount(view!(
         <div>
             match mode_in_view.get() {
-                Mode::Ready => { <p>"Ready"</p> }
-                Mode::Named(name) => { <p>{name}</p> }
+                Mode::Ready => {
+                    <p>"Ready"</p>
+                }
+                Mode::Named(name) => {
+                    <p>{name}</p>
+                }
             }
         </div>
     ));

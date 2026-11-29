@@ -146,42 +146,47 @@ impl ZgxRouteMount<Destination> for StatusMount {
                     <button
                         aria-label="Fetch HTTP status"
                         disabled={fetching.get()}
-                        on:click={move || {
-                            let work = scope
-                                .spawn("Fetch HTTP status", fetch(services.http(), store.clone()));
-                            let task = match work {
-                                Ok(task) => task,
-                                Err(error) => {
-                                    status.set(error.to_string());
-                                    return;
-                                }
-                            };
-
-                            busy.set(true);
-                            status.set("Fetching…".into());
-                            let (status, busy, store, collector) = (
-                                status.clone(),
-                                busy.clone(),
-                                store.clone(),
-                                services.diagnostics(),
-                            );
-                            let tasks = tasks.clone();
-
-                            tasks.spawn(async move {
-                                let message = match task.wait().await {
-                                    Ok(TaskState::Completed) => {
-                                        match store.get(LAST_STATUS_KEY).await {
-                                            Ok(Some(code)) => format!(
-                                                "HTTP {code} · {} HTTP diagnostic records",
-                                                collector.snapshot().records.len()
-                                            ),
-                                            Ok(None) => {
-                                                "The completed request has no stored status.".into()
-                                            }
-                                            Err(error) => error.to_string(),
-                                        }
+                        on:click={
+                            move || {
+                                let work = scope.spawn(
+                                    "Fetch HTTP status",
+                                    fetch(services.http(), store.clone())
+                                );
+                                let task = match work {
+                                    Ok(task) => task,
+                                    Err(error) => {
+                                        status.set(error.to_string());
+                                        return;
                                     }
-                                    Ok(TaskState::Failed(error)) | Err(error) => error.to_string(),
+                                };
+
+                                busy.set(true);
+                                status.set("Fetching…".into());
+                                let (status, busy, store, collector) = (
+                                    status.clone(),
+                                    busy.clone(),
+                                    store.clone(),
+                                    services.diagnostics(),
+                                );
+                                let tasks = tasks.clone();
+
+                                tasks.spawn(async move {
+                                    let message = match task.wait().await {
+                                        Ok(TaskState::Completed) => {
+                                            match store.get(LAST_STATUS_KEY).await {
+                                                Ok(Some(code)) => format!(
+                                                    "HTTP {code} · {} HTTP diagnostic records",
+                                                    collector.snapshot().records.len()
+                                                ),
+                                                Ok(None) => {
+                                                    "The completed request has no stored status."
+                                                        .into()
+                                                }
+                                                Err(error) => error.to_string(),
+                                            }
+                                        }
+                                        Ok(TaskState::Failed(error)) | Err(error) =>
+                                            error.to_string(),
                                     Ok(state) => format!("Request ended ({state:?})"),
                                 };
                                 status.set(message);
