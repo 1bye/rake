@@ -83,6 +83,91 @@ No GPUI behavior or public GPUI API changed.
 | Menus and shortcuts | Command schemas, presentation data and dispatch are reusable. zgx menu projection, action registration and key binding validation are not implemented. |
 | Theme, widgets and `view!` | zgx views use backend-native primitives. GPUI theme tokens, widgets, event contexts, style presets and generated `view!` builders remain in the GPUI/backend-specific crates. |
 
+
+## `view!` lowering
+
+Phase 2 adds a zgx lowering without changing the meaning of `rake::view!` for
+GPUI applications. Both macros parse the same `rake-view-syntax` tree. The tree
+exposes backend-neutral element kinds, attributes, control-flow nodes, source
+spans and layout ranges; the existing GPUI lowering remains the only lowering
+used by `rake::view!`. Literal utility syntax is validated by the shared class
+validator, after which each backend lowers the utilities it supports.
+
+Backend selection is lexical, not feature-based: zgx applications call
+`rake_zgx::view!`. That macro is owned by the zgx workspace and expands only to
+`zgx::compose::View` construction. Enabling or depending on `rake-zgx` never
+changes `rake::view!`, and no feature unification can flip a GPUI application
+to zgx output.
+
+`rake_zgx::view!` evaluates element construction once when the Rust expression
+runs; zgx mounts and retains the described nodes later. The following inputs
+are captured once in authored order: element kinds, literal text, static class
+and `style` transformations, ids and roles, component properties, and event
+handler values. Positions whose zgx API is reactive follow the signals they
+read:
+
+- expression text children become zgx bound text;
+- button `disabled` and accessible labels become reactive zgx bindings;
+- conditional selectors and match scrutinees are evaluated by zgx effects;
+- keyed list iterators are re-evaluated by the list's zgx effect.
+
+Those reactive closures must own `'static` data, normally by cloning zgx
+signals before the `view!` invocation. zgx does not clone arbitrary application
+values for the macro.
+
+Event handlers are retained with the zgx node and are dropped when the node or
+its owning conditional/keyed scope is removed. `on:click` accepts a zero-argument
+handler or a one-argument handler receiving zgx `Modifiers`. `on:event` and the
+supported `on:key-down`, `on:key-up`, `on:pointer-down`, `on:pointer-up`,
+`on:pointer-move`, `on:pointer-enter`, `on:pointer-leave`, `on:pointer-cancel`,
+`on:focus`, `on:blur`, and `on:input` names accept a zero-argument handler or a
+one-argument handler receiving `&mut zgx::input::EventContext`. GPUI's
+three-argument `(event, window, app)` handlers are intentionally rejected.
+
+Conditionals use zgx's retained regions. An `if` without `else` lowers to
+`child_when`; two-way `if` and `match` lower to `switch(...).contents()`. Each
+branch must contain exactly one element, text node, or expression; write an
+explicit container for multiple siblings rather than letting the macro guess a
+layout direction. Match selectors must be `Clone + PartialEq + 'static`, as zgx
+requires. Guards are unsupported in this phase because they are not part of
+zgx's selector equality and could otherwise go stale.
+
+A `for` loop lowers to zgx `keyed`. Phase 2 supports one element root per row
+and a simple identifier pattern such as `for row in rows.get()`. The row root's
+explicit `id` expression is the reconciliation key; it is never derived from
+position. It must be `Clone + Eq + Hash + 'static`, and items must be owned
+`'static` values. The macro keys rows by evaluating the iterator in the keyed
+effect, keeps the current item values in effect-local storage, and constructs
+only rows zgx reports as new. Reordering therefore preserves each row's zgx
+node, local state, subscriptions and event bindings. Duplicate keys panic in
+zgx, as they do upstream. zgx's keyed region is itself a column layout box;
+this is an upstream structural difference from GPUI's direct sibling expansion
+and is documented rather than hidden.
+
+Uppercase components construct the typed Rust struct as in the shared grammar
+and then call `rake_zgx::ZgxComponent::into_view`. Paired tags supply
+`children: Vec<zgx::compose::View>`; markup-valued properties evaluate to one
+`View`. Components can use `zgx::compose::component` internally when they need
+a mount context. Properties and defaults are captured once.
+
+All macro-generated nodes and errors use the authored token spans where proc
+macro spans are available. Unsupported constructs are compile errors rather
+than silent mis-lowerings. In particular this phase rejects retained GPUI
+`<view>` entities, images, SVGs, horizontal rules, links and inline rich-text
+formatting, conditional/variant classes, theme-token classes, dynamic class
+selectors, interaction variants, percentage spacing other than width/height,
+scroll utilities, shadows, GPUI focus/scroll handles and actions, tooltips,
+drag/drop, keyed-loop patterns other than one identifier, guarded match arms,
+and multi-sibling conditional or loop bodies.
+
+The initial utility mapping covers flex direction/wrap, alignment and
+justification, growth and shrinkage, pixel/rem sizing and spacing, fractional
+width/height, full sizes, overflow hidden, positioning, padding, margins, gaps,
+border widths and literal colors, radius, opacity, font weight/size/family,
+text alignment/wrapping, cursors, and visibility. `rem` is lowered at the
+common 16 px root size because zgx 0.1.3 style setters accept logical points;
+theme-dependent rem sizing remains follow-up work.
+
 ## Follow-on risks and effort
 
 - **Small:** keep the backend dependency graphs enforced in CI, preserve facade
@@ -112,9 +197,8 @@ needs GPUI and zgx in the same resolution.
 
 ## Remaining gaps
 
-- `view!` lowering for zgx. This needs mount-time construction rules,
-  signal-aware text/styles, explicit capture/re-evaluation semantics, keyed
-  reconciliation and stable authored source spans.
+- Reactive theme-token classes, dynamic class selectors and interaction variants
+  in the zgx `view!` lowering. Static literal classes are implemented first.
 - Theme and widget parity. zgx examples currently style with backend-native
   primitives rather than Rake theme tokens.
 - Menus and shortcuts. Command presentation data is reusable, but zgx menu and
