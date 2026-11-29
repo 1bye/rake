@@ -620,8 +620,8 @@ jobs:
       - name: Install spacing tools
         if: steps.spacing-tools.outputs.cache-hit != 'true'
         run: |
-          cargo +nightly-2026-08-20 install --locked cargo-dylint --version 6.3.2
-          cargo +nightly-2026-08-20 install --locked dylint-link --version 6.3.2
+          cargo +nightly-2026-08-20 install --locked --force cargo-dylint --version 6.3.2
+          cargo +nightly-2026-08-20 install --locked --force dylint-link --version 6.3.2
       - name: Verify spacing tools
         run: |
           cargo +nightly-2026-08-20 dylint --version
@@ -677,8 +677,8 @@ jobs:
       - name: Install spacing tools
         if: steps.spacing-tools.outputs.cache-hit != 'true'
         run: |
-          cargo +nightly-2026-08-20 install --locked cargo-dylint --version 6.3.2
-          cargo +nightly-2026-08-20 install --locked dylint-link --version 6.3.2
+          cargo +nightly-2026-08-20 install --locked --force cargo-dylint --version 6.3.2
+          cargo +nightly-2026-08-20 install --locked --force dylint-link --version 6.3.2
       - name: Verify spacing tools
         run: |
           cargo +nightly-2026-08-20 dylint --version
