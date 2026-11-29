@@ -334,6 +334,11 @@ pub enum AttributeValue {
 }
 
 impl Attribute {
+    /// Borrows the typed action path written in `on:action={...}` syntax, if any.
+    pub fn action(&self) -> Option<&syn::Path> {
+        self.action.as_ref()
+    }
+
     /// Borrows a Rust expression attribute value, rejecting nested markup properties.
     ///
     /// # Errors
@@ -1134,6 +1139,11 @@ impl Element {
             Tag::Inline => ElementKind::Inline,
             Tag::Unsupported => ElementKind::Unsupported,
         }
+    }
+
+    /// Borrows the authored Rust-style tag path.
+    pub fn tag_path(&self) -> &syn::Path {
+        &self.tag
     }
 
     /// Returns the tag spelling shown in diagnostics.
