@@ -261,6 +261,61 @@ impl View {
         class_methods(value, &quote!(::rake), None).map(|_| ())
     }
 
+    /// Reports syntax recovered inside otherwise parseable markup.
+    ///
+    /// Backend lowerings call this before codegen so malformed attributes and
+    /// nested markup never lower partially.
+    ///
+    /// # Errors
+    /// Returns every recovered parse error, combined in source order.
+    pub fn validate_recovered(&self) -> syn::Result<()> {
+        fn element_errors(element: &Element, errors: &mut Option<syn::Error>) {
+            for error in &element.parse_errors {
+                if let Some(errors) = errors {
+                    errors.combine(error.clone());
+                } else {
+                    *errors = Some(error.clone());
+                }
+            }
+
+            for node in &element.children {
+                node_errors(node, errors);
+            }
+        }
+
+        fn node_errors(node: &Node, errors: &mut Option<syn::Error>) {
+            match node {
+                Node::Element(element) => element_errors(element, errors),
+                Node::If {
+                    then_nodes,
+                    else_nodes,
+                    ..
+                } => {
+                    for node in then_nodes.iter().chain(else_nodes) {
+                        node_errors(node, errors);
+                    }
+                }
+                Node::Match { arms, .. } => {
+                    for arm in arms {
+                        for node in &arm.children {
+                            node_errors(node, errors);
+                        }
+                    }
+                }
+                Node::For { children, .. } => {
+                    for node in children {
+                        node_errors(node, errors);
+                    }
+                }
+                Node::Text(_) | Node::Expression(_) => {}
+            }
+        }
+
+        let mut errors = None;
+        element_errors(&self.0, &mut errors);
+        errors.map_or(Ok(()), Err)
+    }
+
     /// Whether the invocation starts with a reactive context before the root.
     pub fn has_context_prefix(&self) -> bool {
         self.0.reactive_context.is_some()
