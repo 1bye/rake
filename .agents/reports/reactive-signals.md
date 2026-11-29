@@ -481,3 +481,80 @@ check of a single-row update took 28.0 ms with caching and 61.4 ms without it.
 Disabling caching suits rows that normally all change together. The matched
 uncached Rake and GPUI cases still differ by 31% at p50, so the approximately
 10% target remains open. The measurements cover headless CPU work.
+
+## Retained component handles (2026-11-29)
+
+This experiment keeps the signal runtime unchanged and tests the upper bound of
+avoiding the per-redraw keyed-state lookup and unchanged-prop comparison. The
+benchmark-only `Retained` variant mounts an equivalent generated function
+component once, captures its view as a weak handle during setup, and then lets
+the host row own a strong `AnyView`. Subsequent parent redraws reuse that handle
+instead of reaching the mounted component through GPUI keyed element state. Props are
+unchanged in this workload, so skipping the comparison does not change the
+rendered tree. Signal storage, dependency tracking, signal observers, row
+contents, caching policy, and write behavior are unchanged.
+
+The measurements used an Apple M1 Max with 32 GB RAM, macOS 27.2.1 (26B131),
+Rust 1.98.0 (`88d9e12ae`), and gpui-pre 0.3.11. The optimized benchmark binary
+ran headlessly with 10,000 rows and one signal per row. Every row signal was
+incremented in one application update, followed by an explicit parent redraw in
+the next application update. Each phase measured process CPU time for 31 samples
+after five warmups. Six repetitions rotated the variant order
+(`plain signals retained`, `signals retained plain`, `retained plain signals`,
+twice). The tables report the median of each repetition's percentile. Every
+repetition asserted one host render in both phases, the displayed value of all
+10,000 updated rows, stale-write failure after unmount, and zero Rake component,
+signal, observer, subscription, and task counts after disposal.
+
+Commands, once per variant and repetition:
+
+```sh
+cargo bench -p rake-app --locked --features experimental-reactive,view-test-support --bench function_components -- --headless plain bulk-redraw 10000 1
+cargo bench -p rake-app --locked --features experimental-reactive,view-test-support --bench function_components -- --headless signals bulk-redraw 10000 1
+cargo bench -p rake-app --locked --features experimental-reactive,view-test-support --bench function_components -- --headless retained bulk-redraw 10000 1
+```
+
+Bulk update, uncached:
+
+| Implementation | p50 CPU time | p95 CPU time | Allocations per update |
+| --- | ---: | ---: | ---: |
+| Plain GPUI | 46.54 ms | 51.20 ms | 130,052 |
+| Stock Rake function components | 64.31 ms | 66.74 ms | 140,052 |
+| Retained component handles | 56.68 ms | 59.78 ms | 130,052 |
+
+Following parent redraw, uncached:
+
+| Implementation | p50 CPU time | p95 CPU time | Allocations per redraw |
+| --- | ---: | ---: | ---: |
+| Plain GPUI | 48.55 ms | 53.52 ms | 130,044 |
+| Stock Rake function components | 55.23 ms | 57.95 ms | 140,044 |
+| Retained component handles | 49.64 ms | 56.07 ms | 130,044 |
+
+Against plain GPUI, stock Rake was 38.2% slower at bulk p50 and 30.4% slower at
+bulk p95. The retained-handle variant reduced that gap to 21.8% at p50 and
+16.8% at p95. For the following parent redraw, stock Rake was 13.8% slower at
+p50 and 8.3% slower at p95, while retained handles were 2.2%
+slower at p50 and 4.8% slower at p95. Retaining handles removed exactly one
+allocation per row in both phases and reduced stock bulk p50 by 11.9% and stock
+parent-redraw p50 by 10.1%. Individual repetitions were noisy; for example,
+stock bulk p50 ranged from 61.60 ms to 76.14 ms while retained bulk p50 ranged
+from 55.47 ms to 65.13 ms. The allocation counts were exact in every
+repetition.
+
+The result isolates a real keyed lookup/prop comparison cost: the parent redraw
+with retained handles is within the approximately 10% target and its allocation
+count matches plain GPUI. The matched bulk workload still misses the target by
+a wide margin, because signal writes, dependency notification, and the actual
+row renders dominate that phase. Reusing handles is therefore not sufficient
+for the #27 performance gate.
+
+No runtime change is adopted. The benchmark pattern moves component lifetime
+from GPUI's keyed element-state sweep into explicit host-row ownership. That is
+valid in this controlled host because dropping a row drops its strong view
+handle, but the generated component runtime cannot generally bypass keyed
+element-state access under the unchanged GPUI version without changing removal
+semantics or requiring a new parent-owned handle contract. Since the runtime
+was not changed, the adoption-gate tests for changed props, keyed reorder and
+removal, and invalidation through cached ancestors were not applicable. As a
+smoke check, the benchmark-only variant passed the existing parent, leaf, bulk,
+reorder, and cycle disposal assertions at 1,000 rows.

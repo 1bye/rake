@@ -205,11 +205,13 @@ impl Render for Host {
 
                     parent.child(self.plain[id].clone())
                 }
-                Variant::Signals | Variant::Cached => parent.child(SignalAsync {
-                    id: ("async", id).into(),
-                    pending: self.pending,
-                    counters: self.counters.clone(),
-                }),
+                Variant::Signals | Variant::Retained | Variant::Cached => {
+                    parent.child(SignalAsync {
+                        id: ("async", id).into(),
+                        pending: self.pending,
+                        counters: self.counters.clone(),
+                    })
+                }
                 Variant::Raw => parent.child(RawAsync {
                     id,
                     pending: self.pending,
