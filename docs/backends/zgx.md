@@ -75,7 +75,7 @@ No GPUI behavior or public GPUI API changed.
 
 | Capability | Current boundary |
 | --- | --- |
-| Application lifecycle and real windows | `rake-zgx` implements the neutral `WindowHost` open/close/activate contract and forwards close, visibility and committed quit decisions. Window-state persistence and standalone unmanaged windows remain GPUI-side follow-up work. |
+| Application lifecycle and real windows | `rake-zgx` implements the neutral `WindowHost` open/close/activate contract and forwards close, attach/detach visibility and committed quit decisions. zgx 0.1.3 does not expose a reactive minimize/occlusion signal, so continuous host visibility, window-state persistence and standalone unmanaged windows remain follow-up work. |
 | Routed presentation | `ZgxRouteMount` implements the shared prepare/mount lifecycle with owned prepared data, stable entry identity and a disposable mount handle. GPUI's `RouteViews`/`Page` path is unchanged. |
 | Tasks and async view state | Rake managed tasks run on the backend-owned local executor. zgx examples update signals explicitly; there is not yet a zgx equivalent of GPUI's `RuntimeContext::action`/loading view binding. |
 | Inspection and devtools | Diagnostics, IPC and wire snapshots are reused from core. zgx has no element capture, geometry/focus picking, style editing or source attribution provider yet. |
@@ -123,7 +123,8 @@ needs GPUI and zgx in the same resolution.
   focus/picking operations and unsupported-operation reporting.
 - Development reload reattachment. Checkpoint capture/restore is in core, but
   zgx must coordinate quiescence, provisional restored mounts and readiness.
-- Window-state persistence and full window behavior parity.
+- Window-state persistence, continuous minimize/occlusion visibility and full
+  window behavior parity.
 - `zgx-dom`/web. Browser mounting, history, storage, user activation and
   inspection need a separate spike.
 - CI cannot open a real window headlessly. Native CI builds and lints the
