@@ -1,0 +1,5 @@
+error: interaction and conditional variants such as `hover:bg-[#ffffff]` are unsupported by the zgx lowering
+ --> tests/ui/view/conditional_class.rs:2:40
+  |
+2 |     let _ = rake_zgx::view!(<div class="hover:bg-[#ffffff]"/>);
+  |                                        ^^^^^^^^^^^^^^^^^^^^

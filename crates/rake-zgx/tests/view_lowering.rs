@@ -88,3 +88,29 @@ fn containers_buttons_conditionals_styles_and_components_compile() {
 
     assert!(handle.is_mounted());
 }
+
+#[derive(Clone, PartialEq)]
+enum Mode {
+    Ready,
+    Named(String),
+}
+
+#[test]
+fn match_patterns_bind_values_in_rebuilt_branches() {
+    let mut ui = Ui::new(300., 200.);
+    let mode = ui.signal(Mode::Named(String::from("one")));
+    let mode_in_view = mode.clone();
+    let handle = ui.mount(view!(
+        <div>
+            match mode_in_view.get() {
+                Mode::Ready => { <p>"Ready"</p> }
+                Mode::Named(name) => { <p>{name}</p> }
+            }
+        </div>
+    ));
+
+    assert!(handle.is_mounted());
+    mode.set(Mode::Ready);
+    ui.prepare_frame();
+    assert!(handle.is_mounted());
+}

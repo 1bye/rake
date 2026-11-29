@@ -728,3 +728,48 @@ fn utility(class: &str, span: Span, rake: &TokenStream) -> syn::Result<TokenStre
 
     Err(unsupported())
 }
+
+#[cfg(test)]
+mod tests {
+    use quote::quote;
+
+    use super::*;
+
+    fn expansion(source: &str) -> String {
+        let view: View = syn::parse_str(source).expect("valid view");
+        expand(&view, &quote!(::rake_zgx))
+            .expect("lowering succeeds")
+            .to_string()
+    }
+
+    #[test]
+    fn container_button_and_class_expansion_snapshot() {
+        assert_eq!(
+            expansion(r#"<div class="flex-col gap-2"><button>"Save"</button></div>"#),
+            r#"{ use :: rake_zgx :: zgx :: style :: Styled as _ ; :: rake_zgx :: zgx :: compose :: div () . child (:: rake_zgx :: zgx :: compose :: button () . child (:: rake_zgx :: zgx :: compose :: text ("Save"))) . flex_col () . gap (8f32) }"#
+        );
+    }
+
+    #[test]
+    fn control_flow_and_keyed_loops_expand_to_retained_regions() {
+        let conditional = expansion(r#"<div>if ready { <p>"Ready"</p> }</div>"#);
+        assert!(conditional.contains("child_when"));
+        assert!(conditional.contains("contents"));
+
+        let keyed = expansion(r#"<div>for row in rows.get() { <div id={row.id}>{row.name}</div> }</div>"#);
+        assert!(keyed.contains("keyed"));
+        assert!(keyed.contains("HashMap"));
+        assert!(keyed.contains("remove (& __rake_zgx_key)"));
+    }
+
+    #[test]
+    fn unsupported_constructs_are_compile_errors() {
+        let entity: View = syn::parse_str(r#"<view entity={&state}/>"#).expect("valid view");
+        let error = expand(&entity, &quote!(::rake_zgx)).expect_err("entity unsupported");
+        assert!(error.to_string().contains("does not support <view>"));
+
+        let image: View = syn::parse_str(r#"<img src={path} alt="Preview"/>"#).expect("valid view");
+        let error = expand(&image, &quote!(::rake_zgx)).expect_err("image unsupported");
+        assert!(error.to_string().contains("does not support <img>"));
+    }
+}

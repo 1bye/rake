@@ -21,3 +21,6 @@ tracing = "0.1"
 
 [workspace]
 members = ["macros", "../../examples/zgx-hello"]
+
+[dev-dependencies]
+trybuild = "1"
