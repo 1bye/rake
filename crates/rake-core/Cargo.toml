@@ -51,7 +51,7 @@ backtrace = { version = "0.3.76", optional = true }
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 libc = "0.2"
 async-io = "2.6"
-blocking = "1.7"
+blocking = "1.6"
 tempfile = "3"
 
 [target.'cfg(target_family = "wasm")'.dependencies]

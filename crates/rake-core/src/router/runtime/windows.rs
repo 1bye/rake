@@ -36,13 +36,23 @@ impl<R: Route> Router<R> {
             std::collections::BTreeMap::from([(id, WindowState::default())]);
     }
 
-    #[doc(hidden)]
+    /// Marks whether at least one physical host window is attached.
+    ///
+    /// Native window backends must call this when their first host attaches and
+    /// when their final host closes. Commands that require a window use this
+    /// attachment state rather than a renderer-specific object.
     pub fn set_host_attached(&self, attached: bool) {
         self.0.has_window.set(attached);
     }
 
+    /// Starts the router's guarded close flow for a user-initiated host close.
+    ///
+    /// Return `true` only when the native window may close immediately. `false`
+    /// means the router has taken ownership of the decision and will call
+    /// [`WindowHost::close`] if close is approved. Native backends must call
+    /// this from their close-request callback rather than force-closing the
+    /// platform window themselves.
     #[cfg(not(target_family = "wasm"))]
-    #[doc(hidden)]
     pub fn request_host_close(&self, id: WindowId) -> bool {
         if self.0.quit.borrow().phase == crate::quit::QuitPhase::Ready {
             return true;
@@ -307,7 +317,7 @@ impl<R: Route> Router<R> {
 }
 
 impl<R: Route> Navigator<R> {
-    /// Temporarily upgrades this weak handle for custom native GPUI window hosts.
+    /// Temporarily upgrades this weak handle for custom native window hosts.
     /// The returned router keeps state alive; do not store it in the installed
     /// [`WindowHost`], which would retain the runtime through its own adapter.
     #[cfg(not(target_family = "wasm"))]
