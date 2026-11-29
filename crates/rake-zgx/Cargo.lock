@@ -3082,12 +3082,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "rake-view-syntax"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "rake-zgx"
 version = "0.1.0-alpha.7"
 dependencies = [
  "event-listener",
  "futures",
  "rake-core",
+ "rake-zgx-macros",
  "thiserror 2.0.21",
  "tracing",
  "zgx",
@@ -3100,6 +3110,17 @@ version = "0.1.0"
 dependencies = [
  "rake-core",
  "rake-zgx",
+]
+
+[[package]]
+name = "rake-zgx-macros"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "proc-macro-crate",
+ "proc-macro2",
+ "quote",
+ "rake-view-syntax",
+ "syn 2.0.119",
 ]
 
 [[package]]
