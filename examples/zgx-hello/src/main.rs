@@ -11,9 +11,8 @@ use rake_core::services::{ServiceRegistry, Services};
 use rake_core::storage::{MemoryBackend, Store};
 use rake_core::tasks::{TaskError, TaskState};
 use rake_core::{Command, Route, data};
-use rake_zgx::zgx::compose::{button, column, component, text, text_signal};
-use rake_zgx::zgx::style::Styled;
-use rake_zgx::{App, ZgxMountContext, ZgxRouteMount};
+use rake_zgx::zgx::compose::component;
+use rake_zgx::{App, ZgxMountContext, ZgxRouteMount, view};
 
 const APPLICATION_ID: &str = "example.zgx-hello";
 const ENDPOINT: &str = "https://example.com/";
@@ -140,16 +139,14 @@ impl ZgxRouteMount<Destination> for StatusMount {
             let shown = status.clone();
             let fetching = busy.clone();
 
-            column()
-                .p(24.)
-                .gap(12.)
-                .child(text_signal(move || route.get()))
-                .child(text(ENDPOINT))
-                .child(
-                    button()
-                        .child(text("Fetch HTTP status"))
-                        .disabled_when(move || fetching.get())
-                        .on_click(move || {
+            view!(
+                <div class="p-6 gap-3">
+                    {route.get()}
+                    "https://example.com/"
+                    <button
+                        aria-label="Fetch HTTP status"
+                        disabled={fetching.get()}
+                        on:click={move || {
                             let work = scope
                                 .spawn("Fetch HTTP status", fetch(services.http(), store.clone()));
                             let task = match work {
@@ -190,9 +187,13 @@ impl ZgxRouteMount<Destination> for StatusMount {
                                 status.set(message);
                                 busy.set(false);
                             });
-                        }),
-                )
-                .child(text_signal(move || shown.get()))
+                        }}
+                    >
+                        "Fetch HTTP status"
+                    </button>
+                    {shown.get()}
+                </div>
+            )
         }))
     }
 }
