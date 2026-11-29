@@ -670,11 +670,11 @@ fn utility(class: &str, span: Span, rake: &TokenStream) -> syn::Result<TokenStre
         }
     }
 
-    if let Some(font) = class.strip_prefix("font-[").and_then(|raw| raw.strip_suffix(']')) {
-        if !font.is_empty() {
-            let font = font.replace('_', " ");
-            return Ok(quote!(.font_family(#font)));
-        }
+    if let Some(font) = class.strip_prefix("font-[").and_then(|raw| raw.strip_suffix(']'))
+        && !font.is_empty()
+    {
+        let font = font.replace('_', " ");
+        return Ok(quote!(.font_family(#font)));
     }
 
     let negative = class.starts_with('-');
