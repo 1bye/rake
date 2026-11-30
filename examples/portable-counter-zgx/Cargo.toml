@@ -9,6 +9,8 @@ workspace = "../../crates/rake-zgx"
 description = "zgx leaf for the portable counter proof"
 
 [dependencies]
+rake-core = { version = "=0.1.0-alpha.7", path = "../../crates/rake-core" }
+rake-reactive = { version = "=0.1.0-alpha.7", path = "../../crates/rake-reactive" }
 portable-counter = { path = "../portable-counter" }
 rake-zgx = { path = "../../crates/rake-zgx" }
 zgx = "=0.1.3"

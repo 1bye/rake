@@ -24,6 +24,8 @@ pub struct ZgxMountContext<R: Route> {
     pub navigator: Navigator<R>,
     /// zgx's shared reactive runtime for this application.
     pub runtime: zgx::reactive::Runtime,
+    /// Local task submission for the window that owns this mount.
+    pub tasks: zgx_desktop::TaskSpawner,
 }
 
 /// Application-provided zgx route factory.

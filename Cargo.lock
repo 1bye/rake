@@ -7047,7 +7047,6 @@ dependencies = [
 name = "portable-counter-gpui"
 version = "0.1.0"
 dependencies = [
- "gpui-pre-platform",
  "portable-counter",
  "rake-app",
 ]

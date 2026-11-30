@@ -13,4 +13,3 @@ workspace = true
 [dependencies]
 rake = { workspace = true, features = ["experimental-portable"] }
 portable-counter = { path = "../portable-counter" }
-gpui_platform = { workspace = true, features = ["font-kit"] }

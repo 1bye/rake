@@ -2825,6 +2825,8 @@ name = "portable-counter-zgx"
 version = "0.1.0"
 dependencies = [
  "portable-counter",
+ "rake-core",
+ "rake-reactive",
  "rake-zgx",
  "zgx",
  "zgx-desktop",

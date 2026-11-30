@@ -74,6 +74,7 @@ struct HostInner<R: Route> {
     windows: RefCell<BTreeMap<WindowId, Rc<WindowShell>>>,
     navigator: RefCell<Option<Navigator<R>>>,
     runtime: OnceCell<zgx::reactive::Runtime>,
+    tasks: OnceCell<zgx_desktop::TaskSpawner>,
     factory: RefCell<Option<WindowFactory>>,
     driver: RefCell<Weak<DriverInner>>,
     new_window_options: Rc<dyn Fn(WindowId) -> WindowOptions>,
@@ -102,6 +103,7 @@ impl<R: Route> Host<R> {
                 windows: RefCell::new(BTreeMap::new()),
                 navigator: RefCell::new(None),
                 runtime: OnceCell::new(),
+                tasks: OnceCell::new(),
                 factory: RefCell::new(None),
                 driver: RefCell::new(driver),
                 new_window_options,
@@ -132,6 +134,14 @@ impl<R: Route> Host<R> {
             .ok_or_else(|| MountError("the initial zgx window is not attached".into()))
     }
 
+    fn tasks(&self) -> Result<zgx_desktop::TaskSpawner, MountError> {
+        self.inner
+            .tasks
+            .get()
+            .cloned()
+            .ok_or_else(|| MountError("the initial zgx window is not attached".into()))
+    }
+
     fn shell(&self, id: WindowId) -> Result<Rc<WindowShell>, MountError> {
         let runtime = self.runtime()?;
 
@@ -148,6 +158,7 @@ impl<R: Route> Host<R> {
         let runtime = cx.ui.runtime.clone();
 
         let _ = self.inner.runtime.set(runtime);
+        let _ = self.inner.tasks.set(cx.tasks.clone());
         if self.inner.factory.borrow().is_none() {
             *self.inner.factory.borrow_mut() = Some(cx.windows.clone());
         }
@@ -309,6 +320,10 @@ impl<R: Route> RouteMount<R> for Host<R> {
             Ok(shell) => shell,
             Err(error) => return Box::pin(async { Err(error) }),
         };
+        let tasks = match self.tasks() {
+            Ok(tasks) => tasks,
+            Err(error) => return Box::pin(async { Err(error) }),
+        };
         let window_id = context.window_id;
         let entry_id = context.entry_id;
         let mount = self.mount.clone();
@@ -318,6 +333,7 @@ impl<R: Route> RouteMount<R> for Host<R> {
             entry: context.entry,
             navigator: context.navigator,
             runtime: runtime.clone(),
+            tasks,
         };
         let destination = destination.clone();
         let host = Rc::downgrade(&self.inner);
