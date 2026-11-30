@@ -3,7 +3,7 @@
 - Status: draft
 - Author: design sub-agent
 - Date: 2026-11-30
-- Prototype: `examples/portable-counter` (GPUI) and `examples/portable-counter-zgx` (zgx), backed by experimental unpublished `crates/rake-view-portable` code
+- Prototype: branch `t3/portable-prototype` (`examples/portable-counter` and `examples/portable-counter-zgx`, backed by experimental unpublished `crates/rake-view-portable` code); intentionally not included in this docs-only RFC branch
 
 ## Summary
 
@@ -11,7 +11,7 @@ Rake applications should write portable components and `view!` markup once. Comp
 
 GPUI remains the reference backend and the zero-cost target: a GPUI instantiation lowers to GPUI builder/entity operations with static dispatch and no retained shadow tree. zgx instantiations lower to zgx's retained regions and signals. Backend-native APIs remain available through explicit escape hatches.
 
-The prototype proves the riskiest part of the recommendation: one application function can be generic over a statically dispatched backend trait and can instantiate unchanged on GPUI and zgx. It deliberately implements only a counter, signal-driven text, keyed rows, and a small theme/style subset. It does not implement the production `view!` compiler, fine-grained neutral reactivity, widgets, or conformance suite proposed here.
+The prototype proves that one application function can be generic over a statically dispatched backend trait and can instantiate unchanged on GPUI and zgx. It deliberately implements only a counter, signal-driven text, keyed rows, and a small theme/style subset. It calls backend methods directly rather than using production `view!`/`#[rake::component]` lowering, so the macro-authored path remains unproven and is a phase-1 gate. It does not implement fine-grained neutral reactivity, widgets, or the conformance suite proposed here.
 
 ## Goals and non-goals
 
@@ -21,7 +21,7 @@ Goals:
 - A later backend is added by implementing backend contracts and registering its conformance harness; applications and other backends do not change.
 - No runtime renderer detector, shadow vdom, or mandatory object dispatch on GPUI.
 - GPUI Kit remains available as a clearly marked GPUI-only layer.
-- zgx and GPUI can be compiled and tested together when their dependency constraints allow it.
+- zgx and GPUI can be tested in their respective workspaces; a single workspace/lockfile is desirable but not a blocker while zgx upstream constraints remain.
 
 Non-goals:
 
@@ -29,6 +29,13 @@ Non-goals:
 - Runtime switching of an already mounted tree.
 - Making every GPUI feature portable. Rare or backend-specific capabilities are explicit capabilities or escape hatches.
 - Full implementation in this RFC branch.
+
+## Decisions
+
+1. **Backend-generic authoring is accepted.** Static backend polymorphism is the selection mechanism. Portable components use explicit generics such as `<B: Backend>`, `Setup<B>`, and `Children<B>`; the application leaf chooses the concrete backend type. Cargo features may make backend implementations available, but they never change `view!` semantics.
+2. **Unsupported capabilities degrade rather than fail.** Portable markup that uses a valid style, class, element, or capability unsupported by the selected backend still compiles. At runtime the backend skips that item and logs a warning through Rake's logging/diagnostics. The warning is deduplicated per authored source location, using the macro-preserved span, and names the backend, the unsupported item, and the file:line. Authors who want a deliberate fallback can query capabilities explicitly, for example `B::supports(Capability::Shadow)`; typed native escape hatches remain unchanged.
+3. **zgx keeps its nested workspace and own `Cargo.lock` for now.** Relaxing upstream zgx pins and forks is a later upstream ask, not a blocker for this design.
+4. **There is no deprecation window.** Rake is in alpha, so `rake::view!` switches directly to backend-generic lowering when the unified macro lands. `rake_zgx::view!` is removed at that point rather than kept as an alias, and the GPUI-only lowering is not retained as a compatibility path. Existing in-repo GPUI applications and examples migrate in the same phase as the unified macro.
 
 ## 1. Backend selection mechanism
 
@@ -41,7 +48,7 @@ Non-goals:
 | **(c) Code generic over a backend/renderer trait** | Correct Rust composition model. Both backends can coexist in one binary and one `cargo test`. Static dispatch is zero-cost in principle. Backend selection is ordinary type instantiation at the application leaf. A third backend implements traits without changing applications or other backends. | Genericity infects component, children, event, context, and resource types. Compiler errors can be worse. The `view!` compiler must lower to neutral trait calls rather than backend-native concrete calls. Migration is larger than flipping a feature. |
 | **(d) Runtime-neutral retained tree reconciled by each backend** | Smallest apparent application migration; selection can be runtime or leaf-only; one concrete tree type | Mandatory allocation/translation and a second ownership model. Correctly preserving GPUI element state, focus, cached layout, text editing, native entities, and zgx retained subscriptions duplicates the hardest parts of both renderers. Not zero-cost on GPUI. |
 
-### Recommendation: static backend polymorphism (c)
+### Decision: static backend polymorphism (c)
 
 Use **backend-generic portable views**. Cargo features and cfgs may control whether backend crates are built, but not the semantics of `view!`.
 
@@ -104,7 +111,7 @@ Trade-offs accepted:
 - Macros must produce good errors. Expansion should preserve authored spans, use small helper traits, and avoid exposing large inference failures where possible.
 - Rust-analyzer sees one generic implementation rather than one globally selected expansion. This is normally better than cfg-switching, but concrete backend errors still require the leaf instantiation.
 
-Lexical `rake_zgx::view!` remains transitional until zgx implements the portable contract. A cfg-selected compatibility macro may be generated for old GPUI apps, but it is not the portable architecture.
+Lexical `rake_zgx::view!` remains only until the unified lowering lands; it is then removed without an alias. A cfg-selected compatibility macro for old GPUI applications is not part of the target architecture.
 
 ## 2. Neutral reactive model
 
@@ -134,7 +141,7 @@ fn settings<B: Backend>(cx: &mut Setup<B>) -> B::View {
 
 Required semantics:
 
-- `Signal<T>` and `Memo<T>` are cheap cloneable handles with generational identity. Copyability is an implementation goal but not a semantic requirement; zgx's native handles are cloneable `Rc`s today.
+- `Signal<T>` and `Memo<T>` have generational identity and must be cheap to pass. Whether they are `Copy` generational slots or merely cheap `Clone` handles remains open because zgx's native handles are cloneable `Rc`s today.
 - Reads inside render, memo, effect, and resource-input computations are tracked. Dependency sets are replaced when branches change.
 - `set`, `update`, and equality-checked `set_if_changed` notify only affected observers. Disposed handles are inert for writes and clearly diagnosed for reads.
 - Memos require `PartialEq` for change suppression unless explicitly marked `memo_unchecked`.
@@ -150,7 +157,7 @@ The first GPUI implementation should adapt the existing implementation rather th
 - `Signal<T>` continues to resolve to typed GPUI `Entity<T>` storage through the current generational registry.
 - Existing dependency collection and subscription replacement logic moves behind neutral traits. Render subscriptions still notify the owning GPUI entity; observer entities still implement memo/effect/resource recomputation.
 - `cx.spawn` continues to use GPUI foreground tasks, with owner retention/cancellation semantics unchanged.
-- Cached layout behavior remains a GPUI capability. The portable component macro emits the same definite-size metadata where it can prove it; GPUI consumes it. Other backends ignore it.
+- The semantic status of GPUI cached layout remains open. The design must identify which behavior is a portable contract and which is a GPUI-only optimization before committing macro metadata.
 - `Signal::entity` is not portable. It moves to `rake::backend::gpui::SignalExt` as an escape hatch.
 
 The parity gate is behavioral: existing `experimental-reactive` tests and benchmarks for invalidation granularity, memo chains, branching dependencies, async cancellation, caching, and ownership counts must pass without regressions outside agreed noise.
@@ -206,7 +213,7 @@ The initial portable subset is deliberately small and corresponds to capabilitie
 
 ### Style subset
 
-Every backend must support these style properties or the conformance suite must prove a faithful layout/paint equivalent:
+The portable style contract starts with these properties. A backend should implement them or prove a faithful layout/paint equivalent; when it cannot, valid uses degrade through the skip-and-warn rule rather than failing compilation:
 
 - flex direction, wrap, grow/shrink/basis, alignment, justification, gaps;
 - width/height/min/max in logical pixels, root-relative units, fractions/percent;
@@ -215,18 +222,33 @@ Every backend must support these style properties or the conformance suite must 
 - font family, weight, logical text size, line height, alignment, wrapping, truncation;
 - cursor and selected text color where the platform exposes them.
 
-Class names remain the shared validated utility grammar. Parsing stays backend-neutral. Each backend lowering maps a validated utility to its native style representation. Unsupported utilities are compile errors in the portable subset, never silent omissions.
+Class names remain the shared validated utility grammar. Parsing stays backend-neutral. Malformed or unknown utilities remain authoring errors, but a valid utility unsupported by the selected backend is not a compile error: the backend skips it at runtime and emits the deduplicated warning described in Decisions. The omission must be visible in diagnostics and inspection metadata, never silent.
 
 ### Capabilities
 
-Optional capabilities are explicit and named: `scroll`, `shadow`, `rich-text`, `image`, `svg`, `virtual-list`, `menu`, `tooltip`, `drag-drop`, `accessibility-detail`, `inspection`. A backend advertises them through associated marker types/constants and its lowering plugin.
+Optional capabilities are explicit and named: `scroll`, `shadow`, `rich-text`, `image`, `svg`, `virtual-list`, `menu`, `tooltip`, `drag-drop`, `accessibility-detail`, `inspection`. A backend advertises them through a capability query such as `B::supports(Capability::Shadow)` and exposes the result in inspection metadata.
 
-Portable-only markup should compile on every conforming backend. Capability use has two forms:
+Portable-only markup compiles on every conforming backend even when it uses a capability that backend lacks. There is no default compile-time capability bound and no compile-time "required capability" form in portable markup. Instead:
 
-1. **Required capability:** the component declares a trait bound such as `B: SupportsImages`. Misuse fails at compile time when the leaf instantiates it.
-2. **Degrading capability:** the author writes a fallback with `if B::capabilities().has(Capability::Shadow)` or backend-cfg'd regions. Runtime degradation is explicit, never automatic silent disappearance.
+1. the unified lowering preserves the authored span for every style, class, element, event, and capability use;
+2. backend lowering emits code that checks support at runtime;
+3. unsupported items are skipped by that backend;
+4. the backend logs one warning per authored source location through Rake's logging/diagnostics, naming the backend, the unsupported item, and the file:line;
+5. repeated re-renders or reconciliations at that same source location do not repeat the warning.
 
-Compile-time capability detection inside an otherwise unbounded generic function is an open design problem: a macro expansion cannot retroactively add a trait bound to the outer function. The component macro can infer and generate bounds for macro-written components; handwritten generic functions must state the bound themselves. This is preferable to pretending every backend supports the least common denominator.
+The degradation rule applies to valid portable vocabulary only. Syntax errors, misspelled/unknown utilities, type errors, and malformed component use remain compile-time diagnostics.
+
+Authors who want a deliberate fallback write it explicitly:
+
+```rust
+if B::supports(Capability::Shadow) {
+    shadowed_card(cx)
+} else {
+    outlined_card(cx)
+}
+```
+
+A backend-specific requirement can still be expressed by choosing a typed native escape hatch or a nonportable API boundary. That is an explicit authoring choice, not the default behavior of portable markup.
 
 ### Events
 
@@ -255,7 +277,7 @@ on:click={move || increment()}
 on:key-down={move |event, cx| if event.key == Key::Escape { close(cx) }}
 ```
 
-The lowering translates GPUI's `(event, window, app)` handlers and zgx's `EventContext` into this shape. Backend-only data stays in backend extension traits. Events not meaningful on a backend are either capability-gated or documented as never emitted; they must not be silently dropped when the platform can produce them.
+The lowering translates GPUI's `(event, window, app)` handlers and zgx's `EventContext` into this shape. Backend-only data stays in backend extension traits. Installing a valid portable event unsupported by a backend follows the same skip-and-warn degradation rule; events the platform can produce must not be silently dropped.
 
 ## 4. Theme and widgets
 
@@ -284,7 +306,7 @@ pub struct ColorTokens {
 }
 ```
 
-`Color` is a documented linear/sRGB representation plus alpha, not a GPUI `Rgba`. `Length`, `Radius`, `FontWeight`, `Duration`, and `Easing` are similarly neutral. Each backend has a conversion module (`Color -> gpui::Hsla/Rgba`, `Color -> zgx::scene::Color`) and text measurement conversion where needed.
+`Color` is neutral rather than a GPUI `Rgba`, but its exact color space, alpha representation, font units, and text-measurement tolerance remain open questions. `Length`, `Radius`, `FontWeight`, `Duration`, and `Easing` are similarly neutral. Each backend has a conversion module (`Color -> gpui::Hsla/Rgba`, `Color -> zgx::scene::Color`) and text measurement conversion where needed once those representations are decided.
 
 Theme installation is backend-specific because the invalidation mechanism differs, but the token value and class resolution are shared. Themed classes (`bg-surface`, `text-ink`, `rounded-control`, `text-body`) resolve to token lookups before backend conversion. Dynamic theme replacement invalidates subscribers; backends may choose whole-window invalidation before implementing granular style invalidation.
 
@@ -389,7 +411,11 @@ pub trait Backend: 'static {
     type Theme;
     type TextMeasure;
 
-    fn capabilities(&self) -> Capabilities;
+    fn capabilities() -> Capabilities;
+
+    fn supports(capability: Capability) -> bool {
+        Self::capabilities().has(capability)
+    }
 }
 
 pub trait WindowBackend {
@@ -435,23 +461,23 @@ Every backend publishes a harness implementing `ConformanceBackend`. The shared 
 8. context inheritance through compound components and interruption at native boundaries;
 9. mount/presentation/disposal ordering through `RouteMount` and `WindowHost`;
 10. checkpoint capture/restore and reload reattachment hooks where claimed;
-11. unsupported capability behavior and inspection metadata.
+11. unsupported style, class, element, event, and capability behavior: the item is skipped, inspection metadata records the omission, and exactly one warning is emitted per authored source site.
 
 The suite runs headlessly wherever possible. GPUI uses `view-test-support`; zgx needs a headless scene harness rather than opening windows. Native smoke tests remain per-platform and are not substitutes for conformance.
 
 ## 7. Migration
 
-Migration is staged so existing GPUI applications keep compiling:
+Rake is in alpha, so migration is a direct cutover rather than a deprecation window:
 
-1. Keep today's `rake::view!` GPUI lowering as `rake::gpui_view!` internally and as the default compatibility expansion during the transition.
-2. Introduce `rake::portable::view!` first. New portable code uses it explicitly while component signatures migrate.
-3. When portable parity is reached, make `rake::view!` mean portable markup in a major/editioned API change. Keep `rake::gpui_view!` for GPUI-only output.
-4. Fold `rake_zgx::view!` into the zgx implementation of the unified lowering. Keep it as a deprecated alias that produces zgx-native output for one release, with a warning naming `rake::view!`.
-5. Provide a codemod for mechanical changes: add `B: Backend`, replace GPUI context types in portable components, convert children/slots to `Children<B>`, move `Signal::entity` uses to `gpui::SignalExt`, and split GPUI-only markup behind escape hatches.
+1. Build the unified backend-generic lowering while the existing macros remain implementation inputs and test fixtures.
+2. When the unified macro is ready, change `rake::view!` directly to emit backend-generic construction. Do not keep the GPUI-only lowering as a compatibility path.
+3. Remove `rake_zgx::view!` in the same cutover. Do not keep a deprecated alias.
+4. Migrate existing in-repo GPUI applications and examples in the same phase as the unified macro. The cutover is incomplete while in-repo callers still depend on the old lowering.
+5. Provide a codemod for mechanical changes: add `B: Backend`, replace GPUI context types in portable components, convert children/slots to `Children<B>`, move `Signal::entity` uses to `gpui::SignalExt`, and split GPUI-only markup behind explicit escape hatches.
 
 The portable markup subset is intended to be textually source-compatible: elements, attributes, class syntax, control flow, keyed loops, and component tags keep their current spelling. Code requiring GPUI handles, typed GPUI actions, direct `Entity` values, GPUI-only style closures, or three-argument event handlers is not portable and receives targeted diagnostics naming the escape hatch.
 
-Examples migrate before applications: `examples/view` remains the GPUI capability showcase, while a smaller portable example matrix compiles the same component for every backend.
+Examples migrate with applications. `examples/view` can continue to demonstrate GPUI-only capability through explicit escape hatches after migration, while a smaller portable example matrix compiles the same component for every backend.
 
 ## 8. Phased plan
 
@@ -459,34 +485,34 @@ Sizes are rough implementation sizes, including tests but not upstream zgx/GPUI 
 
 | Phase | Size | Dependencies | Deliverable |
 | --- | ---: | --- | --- |
-| 0. RFC prototype | S | none | This branch's generic trait prototype on GPUI/zgx. |
-| 1. Neutral reactive core | M | none | `rake-reactive` owner/signal/memo/effect/resource semantics with headless tests. GPUI adapter parity benchmarks. |
+| 0. RFC prototype | S | none | Preserved on branch `t3/portable-prototype`; direct-call generic trait prototype on GPUI/zgx. |
+| 1. Neutral reactive core and macro-path proof | M | none | `rake-reactive` owner/signal/memo/effect/resource semantics with headless tests; GPUI adapter parity benchmarks; a narrow spike proving `view!`/`#[rake::component]` can emit and instantiate backend-generic calls on GPUI and zgx. |
 | 2. Portable backend traits and primitives | M | phase 1 | `rake-view` type vocabulary, minimal static-dispatch GPUI/zgx adapters, keyed/conditional contract. |
-| 3. Unified `view!` compiler | L | phases 1-2 | One macro parses existing syntax and emits backend-generic construction with spans/diagnostics. Legacy GPUI lowering remains available. |
+| 3. Unified `view!` compiler and cutover | L | phases 1-2 | One macro parses existing syntax and emits backend-generic construction with spans/diagnostics. `rake::view!` switches directly, `rake_zgx::view!` is removed, and in-repo GPUI apps/examples migrate in this phase. |
 | 4. zgx adapter parity | M | phases 1-3 | zgx retained-region lowering, signal/effect bridge, task cancellation, mount/disposal tests. |
 | 5. Neutral theme | M | phase 2 | `rake-theme`, backend conversion, theme-token classes, invalidation semantics. |
 | 6. `rake-ui` portable widgets | L | phases 3-5 | Buttons, text, containers, simple inputs/lists on portable primitives; GPUI-native widgets isolated. |
 | 7. Conformance suite | M | phases 1-4 | Shared headless suite instantiated by GPUI and zgx in CI matrices. |
-| 8. Migration tooling and examples | M | phases 3-7 | Codemod, example migration, deprecation warnings, documentation. |
+| 8. Migration tooling and documentation | M | phases 3-7 | Codemod hardening, portable example matrix, migration validation, documentation; no deprecation-window work. |
 | 9. Third-backend readiness review | S | phases 1-8 | Implement a tiny throwaway/test backend outside the tree or in CI-only fixtures; fix contract leaks before accepting a real backend. |
 
 Dependencies intentionally put reactivity before macro unification: the hardest semantic mismatch is not parsing but ownership/invalidation. Theme and widgets wait until there is a real neutral primitive surface.
 
 ## Prototype notes and lockfile constraint
 
-The prototype uses static trait dispatch, the recommended mechanism. `examples/portable-counter/src/lib.rs` contains the only application view implementation. The GPUI binary instantiates `GpuiBackend`; the zgx binary instantiates `ZgxPortableBackend`. No zgx crate, zgx-taffy, or zgx-specific wgpu dependency entered the main `Cargo.lock`: the zgx binary remains in the separate `crates/rake-zgx` workspace because upstream zgx currently conflicts with the main dependency resolution.
+The prototype is preserved on branch `t3/portable-prototype` rather than in this docs-only RFC branch. It uses static trait dispatch, the decided mechanism. `examples/portable-counter/src/lib.rs` contains the only application view implementation. The GPUI binary instantiates `GpuiBackend`; the zgx binary instantiates `ZgxPortableBackend`.
 
-This separation means the prototype cannot literally be launched from one Cargo workspace command with one feature flag. That is a lockfile/upstream constraint, not a consequence of the recommended selection model. The shared library compiles without either backend; the leaf crates choose their backend type explicitly.
+Important limitation: the prototype calls backend methods directly. It does not prove the production `view!`/`#[rake::component]` lowering path, so phase 1 includes a narrow spike that must prove macro-generated backend-generic construction on both GPUI and zgx before the full unified compiler is built.
+
+No zgx crate, zgx-taffy, or zgx-specific wgpu dependency entered the main `Cargo.lock`: the zgx binary remains in the separate `crates/rake-zgx` workspace with its own lockfile because upstream zgx currently conflicts with the main dependency resolution. Keeping that nested workspace is accepted for now. Relaxing the upstream exact pins/forks is a later upstream ask, not a blocker.
+
+This separation means the prototype cannot literally be launched from one Cargo workspace command with one feature flag. That is a lockfile/upstream constraint, not a consequence of the selected backend-selection model. The shared library compiles without either backend; the leaf crates choose their backend type explicitly.
 
 ## Open questions for the owner
 
-1. Is backend-generic component syntax (`B: Backend`, `Setup<B>`, `Children<B>`) acceptable as the long-term authoring model, or should Rake prefer a cfg-selected compatibility facade despite weaker composition?
-2. Should capability misuse be compile-time whenever possible even though handwritten generic functions must declare explicit capability bounds, or should degrading capabilities default to runtime fallback?
-3. Can zgx upstream relax the exact Linux `blocking = 1.6.2` pin and the zgx-taffy/wgpu fork constraints enough for one workspace/lockfile? If not, is a permanently nested zgx workspace acceptable?
-4. What exact color space, alpha representation, font units, and text-measurement tolerance should portable theme/layout contracts use?
-5. Should neutral signals be required to be `Copy` (generational runtime slots in every backend) or merely cheap `Clone` handles so zgx can wrap its native `Rc` signals directly?
-6. Which existing GPUI caching behavior is semantic versus a backend optimization? In particular, should portable markup expose explicit cache hints or leave caching entirely to GPUI?
-7. Are GPUI typed actions/keymaps part of the portable baseline, a capability, or permanently GPUI-specific?
-8. Should browser/WebGPUI be treated as another backend in this same contract, or as a platform target of the GPUI backend as it is today?
-9. What deprecation window is acceptable for lexical `rake_zgx::view!` and for changing the meaning of `rake::view!`?
-10. Who owns zgx upstream changes needed for headless conformance, inspection, continuous host visibility, and reload quiescence?
+1. What exact color space, alpha representation, font units, and text-measurement tolerance should portable theme/layout contracts use?
+2. Should neutral signals be required to be `Copy` (generational runtime slots in every backend) or merely cheap `Clone` handles so zgx can wrap its native `Rc` signals directly?
+3. Which existing GPUI caching behavior is semantic versus a backend optimization? In particular, should portable markup expose explicit cache hints or leave caching entirely to GPUI?
+4. Are GPUI typed actions/keymaps part of the portable baseline, a capability, or permanently GPUI-specific?
+5. Should browser/WebGPUI be treated as another backend in this same contract, or as a platform target of the GPUI backend as it is today?
+6. Who owns zgx upstream changes needed for headless conformance, inspection, continuous host visibility, and reload quiescence?
