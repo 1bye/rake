@@ -318,7 +318,9 @@ impl View {
         }
 
         let mut errors = None;
+
         element_errors(&self.0, &mut errors);
+
         errors.map_or(Ok(()), Err)
     }
 
