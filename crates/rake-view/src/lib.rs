@@ -140,7 +140,9 @@ pub mod portable {
         let cx = runtime.root_cx();
         let mut setup = Setup::<B>::new(cx);
         let view = build(&mut setup);
+
         runtime.flush();
+
         view
     }
 }

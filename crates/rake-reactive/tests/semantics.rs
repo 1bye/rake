@@ -43,6 +43,7 @@ impl Harness {
             // resource drops the token stored in its state), so the future is
             // taken out of its slot before polling and put back when pending.
             let mut future = slot.borrow_mut().take();
+
             let done = match future.as_mut() {
                 Some(future) => future.as_mut().poll(&mut context).is_ready(),
                 None => true,
@@ -70,6 +71,7 @@ impl BackendHooks for Harness {
 
     fn spawn_local(&self, future: LocalBoxFuture) -> Box<dyn TaskCancellation> {
         let slot: Slot = Rc::new(RefCell::new(Some(future)));
+
         self.slots.borrow_mut().push(slot.clone());
 
         Box::new(Token { slot })
@@ -100,8 +102,10 @@ fn signal_set_update_and_set_if_changed() {
     let (runtime, _harness, mut cx) = runtime();
     let signal = cx.signal(1);
     let runs = Rc::new(Cell::new(0));
+
     let observed = {
         let runs = runs.clone();
+
         move |cx: &mut Cx| {
             runs.set(runs.get() + 1);
             signal.get(cx);
@@ -154,10 +158,13 @@ fn memo_recomputes_only_when_dependencies_change() {
     let (runtime, _harness, mut cx) = runtime();
     let input = cx.signal(1);
     let computes = Rc::new(Cell::new(0));
+
     let memo = {
         let computes = computes.clone();
+
         cx.memo(move |cx| {
             computes.set(computes.get() + 1);
+
             input.get(cx) * 2
         })
     };
@@ -190,6 +197,7 @@ fn memo_suppresses_equal_outputs_but_memo_unchecked_does_not() {
 
     {
         let checked_runs = checked_runs.clone();
+
         cx.effect(move |cx| {
             checked.get(cx);
             checked_runs.set(checked_runs.get() + 1);
@@ -197,6 +205,7 @@ fn memo_suppresses_equal_outputs_but_memo_unchecked_does_not() {
     }
     {
         let unchecked_runs = unchecked_runs.clone();
+
         cx.effect(move |cx| {
             unchecked.get(cx);
             unchecked_runs.set(unchecked_runs.get() + 1);
@@ -223,6 +232,7 @@ fn dependencies_are_replaced_when_branches_change() {
 
     {
         let runs = runs.clone();
+
         cx.effect(move |cx| {
             runs.set(runs.get() + 1);
 
@@ -263,8 +273,10 @@ fn on_cleanup_runs_before_rerun_and_on_dispose() {
 
     {
         let log = log.clone();
+
         cx.effect(move |cx| {
             let generation = input.get(cx);
+
             log.borrow_mut().push(format!("run {generation}"));
             let log = log.clone();
 
@@ -338,16 +350,19 @@ fn reads_through_disposed_handles_are_diagnosed() {
 #[test]
 fn typed_scoped_context_resolves_nearest_ancestor() {
     let (_runtime, _harness, mut cx) = runtime();
+
     cx.provide(String::from("root"));
     cx.provide(42_u32);
 
     let mut child = cx.child();
+
     assert_eq!(child.context::<String>().as_deref(), Some("root"));
     assert_eq!(child.context::<u32>(), Some(42));
     assert_eq!(child.context::<u8>(), None);
 
     child.provide(String::from("child"));
     let grandchild = child.child();
+
     assert_eq!(
         grandchild.context::<String>().as_deref(),
         Some("child"),
@@ -391,23 +406,30 @@ fn resource_captures_sync_inputs_and_completes() {
 
     let resource = cx.resource(move |cx| {
         let value = input.get(cx);
+
         async move { Ok::<_, TestError>(value) }
     });
 
     harness.drive();
     runtime.flush();
 
-    assert!(resource.with_status(&cx, |status| matches!(status, Some(ResourceStatus::Ready(1)))));
+    assert!(resource.with_status(&cx, |status| matches!(
+        status,
+        Some(ResourceStatus::Ready(1))
+    )));
 }
 
 #[test]
 fn resource_refetches_and_cancels_previous_generation_on_input_change() {
     let (runtime, harness, mut cx) = runtime();
     let input = cx.signal(1_u32);
+
     let resource = cx.resource(move |cx| {
         let value = input.get(cx);
+
         async move {
             std::future::pending::<()>().await;
+
             Ok::<_, TestError>(value)
         }
     });
@@ -441,12 +463,14 @@ fn resource_ignores_stale_generation_completion() {
     let (runtime, harness, mut cx) = runtime();
     let input = cx.signal(1_u32);
     let completes = Rc::new(RefCell::new(Vec::new()));
+
     let resource = cx.resource(move |cx| {
         let value = input.get(cx);
         let completes = completes.clone();
 
         async move {
             completes.borrow_mut().push(value);
+
             Ok::<_, TestError>(value)
         }
     });
@@ -486,6 +510,7 @@ fn resource_completion_after_owner_disposal_is_ignored() {
         "disposal cancels the pending generation and completion never writes"
     );
     let _ = resource;
+
     drop(runtime);
 }
 
@@ -518,6 +543,7 @@ fn owner_scoped_spawn_is_cancelled_on_dispose() {
 
     {
         let completed = completed.clone();
+
         child.spawn(async move {
             std::future::pending::<()>().await;
             completed.set(true);
@@ -542,6 +568,7 @@ fn owner_scoped_spawn_runs_to_completion_when_alive() {
 
     {
         let completed = completed.clone();
+
         cx.spawn(async move {
             completed.set(true);
         });

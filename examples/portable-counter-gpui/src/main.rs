@@ -1,7 +1,7 @@
 //! GPUI leaf: names the concrete backend and opens one window.
 
 use portable_counter::Counter;
-use rake::gpui::{Application, Bounds, WindowBounds, WindowOptions, point, prelude::*, px, size};
+use rake::gpui::{Bounds, WindowBounds, WindowOptions, prelude::*, px, size};
 use rake::portable::{GpuiBackend, GpuiHooks, PortableRoot, portable::Setup};
 
 fn main() {

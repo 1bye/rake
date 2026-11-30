@@ -558,7 +558,9 @@ fn portable_backend_param(function: &ItemFn) -> Option<syn::Ident> {
             matches!(bound, syn::TypeParamBound::Trait(bound) if bound.path.segments.last().is_some_and(|segment| segment.ident == "Backend"))
         })
     })?;
+
     let param = param.ident.clone();
+
     let setup = function
         .sig
         .inputs
@@ -653,12 +655,14 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
         {
             let view: rake_view_syntax::View = syn::parse2(expression.mac.tokens.clone())?;
             let expanded = view.expand_portable(&rake, param)?;
+
             syn::parse2::<syn::Expr>(expanded)?
         }
         other => other,
     };
 
     let output = function.sig.output.clone();
+
     let setup_ty = function
         .sig
         .inputs
@@ -670,6 +674,7 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
         .find(|argument| is_setup(&argument.ty))
         .map(|argument| (*argument.ty).clone())
         .unwrap_or_else(|| parse_quote!(&mut #rake::portable::Setup<#param>));
+
     let setup = &function.block.stmts;
     let instantiate_underscore = quote!();
 

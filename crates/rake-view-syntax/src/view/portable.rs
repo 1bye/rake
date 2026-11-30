@@ -23,6 +23,7 @@ impl View {
     pub fn expand_portable(&self, rake: &TokenStream, param: &Ident) -> syn::Result<TokenStream> {
         self.validate_recovered()?;
         let root = self.root();
+
         let cx = root
             .reactive_context()
             .cloned()
@@ -83,6 +84,7 @@ fn direction(element: &Element, rake: &TokenStream) -> TokenStream {
     let classes = attribute(element, "class")
         .and_then(literal_string)
         .unwrap_or_default();
+
     if classes.split_whitespace().any(|class| class == "flex-row") {
         quote!(::core::option::Option::Some(#rake::portable::Direction::Row))
     } else if classes
@@ -100,15 +102,18 @@ fn spec_tokens(element: &Element, rake: &TokenStream) -> TokenStream {
         || quote!(id: ::core::option::Option::None,),
         |expression| quote!(id: ::core::option::Option::Some(::std::string::ToString::to_string(&(#expression))),),
     );
+
     let class = attribute(element, "class")
         .and_then(literal_string)
         .map_or_else(
             || quote!(class: ::core::option::Option::None,),
             |classes| {
                 let literal = LitStr::new(&classes, proc_macro2::Span::call_site());
+
                 quote!(class: ::core::option::Option::Some(::std::string::String::from(#literal)),)
             },
         );
+
     let direction = direction(element, rake);
 
     quote! {
@@ -138,7 +143,9 @@ fn expand_container(
         .iter()
         .map(|_| {
             let index = *counter;
+
             *counter += 1;
+
             Ident::new(
                 &format!("__rake_child_{index}"),
                 proc_macro2::Span::mixed_site(),
@@ -226,18 +233,23 @@ fn expand_button(
         .ok_or_else(|| {
             syn::Error::new_spanned(&element.tag, "portable buttons require on:click")
         })?;
+
     let handler = handler.expression()?;
+
     let id = attribute(element, "id").map_or_else(
         || quote!(id: ::core::option::Option::None,),
         |expression| quote!(id: ::core::option::Option::Some(::std::string::ToString::to_string(&(#expression))),),
     );
+
     let aria = attribute(element, "aria-label").and_then(literal_string).map_or_else(
         || quote!(aria_label: ::core::option::Option::None,),
         |label| {
             let literal = LitStr::new(&label, proc_macro2::Span::call_site());
+
             quote!(aria_label: ::core::option::Option::Some(::std::string::String::from(#literal)),)
         },
     );
+
     let label = LitStr::new(&label, proc_macro2::Span::call_site());
 
     Ok(quote! {
@@ -299,12 +311,14 @@ fn expand_for(
             "portable keyed loops require an element child",
         ));
     };
+
     let key = attribute(row, "id").ok_or_else(|| {
         syn::Error::new_spanned(
             &row.tag,
             "portable keyed rows require a stable id expression",
         )
     })?;
+
     let row = expand_element(row, rake, param, cx, counter)?;
 
     Ok(quote! {

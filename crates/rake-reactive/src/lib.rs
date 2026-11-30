@@ -111,7 +111,9 @@ fn next_identity() -> u64 {
 
     NEXT.with(|next| {
         let identity = next.get();
+
         next.set(identity.wrapping_add(1).max(1));
+
         identity
     })
 }
@@ -148,6 +150,7 @@ impl Runtime {
     /// Creates a runtime using backend scheduling and task primitives.
     pub fn with_hooks(hooks: impl BackendHooks + 'static) -> Self {
         let identity = next_identity();
+
         let runtime = Self {
             inner: Rc::new(RuntimeInner {
                 identity,
@@ -208,6 +211,7 @@ impl Runtime {
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
                 let inner = &self.0.inner;
+
                 inner.batch_depth.set(inner.batch_depth.get() - 1);
 
                 if inner.batch_depth.get() == 0 {
@@ -217,6 +221,7 @@ impl Runtime {
         }
 
         let _guard = Guard(self);
+
         run()
     }
 
@@ -242,11 +247,14 @@ impl Runtime {
         loop {
             let id = {
                 let mut dirty = self.inner.dirty.borrow_mut();
+
                 dirty.pop_first()
             };
+
             let Some(id) = id else {
                 break;
             };
+
             let Some(record) = self.inner.observers.borrow().get(&id).cloned() else {
                 continue;
             };
@@ -256,6 +264,7 @@ impl Runtime {
             }
 
             let dependencies = (record.callback.borrow_mut())(&mut self.clone());
+
             let active = record.active.get()
                 && self.owner_alive(record.owner)
                 && self
@@ -338,6 +347,7 @@ impl Runtime {
         let (children, nodes, observers, tasks, cleanups) = {
             let mut owners = self.inner.owners.borrow_mut();
             let key = owner.key;
+
             let Some(slot) = owners
                 .get_mut(key.slot as usize)
                 .and_then(Option::as_mut)
@@ -348,6 +358,7 @@ impl Runtime {
 
             slot.active = false;
             slot.generation = slot.generation.wrapping_add(1);
+
             (
                 std::mem::take(&mut slot.children),
                 std::mem::take(&mut slot.nodes),
@@ -458,6 +469,7 @@ impl Runtime {
         self.record(key);
 
         let nodes = self.inner.nodes.borrow();
+
         let value = nodes[key.slot as usize]
             .as_ref()
             .and_then(|slot| slot.value.as_ref())
@@ -481,6 +493,7 @@ impl Runtime {
         let result = {
             let mut nodes = self.inner.nodes.borrow_mut();
             let slot = nodes[key.slot as usize].as_mut()?;
+
             let value = slot
                 .value
                 .as_mut()
@@ -499,12 +512,14 @@ impl Runtime {
     fn notify_node(&self, key: NodeKey) {
         let observers = {
             let nodes = self.inner.nodes.borrow();
+
             let Some(slot) = nodes.get(key.slot as usize).and_then(Option::as_ref) else {
                 return;
             };
 
             slot.observers.clone()
         };
+
         let mut marked = false;
 
         for observer in observers {
@@ -553,6 +568,7 @@ impl Runtime {
         }
 
         let id = self.inner.next_observer.get();
+
         self.inner.next_observer.set(id.wrapping_add(1).max(1));
         let record = Rc::new(ObserverRecord {
             owner,
@@ -751,9 +767,11 @@ impl Cx {
 
         let callback = Rc::new(RefCell::new(move |runtime: &mut Runtime| {
             let _ = runtime;
+
             let (value, dependencies) = observer_cx
                 .runtime
                 .collect(|cx| compute(cx), &mut observer_cx.clone());
+
             let _ = output.update_internal(&observer_cx, value, suppress_equal);
 
             dependencies
@@ -791,6 +809,7 @@ impl Cx {
             let ((), dependencies) = effect_cx
                 .runtime
                 .collect(|cx| callback(cx), &mut effect_cx.clone());
+
             let registered = effect_cx
                 .runtime
                 .inner
@@ -803,6 +822,7 @@ impl Cx {
 
             dependencies
         }));
+
         let _ = self
             .runtime
             .register_observer(owner, callback, Vec::new(), true);
@@ -831,6 +851,7 @@ impl Cx {
 
         let run = Rc::new(RefCell::new(move |runtime: &mut Runtime| {
             let _ = runtime;
+
             let ((), dependencies) = resource_cx.runtime.collect(
                 |cx| {
                     retry.get(cx);
@@ -843,6 +864,7 @@ impl Cx {
 
             dependencies
         }));
+
         let dependencies = (run.borrow_mut())(&mut self.runtime.clone());
 
         self.runtime
@@ -889,6 +911,7 @@ impl Cx {
     pub fn on_cleanup(&mut self, cleanup: impl FnOnce() + 'static) {
         if let Some(effect) = self.runtime.inner.cleanups.borrow_mut().last_mut() {
             effect.push(Box::new(cleanup));
+
             return;
         }
 
@@ -912,11 +935,13 @@ where
     let Some(generation) = state.update(cx, |state| state.begin()) else {
         return;
     };
+
     let runtime = cx.runtime();
     let completion_runtime = runtime.clone();
 
     let token = runtime.spawn_task(Box::pin(async move {
         let result = future.await;
+
         let cx = Cx {
             runtime: completion_runtime.clone(),
             owner: completion_runtime.root_owner(),
@@ -929,6 +954,7 @@ where
         runtime: runtime.clone(),
         owner: runtime.root_owner(),
     };
+
     let _ = state.update(&cx, |state| state.task = Some(token));
 }
 
@@ -1066,6 +1092,7 @@ impl<T: 'static> Signal<T> {
                 false
             } else {
                 *current = value;
+
                 true
             }
         });
@@ -1090,6 +1117,7 @@ impl<T: 'static> Signal<T> {
                     false
                 } else {
                     *current = value;
+
                     true
                 }
             })
@@ -1182,6 +1210,7 @@ impl<T, E> ResourceState<T, E> {
         }
 
         self.status = Some(ResourceStatus::Loading(self.generation));
+
         self.generation
     }
 
@@ -1202,6 +1231,7 @@ impl<T, E> ResourceState<T, E> {
         }
 
         self.task.take();
+
         true
     }
 }

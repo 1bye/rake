@@ -12,12 +12,15 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::hash::Hash;
 use std::rc::Rc;
 
-use gpui::{AnyElement, App, Context, Div, Entity, IntoElement, Render, Styled, Window, div, prelude::*};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, IntoElement, Render, Styled, Window, div, prelude::*,
+};
+
 use rake_reactive::{BackendHooks, Cx, LocalBoxFuture, Runtime, TaskCancellation};
 use rake_view_core::portable::{Backend, ButtonSpec, ContainerSpec, Direction, Setup};
 
-pub use rake_view_core::portable::{Backend as PortableBackend, Setup as PortableSetup};
 pub use rake_view_core::portable;
+pub use rake_view_core::portable::{Backend as PortableBackend, Setup as PortableSetup};
 
 /// GPUI foreground scheduling for the neutral runtime.
 pub struct GpuiHooks {
@@ -46,7 +49,10 @@ impl GpuiHooks {
     }
 }
 
-#[expect(dead_code, reason = "the token is held purely for cancel-on-drop semantics")]
+#[expect(
+    dead_code,
+    reason = "the token is held purely for cancel-on-drop semantics"
+)]
 struct TaskToken(gpui::Task<()>);
 
 impl TaskCancellation for TaskToken {}
@@ -110,7 +116,11 @@ pub struct GpuiBackend;
 impl Backend for GpuiBackend {
     type View = PortableView;
 
-    fn container(_cx: &mut Setup<Self>, spec: ContainerSpec, children: Vec<Self::View>) -> Self::View {
+    fn container(
+        _cx: &mut Setup<Self>,
+        spec: ContainerSpec,
+        children: Vec<Self::View>,
+    ) -> Self::View {
         PortableView::Container { spec, children }
     }
 
@@ -118,11 +128,18 @@ impl Backend for GpuiBackend {
         PortableView::Text(text.to_string())
     }
 
-    fn bound_text(_cx: &mut Setup<Self>, compute: impl FnMut(&mut Cx) -> String + 'static) -> Self::View {
+    fn bound_text(
+        _cx: &mut Setup<Self>,
+        compute: impl FnMut(&mut Cx) -> String + 'static,
+    ) -> Self::View {
         PortableView::BoundText(Rc::new(RefCell::new(compute)))
     }
 
-    fn button(_cx: &mut Setup<Self>, spec: ButtonSpec, on_click: impl FnMut(&mut Cx) + 'static) -> Self::View {
+    fn button(
+        _cx: &mut Setup<Self>,
+        spec: ButtonSpec,
+        on_click: impl FnMut(&mut Cx) + 'static,
+    ) -> Self::View {
         PortableView::Button {
             spec,
             on_click: Rc::new(RefCell::new(on_click)),
@@ -151,6 +168,7 @@ impl Backend for GpuiBackend {
             for value in items(ncx) {
                 let key = key(&value);
                 let mut hasher = DefaultHasher::new();
+
                 key.hash(&mut hasher);
                 let hash = hasher.finish();
                 let mut row_setup = Setup::<GpuiBackend>::new(ncx.clone());
