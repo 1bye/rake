@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
 
 use rake_reactive::{DependencyTracker, SubscriptionReconciler};
 
@@ -71,31 +70,21 @@ struct SubscriptionEntry {
     _lifetime: super::stats::Lifetime,
 }
 
-type Subscribe = fn(Key, AnyWeakEntity, &mut App) -> Option<Subscription>;
-
 impl Subscriptions {
     pub fn replace(&mut self, dependencies: &[Dependency], target: &AnyWeakEntity, cx: &mut App) {
         if self.entries.is_empty() && dependencies.is_empty() {
             return;
         }
 
-        let subscriptions: HashMap<Key, Subscribe> = dependencies
-            .iter()
-            .map(|dependency| (dependency.key, dependency.subscribe))
-            .collect();
-
         self.entries.replace(
-            dependencies.iter().map(|dependency| dependency.key),
-            |key| {
-                subscriptions.get(key).and_then(|subscribe| {
-                    subscribe(*key, target.clone(), cx).map(|subscription| SubscriptionEntry {
-                        _subscription: subscription,
-                        #[cfg(feature = "view-test-support")]
-                        _lifetime: super::stats::Lifetime::new(
-                            cx,
-                            super::stats::Kind::Subscription,
-                        ),
-                    })
+            dependencies
+                .iter()
+                .map(|dependency| (dependency.key, dependency.subscribe)),
+            |key, subscribe| {
+                subscribe(*key, target.clone(), cx).map(|subscription| SubscriptionEntry {
+                    _subscription: subscription,
+                    #[cfg(feature = "view-test-support")]
+                    _lifetime: super::stats::Lifetime::new(cx, super::stats::Kind::Subscription),
                 })
             },
         );

@@ -605,20 +605,23 @@ fn dependency_tracker_nests_scopes_and_reuses_buffers() {
 #[test]
 fn subscription_reconciler_installs_additions_and_drops_removals() {
     let mut reconciler = SubscriptionReconciler::default();
-    let first = reconciler.replace([1, 2, 2], |key| Some(format!("s{key}")));
-    let second = reconciler.replace([2, 3], |key| Some(format!("s{key}")));
 
-    assert_eq!(first.added, [1, 2]);
-    assert!(first.removed.is_empty());
-    assert_eq!(second.added, [3]);
-    assert_eq!(second.removed, [1]);
+    reconciler.replace([(1, ()), (2, ()), (2, ())], |key, _| {
+        Some(format!("s{key}"))
+    });
+
     assert_eq!(reconciler.len(), 2);
 
-    let unavailable = reconciler.replace([4], |_| None::<String>);
-    let retry = reconciler.replace([4], |key| Some(format!("s{key}")));
+    reconciler.replace([(2, ()), (3, ())], |key, _| Some(format!("s{key}")));
 
-    assert_eq!(unavailable.added, [4]);
-    assert_eq!(retry.added, [4]);
+    assert_eq!(reconciler.len(), 2);
+
+    reconciler.replace([(4, ())], |_, _| None::<String>);
+
+    assert!(reconciler.is_empty());
+
+    reconciler.replace([(4, ())], |key, _| Some(format!("s{key}")));
+
     assert_eq!(reconciler.len(), 1);
 }
 

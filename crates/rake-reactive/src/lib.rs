@@ -1099,56 +1099,66 @@ impl<D> DependencyTracker<D> {
 /// Reconciles backend-native subscription ownership for changing dependencies.
 ///
 /// `K` identifies a dependency, while `S` is the backend subscription token.
-/// The reconciler computes set changes with [`DependencyReconciler`] and owns
-/// only the subscription tokens for currently active keys. New subscriptions
-/// are installed before stale tokens are dropped, matching the replacement
-/// ordering required by renderer observers.
+/// The reconciler owns only subscription tokens for currently active keys. New
+/// subscriptions are installed before stale tokens are dropped, matching the
+/// replacement ordering required by renderer observers.
 pub struct SubscriptionReconciler<K, S> {
-    dependencies: DependencyReconciler<K>,
-    subscriptions: HashMap<K, S>,
+    revision: u64,
+    entries: HashMap<K, SubscriptionSlot<S>>,
+}
+
+struct SubscriptionSlot<S> {
+    revision: u64,
+    _subscription: S,
 }
 
 impl<K, S> Default for SubscriptionReconciler<K, S> {
     fn default() -> Self {
         Self {
-            dependencies: DependencyReconciler::default(),
-            subscriptions: HashMap::new(),
+            revision: 0,
+            entries: HashMap::new(),
         }
     }
 }
 
 impl<K: Clone + Eq + Hash, S> SubscriptionReconciler<K, S> {
     /// Replaces the dependency set, subscribing only additions and dropping removals.
-    pub fn replace(
+    pub fn replace<A>(
         &mut self,
-        dependencies: impl IntoIterator<Item = K>,
-        mut subscribe: impl FnMut(&K) -> Option<S>,
-    ) -> DependencyDiff<K> {
-        let diff = self.dependencies.replace(dependencies);
+        dependencies: impl IntoIterator<Item = (K, A)>,
+        mut subscribe: impl FnMut(&K, &A) -> Option<S>,
+    ) {
+        self.revision = self.revision.wrapping_add(1);
 
-        for key in &diff.added {
-            if let Some(subscription) = subscribe(key) {
-                self.subscriptions.insert(key.clone(), subscription);
-            } else {
-                self.dependencies.entries.remove(key);
+        for (key, data) in dependencies {
+            match self.entries.entry(key) {
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    entry.get_mut().revision = self.revision;
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    if let Some(subscription) = subscribe(entry.key(), &data) {
+                        entry.insert(SubscriptionSlot {
+                            revision: self.revision,
+                            _subscription: subscription,
+                        });
+                    }
+                }
             }
         }
 
-        for key in &diff.removed {
-            self.subscriptions.remove(key);
-        }
+        let revision = self.revision;
 
-        diff
+        self.entries.retain(|_, slot| slot.revision == revision);
     }
 
     /// Whether no subscription-owning dependency is active.
     pub fn is_empty(&self) -> bool {
-        self.subscriptions.is_empty()
+        self.entries.is_empty()
     }
 
     /// Number of active subscription-owning dependencies.
     pub fn len(&self) -> usize {
-        self.subscriptions.len()
+        self.entries.len()
     }
 }
 
