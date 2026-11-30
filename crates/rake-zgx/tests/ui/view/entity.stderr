@@ -1,0 +1,5 @@
+error: zgx view! does not support <view> yet
+ --> tests/ui/view/entity.rs:3:30
+  |
+3 |     let _ = rake_zgx::view!(<view entity={&state}/>);
+  |                              ^^^^

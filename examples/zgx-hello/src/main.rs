@@ -11,9 +11,8 @@ use rake_core::services::{ServiceRegistry, Services};
 use rake_core::storage::{MemoryBackend, Store};
 use rake_core::tasks::{TaskError, TaskState};
 use rake_core::{Command, Route, data};
-use rake_zgx::zgx::compose::{button, column, component, text, text_signal};
-use rake_zgx::zgx::style::Styled;
-use rake_zgx::{App, ZgxMountContext, ZgxRouteMount};
+use rake_zgx::zgx::compose::component;
+use rake_zgx::{App, ZgxMountContext, ZgxRouteMount, view};
 
 const APPLICATION_ID: &str = "example.zgx-hello";
 const ENDPOINT: &str = "https://example.com/";
@@ -140,59 +139,66 @@ impl ZgxRouteMount<Destination> for StatusMount {
             let shown = status.clone();
             let fetching = busy.clone();
 
-            column()
-                .p(24.)
-                .gap(12.)
-                .child(text_signal(move || route.get()))
-                .child(text(ENDPOINT))
-                .child(
-                    button()
-                        .child(text("Fetch HTTP status"))
-                        .disabled_when(move || fetching.get())
-                        .on_click(move || {
-                            let work = scope
-                                .spawn("Fetch HTTP status", fetch(services.http(), store.clone()));
-                            let task = match work {
-                                Ok(task) => task,
-                                Err(error) => {
-                                    status.set(error.to_string());
-                                    return;
-                                }
-                            };
-
-                            busy.set(true);
-                            status.set("Fetching…".into());
-                            let (status, busy, store, collector) = (
-                                status.clone(),
-                                busy.clone(),
-                                store.clone(),
-                                services.diagnostics(),
-                            );
-                            let tasks = tasks.clone();
-
-                            tasks.spawn(async move {
-                                let message = match task.wait().await {
-                                    Ok(TaskState::Completed) => {
-                                        match store.get(LAST_STATUS_KEY).await {
-                                            Ok(Some(code)) => format!(
-                                                "HTTP {code} · {} HTTP diagnostic records",
-                                                collector.snapshot().records.len()
-                                            ),
-                                            Ok(None) => {
-                                                "The completed request has no stored status.".into()
-                                            }
-                                            Err(error) => error.to_string(),
-                                        }
+            view!(
+                <div class="p-6 gap-3">
+                    {route.get()}
+                    "https://example.com/"
+                    <button
+                        aria-label="Fetch HTTP status"
+                        disabled={fetching.get()}
+                        on:click={
+                            move || {
+                                let work = scope.spawn(
+                                    "Fetch HTTP status",
+                                    fetch(services.http(), store.clone())
+                                );
+                                let task = match work {
+                                    Ok(task) => task,
+                                    Err(error) => {
+                                        status.set(error.to_string());
+                                        return;
                                     }
-                                    Ok(TaskState::Failed(error)) | Err(error) => error.to_string(),
+                                };
+
+                                busy.set(true);
+                                status.set("Fetching…".into());
+                                let (status, busy, store, collector) = (
+                                    status.clone(),
+                                    busy.clone(),
+                                    store.clone(),
+                                    services.diagnostics(),
+                                );
+                                let tasks = tasks.clone();
+
+                                tasks.spawn(async move {
+                                    let message = match task.wait().await {
+                                        Ok(TaskState::Completed) => {
+                                            match store.get(LAST_STATUS_KEY).await {
+                                                Ok(Some(code)) => format!(
+                                                    "HTTP {code} · {} HTTP diagnostic records",
+                                                    collector.snapshot().records.len()
+                                                ),
+                                                Ok(None) => {
+                                                    "The completed request has no stored status."
+                                                        .into()
+                                                }
+                                                Err(error) => error.to_string(),
+                                            }
+                                        }
+                                        Ok(TaskState::Failed(error)) | Err(error) =>
+                                            error.to_string(),
                                     Ok(state) => format!("Request ended ({state:?})"),
                                 };
                                 status.set(message);
                                 busy.set(false);
                             });
-                        }),
-                )
-                .child(text_signal(move || shown.get()))
+                        }}
+                    >
+                        "Fetch HTTP status"
+                    </button>
+                    {shown.get()}
+                </div>
+            )
         }))
     }
 }
