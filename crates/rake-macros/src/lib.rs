@@ -143,8 +143,8 @@ fn facade() -> syn::Result<Tokens> {
         "rake-app",
         "rak",
         "rake-gpui",
-        "rake-view-core",
         "rake-core",
+        "rake-view-core",
     ]
     .into_iter()
     .find_map(|package| crate_name(package).ok().map(|found| (package, found)))
