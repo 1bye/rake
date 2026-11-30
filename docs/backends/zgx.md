@@ -136,14 +136,16 @@ zgx's selector equality and could otherwise go stale.
 A `for` loop lowers to zgx `keyed`. Phase 2 supports one element root per row
 and a simple identifier pattern such as `for row in rows.get()`. The row root's
 explicit `id` expression is the reconciliation key; it is never derived from
-position. It must be `Clone + Eq + Hash + 'static`, and items must be owned
-`'static` values. The macro keys rows by evaluating the iterator in the keyed
-effect, keeps the current item values in effect-local storage, and constructs
-only rows zgx reports as new. Reordering therefore preserves each row's zgx
-node, local state, subscriptions and event bindings. Duplicate keys panic in
-zgx, as they do upstream. zgx's keyed region is itself a column layout box;
-this is an upstream structural difference from GPUI's direct sibling expansion
-and is documented rather than hidden.
+position. It must be an owned `Clone + Eq + Hash + 'static` value, and items
+must be owned `'static` values. Borrowed keys such as `&row.id` cannot satisfy
+that ownership boundary; clone non-`Copy` key fields in the key expression, for
+example `id={row.id.clone()}`. The macro keys rows by evaluating the iterator
+in the keyed effect, keeps the current item values in effect-local storage, and
+constructs only rows zgx reports as new. Reordering therefore preserves each
+row's zgx node, local state, subscriptions and event bindings. Duplicate keys
+panic in zgx, as they do upstream. zgx's keyed region is itself a column layout
+box; this is an upstream structural difference from GPUI's direct sibling
+expansion and is documented rather than hidden.
 
 Uppercase components construct the typed Rust struct as in the shared grammar
 and then call `rake_zgx::ZgxComponent::into_view`. Paired tags supply

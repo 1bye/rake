@@ -51,6 +51,36 @@ fn keyed_reorder_retains_row_node_identity() {
     assert_eq!(handle.find("2"), Some(second));
 }
 
+struct RowView {
+    id: String,
+    label: String,
+}
+
+impl ZgxComponent for RowView {
+    fn into_view(self) -> View {
+        rake_zgx::zgx::compose::div()
+            .id(self.id)
+            .child(rake_zgx::zgx::compose::text(self.label))
+    }
+}
+
+#[test]
+fn keyed_component_rows_can_use_cloned_owned_keys() {
+    let mut ui = Ui::new(300., 200.);
+    let rows = ui.signal(vec![(String::from("row-1"), String::from("alpha"))]);
+    let rows_in_view = rows.clone();
+
+    let handle = ui.mount(view!(
+        <div>
+            for row in rows_in_view.get() {
+                <RowView id={row.0.clone()} label={row.1} />
+            }
+        </div>
+    ));
+
+    assert!(handle.find("row-1").is_some());
+}
+
 struct Rows {
     children: Vec<View>,
 }
@@ -90,6 +120,60 @@ fn containers_buttons_conditionals_styles_and_components_compile() {
                 }
             </div>
         </Rows>
+    ));
+
+    assert!(handle.is_mounted());
+}
+
+#[test]
+fn supported_static_utility_mapping_compiles() {
+    let mut ui = Ui::new(300., 200.);
+
+    let handle = ui.mount(view!(
+        <div
+            class="flex-row flex-col flex-wrap items-start items-center items-end items-stretch justify-start justify-center justify-end justify-between justify-around grow grow-0 shrink-0 w-full h-full min-w-0 min-h-0 overflow-hidden overflow-x-hidden overflow-y-hidden relative absolute truncate whitespace-nowrap cursor-pointer select-text text-left text-center text-right font-normal font-medium font-semibold font-bold text-xs text-sm text-base text-lg text-xl text-2xl text-3xl rounded-none rounded-sm rounded rounded-md rounded-lg rounded-xl border-0 border border-1 border-2 opacity-50 opacity-[0.5] text-[#123456] bg-[#12345678] border-[#abc] font-[SF_Pro] w-1/2 h-1/3 w-4 h-[2rem] w-[50%] size-8 min-w-4 max-w-8 min-h-4 max-h-8 p-1 px-2 py-3 pt-4 pr-5 pb-6 pl-7 m-1 mx-2 my-3 mt-4 mr-5 mb-6 ml-7 -mt-1 gap-1 gap-x-2 gap-y-3 top-1 right-2 bottom-3 left-4 basis-8 text-[13px]"
+        />
+    ));
+
+    assert!(handle.is_mounted());
+}
+
+#[test]
+fn semantic_elements_text_attributes_and_events_compile() {
+    let mut ui = Ui::new(300., 200.);
+
+    let handle = ui.mount(view!(
+        <article
+            class="w-1/2 h-1/2 overflow-hidden relative"
+            style={|s| s.opacity(0.9)}
+            role={rake_zgx::zgx::semantics::Role::Group}
+        >
+            <ul>
+                <li>"First"</li>
+            </ul>
+            <p
+                select-text={true}
+                wrap={true}
+                ellipsis={true}
+                max-lines={2}
+            >
+                "Line"
+                <br/>
+                {String::from("tail")}
+            </p>
+            <button
+                aria-description="Runs the action"
+                aria-expanded={false}
+                focusable={true}
+                on:event={move |_cx| {}}
+                on:click={move |_modifiers| {}}
+                on:key-down={move || {}}
+                on:pointer-down={move |_cx| {}}
+                on:input={move || {}}
+            >
+                "Run"
+            </button>
+        </article>
     ));
 
     assert!(handle.is_mounted());
