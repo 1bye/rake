@@ -3065,23 +3065,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rake-portable-counter"
-version = "0.1.0"
-dependencies = [
- "rake-view-portable",
-]
-
-[[package]]
-name = "rake-portable-counter-zgx"
-version = "0.1.0"
-dependencies = [
- "rake-core",
- "rake-portable-counter",
- "rake-view-portable",
- "rake-zgx",
-]
-
-[[package]]
 name = "rake-protocol"
 version = "0.1.0-alpha.7"
 dependencies = [
@@ -3105,10 +3088,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rake-view-portable"
-version = "0.1.0-alpha.7"
-
-[[package]]
 name = "rake-view-syntax"
 version = "0.1.0-alpha.7"
 dependencies = [
@@ -3124,7 +3103,6 @@ dependencies = [
  "event-listener",
  "futures",
  "rake-core",
- "rake-view-portable",
  "rake-zgx-macros",
  "thiserror 2.0.21",
  "tracing",

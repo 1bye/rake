@@ -7808,14 +7808,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rake-portable-counter"
-version = "0.1.0"
-dependencies = [
- "rake-app",
- "rake-view-portable",
-]
-
-[[package]]
 name = "rake-preview"
 version = "0.1.0"
 dependencies = [
@@ -7940,13 +7932,6 @@ name = "rake-view"
 version = "0.1.0"
 dependencies = [
  "rake-app",
-]
-
-[[package]]
-name = "rake-view-portable"
-version = "0.1.0-alpha.7"
-dependencies = [
- "rake-gpui",
 ]
 
 [[package]]

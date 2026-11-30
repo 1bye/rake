@@ -13,7 +13,6 @@ mod app;
 mod driver;
 mod host;
 mod mount;
-pub mod portable;
 
 pub use app::{App, AppBuilder, Error};
 pub use mount::{ZgxMountContext, ZgxRouteMount};
