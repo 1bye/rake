@@ -22,6 +22,7 @@ use rake_view_core::portable::{Backend, ButtonSpec, ContainerSpec, Direction, Se
 pub use rake_view_core::portable::{Backend as PortableBackend, Setup as PortableSetup};
 use zgx::compose::{self, View};
 use zgx::reactive::Runtime as ZgxRuntime;
+use zgx::style::Styled;
 
 thread_local! {
     static ZGX_RUNTIME: RefCell<Option<ZgxRuntime>> = const { RefCell::new(None) };
@@ -40,11 +41,31 @@ fn zgx_runtime() -> ZgxRuntime {
     })
 }
 
+trait ZgxSpawn {
+    fn spawn(&self, future: LocalBoxFuture);
+
+    fn spawn_scoped(&self, future: LocalBoxFuture) -> Box<dyn TaskCancellation>;
+}
+
+struct DesktopSpawn {
+    spawner: zgx_desktop::TaskSpawner,
+}
+
+impl ZgxSpawn for DesktopSpawn {
+    fn spawn(&self, future: LocalBoxFuture) {
+        self.spawner.spawn(future);
+    }
+
+    fn spawn_scoped(&self, future: LocalBoxFuture) -> Box<dyn TaskCancellation> {
+        Box::new(Token(self.spawner.spawn_scoped(future)))
+    }
+}
+
 /// zgx task-runner scheduling for the neutral runtime.
 pub struct ZgxHooks {
     runtime: Rc<OnceCell<Runtime>>,
     scheduled: Rc<Cell<bool>>,
-    spawner: zgx_desktop::TaskSpawner,
+    spawner: Rc<dyn ZgxSpawn>,
 }
 
 impl ZgxHooks {
@@ -53,7 +74,7 @@ impl ZgxHooks {
         Self {
             runtime: Rc::new(OnceCell::new()),
             scheduled: Rc::new(Cell::new(false)),
-            spawner,
+            spawner: Rc::new(DesktopSpawn { spawner }),
         }
     }
 
@@ -67,6 +88,10 @@ impl ZgxHooks {
     }
 }
 
+#[expect(
+    dead_code,
+    reason = "the guard is held purely for cancel-on-drop ownership"
+)]
 struct Token(zgx_desktop::ScopedTask);
 
 impl TaskCancellation for Token {}
@@ -80,20 +105,17 @@ impl BackendHooks for ZgxHooks {
         let runtime = self.runtime.clone();
         let scheduled = self.scheduled.clone();
 
-        self.spawner.spawn(async move {
+        self.spawner.spawn(Box::pin(async move {
             scheduled.set(false);
 
             if let Some(runtime) = runtime.get() {
                 runtime.flush();
             }
-        });
+        }));
     }
 
     fn spawn_local(&self, future: LocalBoxFuture) -> Box<dyn TaskCancellation> {
-        match self.spawner.spawn_scoped(future) {
-            Some(task) => Box::new(Token(task)),
-            None => Box::new(()),
-        }
+        self.spawner.spawn_scoped(future)
     }
 }
 
@@ -103,7 +125,11 @@ pub struct ZgxBackend;
 impl Backend for ZgxBackend {
     type View = View;
 
-    fn container(_cx: &mut Setup<Self>, spec: ContainerSpec, children: Vec<Self::View>) -> Self::View {
+    fn container(
+        _cx: &mut Setup<Self>,
+        spec: ContainerSpec,
+        children: Vec<Self::View>,
+    ) -> Self::View {
         let mut view = match spec.direction {
             Some(Direction::Row) => compose::row(),
             Some(Direction::Overlay) => compose::overlay(),
@@ -130,7 +156,10 @@ impl Backend for ZgxBackend {
         compose::text(text)
     }
 
-    fn bound_text(cx: &mut Setup<Self>, mut compute: impl FnMut(&mut Cx) -> String + 'static) -> Self::View {
+    fn bound_text(
+        cx: &mut Setup<Self>,
+        mut compute: impl FnMut(&mut Cx) -> String + 'static,
+    ) -> Self::View {
         let zgx = zgx_runtime();
         let initial = compute(cx.cx());
         let out = zgx.signal(initial);
@@ -145,7 +174,11 @@ impl Backend for ZgxBackend {
         compose::text_signal(move || out.get())
     }
 
-    fn button(cx: &mut Setup<Self>, spec: ButtonSpec, mut on_click: impl FnMut(&mut Cx) + 'static) -> Self::View {
+    fn button(
+        cx: &mut Setup<Self>,
+        spec: ButtonSpec,
+        mut on_click: impl FnMut(&mut Cx) + 'static,
+    ) -> Self::View {
         let runtime = cx.cx().runtime();
         let ncx = cx.cx().clone();
         let mut view = compose::button()
@@ -218,5 +251,126 @@ impl Backend for ZgxBackend {
                 }
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::future::pending;
+
+    struct TestSpawn {
+        executor: Rc<RefCell<zgx::task::LocalExecutor>>,
+    }
+
+    struct TestToken {
+        _task: zgx::task::TaskHandle,
+    }
+
+    impl TaskCancellation for TestToken {}
+
+    impl ZgxSpawn for TestSpawn {
+        fn spawn(&self, future: LocalBoxFuture) {
+            self.executor.borrow_mut().spawn(future);
+        }
+
+        fn spawn_scoped(&self, future: LocalBoxFuture) -> Box<dyn TaskCancellation> {
+            Box::new(TestToken {
+                _task: self.executor.borrow_mut().spawn_scoped(future),
+            })
+        }
+    }
+
+    fn test_hooks() -> (ZgxHooks, Rc<RefCell<zgx::task::LocalExecutor>>) {
+        let executor = Rc::new(RefCell::new(zgx::task::LocalExecutor::new()));
+        let hooks = ZgxHooks {
+            runtime: Rc::new(OnceCell::new()),
+            scheduled: Rc::new(Cell::new(false)),
+            spawner: Rc::new(TestSpawn {
+                executor: executor.clone(),
+            }),
+        };
+
+        (hooks, executor)
+    }
+
+    #[test]
+    fn owner_disposal_cancels_async_work_on_the_zgx_runner() {
+        struct Capture(Rc<Cell<bool>>);
+
+        impl Drop for Capture {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+
+        let (hooks, executor) = test_hooks();
+        let runtime = hooks.runtime();
+        let root = runtime.root_cx();
+        let mut child = root.child();
+        let dropped = Rc::new(Cell::new(false));
+        let capture = Capture(dropped.clone());
+
+        child.spawn(async move {
+            let _capture = capture;
+
+            pending::<()>().await;
+        });
+        assert_eq!(executor.borrow_mut().tick(), 1);
+        assert!(!dropped.get());
+
+        child.owner().dispose(&root);
+        executor.borrow_mut().tick();
+
+        assert!(dropped.get());
+    }
+
+    #[test]
+    fn unmounting_bound_text_drops_its_zgx_subscription() {
+        let zgx_runtime = ZgxRuntime::new();
+
+        install_zgx_runtime(zgx_runtime.clone());
+        let mut ui = zgx::widgets::Ui::with_runtime(zgx_runtime.clone(), 200., 100.);
+        let neutral = Runtime::new();
+        let root = neutral.root_cx();
+        let mut setup = Setup::<ZgxBackend>::new(root);
+        let value = setup.signal(1_u32);
+        let view = ZgxBackend::bound_text(&mut setup, move |cx| value.get(cx).to_string());
+        let baseline = zgx_runtime.effect_count();
+        let handle = ui.mount(view);
+
+        zgx_runtime.flush();
+        assert!(zgx_runtime.effect_count() > baseline);
+
+        handle.unmount();
+
+        assert_eq!(zgx_runtime.effect_count(), baseline);
+    }
+
+    #[test]
+    fn unmounting_keyed_rows_drops_the_region_subscription() {
+        let zgx_runtime = ZgxRuntime::new();
+
+        install_zgx_runtime(zgx_runtime.clone());
+        let mut ui = zgx::widgets::Ui::with_runtime(zgx_runtime.clone(), 200., 100.);
+        let neutral = Runtime::new();
+        let root = neutral.root_cx();
+        let mut setup = Setup::<ZgxBackend>::new(root);
+        let rows = setup.signal(vec![1_u32, 2, 3]);
+        let view = ZgxBackend::keyed(
+            &mut setup,
+            move |cx| rows.get(cx),
+            |row| *row,
+            |row, setup| ZgxBackend::text(setup, &format!("row {row}")),
+        );
+        let baseline = zgx_runtime.effect_count();
+        let handle = ui.mount(view);
+
+        zgx_runtime.flush();
+        assert!(zgx_runtime.effect_count() > baseline);
+
+        handle.unmount();
+
+        assert_eq!(zgx_runtime.effect_count(), baseline);
     }
 }
