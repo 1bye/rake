@@ -7,8 +7,8 @@ use std::rc::Rc;
 use portable_counter::{Counter, CounterControl};
 use rake_core::control::CommandError;
 use rake_core::router::{MountError, PreparedPage};
-use rake_reactive::{Cx, Runtime};
 use rake_core::{Command, Route, data};
+use rake_reactive::{Cx, Runtime};
 use rake_zgx::portable::{PortableSetup as Setup, ZgxBackend, ZgxHooks, install_zgx_runtime};
 use rake_zgx::{App, ZgxMountContext, ZgxRouteMount};
 
@@ -49,10 +49,7 @@ type SharedState = Rc<OnceCell<(Runtime, CounterControl)>>;
 
 fn operate(
     shared: &SharedState,
-    action: impl FnOnce(
-        &CounterControl,
-        &mut Cx,
-    ) -> Option<String>,
+    action: impl FnOnce(&CounterControl, &mut Cx) -> Option<String>,
 ) -> Result<String, CommandError> {
     let Some((runtime, control)) = shared.get().cloned() else {
         return Err(CommandError::Failed("counter view is not mounted".into()));
