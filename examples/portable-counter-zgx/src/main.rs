@@ -77,7 +77,10 @@ impl ZgxRouteMount<Destination> for CounterMount {
         context: ZgxMountContext<Destination>,
     ) -> Result<rake_zgx::zgx::compose::View, MountError> {
         install_zgx_runtime(context.runtime);
-        let runtime = ZgxHooks::new(context.tasks).runtime();
+        let tasks = context
+            .tasks
+            .ok_or_else(|| MountError("the zgx window task spawner is unavailable".into()))?;
+        let runtime = ZgxHooks::new(tasks).runtime();
         let control = CounterControl::default();
         let mut ncx = runtime.root_cx();
 

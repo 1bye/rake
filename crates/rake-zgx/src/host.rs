@@ -43,6 +43,7 @@ struct EntryShell {
 
 struct WindowShell {
     keys: Signal<Vec<EntryId>>,
+    tasks: OnceCell<zgx_desktop::TaskSpawner>,
     entries: RefCell<BTreeMap<EntryId, Rc<EntryShell>>>,
     handle: RefCell<Option<Rc<dyn NativeWindow>>>,
     attached: Cell<bool>,
@@ -52,6 +53,7 @@ impl WindowShell {
     fn new(runtime: &zgx::reactive::Runtime) -> Self {
         Self {
             keys: runtime.signal(Vec::new()),
+            tasks: OnceCell::new(),
             entries: RefCell::new(BTreeMap::new()),
             handle: RefCell::new(None),
             attached: Cell::new(false),
@@ -74,7 +76,6 @@ struct HostInner<R: Route> {
     windows: RefCell<BTreeMap<WindowId, Rc<WindowShell>>>,
     navigator: RefCell<Option<Navigator<R>>>,
     runtime: OnceCell<zgx::reactive::Runtime>,
-    tasks: OnceCell<zgx_desktop::TaskSpawner>,
     factory: RefCell<Option<WindowFactory>>,
     driver: RefCell<Weak<DriverInner>>,
     new_window_options: Rc<dyn Fn(WindowId) -> WindowOptions>,
@@ -103,7 +104,6 @@ impl<R: Route> Host<R> {
                 windows: RefCell::new(BTreeMap::new()),
                 navigator: RefCell::new(None),
                 runtime: OnceCell::new(),
-                tasks: OnceCell::new(),
                 factory: RefCell::new(None),
                 driver: RefCell::new(driver),
                 new_window_options,
@@ -134,14 +134,6 @@ impl<R: Route> Host<R> {
             .ok_or_else(|| MountError("the initial zgx window is not attached".into()))
     }
 
-    fn tasks(&self) -> Result<zgx_desktop::TaskSpawner, MountError> {
-        self.inner
-            .tasks
-            .get()
-            .cloned()
-            .ok_or_else(|| MountError("the initial zgx window is not attached".into()))
-    }
-
     fn shell(&self, id: WindowId) -> Result<Rc<WindowShell>, MountError> {
         let runtime = self.runtime()?;
 
@@ -158,7 +150,6 @@ impl<R: Route> Host<R> {
         let runtime = cx.ui.runtime.clone();
 
         let _ = self.inner.runtime.set(runtime);
-        let _ = self.inner.tasks.set(cx.tasks.clone());
         if self.inner.factory.borrow().is_none() {
             *self.inner.factory.borrow_mut() = Some(cx.windows.clone());
         }
@@ -172,6 +163,7 @@ impl<R: Route> Host<R> {
         };
 
         *shell.handle.borrow_mut() = Some(Rc::new(cx.window.clone()));
+        let _ = shell.tasks.set(cx.tasks.clone());
         if let Some(driver) = self.inner.driver.borrow().upgrade() {
             Driver::attach_window_weak(&Rc::downgrade(&driver), &cx.tasks, cx.window.clone());
         }
@@ -320,10 +312,7 @@ impl<R: Route> RouteMount<R> for Host<R> {
             Ok(shell) => shell,
             Err(error) => return Box::pin(async { Err(error) }),
         };
-        let tasks = match self.tasks() {
-            Ok(tasks) => tasks,
-            Err(error) => return Box::pin(async { Err(error) }),
-        };
+        let tasks = shell.tasks.get().cloned();
         let window_id = context.window_id;
         let entry_id = context.entry_id;
         let mount = self.mount.clone();
@@ -435,6 +424,7 @@ impl<R: Route> WindowHost for Host<R> {
 
                 let _ = build_inner.runtime.set(runtime);
                 *build_shell.handle.borrow_mut() = Some(Rc::new(cx.window.clone()));
+                let _ = build_shell.tasks.set(cx.tasks.clone());
                 Driver::attach_window_weak(&build_driver, &cx.tasks, cx.window.clone());
 
                 if !build_shell.attached.replace(true) {
