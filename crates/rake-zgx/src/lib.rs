@@ -17,9 +17,9 @@ mod mount;
 pub use app::{App, AppBuilder, Error};
 pub use mount::{ZgxMountContext, ZgxRouteMount};
 
+pub use rake_zgx_macros::view;
 pub use zgx;
 pub use zgx_desktop;
-pub use rake_zgx_macros::view;
 
 /// Converts a typed zgx component struct into its declarative view.
 ///
