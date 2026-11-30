@@ -43,3 +43,11 @@ fn source_layout_retains_delimiters_and_rejects_recovered_syntax_errors() {
 
     assert!(recovered.layout().is_err());
 }
+
+#[test]
+fn recovered_validation_includes_markup_valued_properties() {
+    let view: View = syn::parse_str(r#"<Card header={<div id="a" id="b"/>}/>"#).unwrap();
+    let error = view.validate_recovered().expect_err("duplicate nested id");
+
+    assert!(error.to_string().contains("duplicate attribute `id`"));
+}

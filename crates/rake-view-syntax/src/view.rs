@@ -278,6 +278,12 @@ impl View {
                 }
             }
 
+            for attribute in &element.attributes {
+                if let AttributeValue::Markup(markup) = &attribute.value {
+                    element_errors(markup, errors);
+                }
+            }
+
             for node in &element.children {
                 node_errors(node, errors);
             }
