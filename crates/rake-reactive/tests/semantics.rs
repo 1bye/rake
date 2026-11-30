@@ -6,7 +6,10 @@ use std::fmt;
 use std::rc::Rc;
 use std::task::{Context as TaskContext, Waker};
 
-use rake_reactive::{BackendHooks, Cx, LocalBoxFuture, ResourceStatus, Runtime, TaskCancellation};
+use rake_reactive::{
+    BackendHooks, Cx, DependencyTracker, LocalBoxFuture, OwnerResources, ResourceStatus, Runtime,
+    ScopedContext, SubscriptionReconciler, TaskCancellation,
+};
 
 fn noop_waker() -> Waker {
     Waker::noop().clone()
@@ -576,4 +579,96 @@ fn owner_scoped_spawn_runs_to_completion_when_alive() {
 
     harness.drive();
     assert!(completed.get());
+}
+
+#[test]
+fn dependency_tracker_nests_scopes_and_reuses_buffers() {
+    let tracker = DependencyTracker::default();
+    let mut reused = Vec::new();
+
+    let outer = tracker.collect_into(&mut reused, || {
+        tracker.record(1);
+        let (_, inner) = tracker.collect(|| {
+            tracker.record(2);
+        });
+
+        assert_eq!(inner, [2]);
+        tracker.record(3);
+
+        "value"
+    });
+
+    assert_eq!(outer, "value");
+    assert_eq!(reused, [1, 3]);
+}
+
+#[test]
+fn subscription_reconciler_installs_additions_and_drops_removals() {
+    let mut reconciler = SubscriptionReconciler::default();
+    let first = reconciler.replace([1, 2, 2], |key| Some(format!("s{key}")));
+    let second = reconciler.replace([2, 3], |key| Some(format!("s{key}")));
+
+    assert_eq!(first.added, [1, 2]);
+    assert!(first.removed.is_empty());
+    assert_eq!(second.added, [3]);
+    assert_eq!(second.removed, [1]);
+    assert_eq!(reconciler.len(), 2);
+
+    let unavailable = reconciler.replace([4], |_| None::<String>);
+    let retry = reconciler.replace([4], |key| Some(format!("s{key}")));
+
+    assert_eq!(unavailable.added, [4]);
+    assert_eq!(retry.added, [4]);
+    assert_eq!(reconciler.len(), 1);
+}
+
+#[test]
+fn scoped_context_shadows_parents_and_removes_scopes() {
+    let mut context = ScopedContext::default();
+
+    context.install(0, 0);
+    context.install(1, 0);
+    context.provide(0, String::from("root"));
+    context.provide(1, String::from("child"));
+
+    assert_eq!(context.context::<String>(1).as_deref(), Some("child"));
+    assert_eq!(context.context::<String>(0).as_deref(), Some("root"));
+
+    context.remove(1);
+
+    assert_eq!(context.context::<String>(1), None);
+    assert_eq!(context.context::<u32>(0), None);
+}
+
+#[test]
+fn owner_resources_dispose_in_shared_order() {
+    struct Token(&'static str, Rc<RefCell<Vec<&'static str>>>);
+
+    impl Drop for Token {
+        fn drop(&mut self) {
+            self.1.borrow_mut().push(self.0);
+        }
+    }
+
+    let drops = Rc::new(RefCell::new(Vec::new()));
+
+    type Cleanup = Box<dyn FnOnce(&mut Vec<&'static str>)>;
+    type Resources = OwnerResources<Cleanup, Token, Token, &'static str>;
+
+    let mut resources = Resources::default();
+
+    resources.push_task(Token("task", drops.clone()));
+    resources.push_cleanup(Box::new(|events| events.push("cleanup-outer")));
+    resources.push_cleanup(Box::new(|events| events.push("cleanup-inner")));
+    resources.push_retained(Token("retained", drops.clone()));
+    resources.push_signal("signal");
+
+    let mut events = Vec::new();
+
+    resources.dispose_with(&mut events, |signal, events| {
+        events.push(signal);
+    });
+
+    assert_eq!(events, ["cleanup-inner", "cleanup-outer", "signal"]);
+    assert_eq!(drops.borrow().as_slice(), ["task", "retained"]);
 }

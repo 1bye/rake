@@ -151,13 +151,6 @@ impl<T: 'static> Signal<T> {
         read(self.read(cx))
     }
 
-    #[doc = "Returns the underlying GPUI entity. Panics after disposal."]
-    pub fn entity(self, cx: &App) -> Entity<T> {
-        self.resolve(cx)
-            .expect("signal has been disposed or belongs to another application")
-            .clone()
-    }
-
     #[doc = "Replaces the value and notifies its readers. Disposed signals do nothing."]
     pub fn set<C: super::SignalContext>(self, cx: &mut C, value: T) {
         self.update(cx, |current| *current = value);
@@ -234,5 +227,23 @@ impl<T: 'static> Signal<T> {
     #[doc = "Whether this handle still refers to a registered entity in this application."]
     pub fn is_alive(self, cx: &App) -> bool {
         self.resolve(cx).is_some()
+    }
+}
+
+/// GPUI-only entity escape hatch for experimental reactive signals.
+///
+/// This trait intentionally lives in the GPUI adapter rather than the neutral
+/// signal API. Portable code must use signal reads and writes; direct entity
+/// access is available only when a leaf has already chosen GPUI.
+pub trait SignalExt<T: 'static> {
+    /// Returns the underlying GPUI entity. Panics after disposal.
+    fn entity(self, cx: &App) -> Entity<T>;
+}
+
+impl<T: 'static> SignalExt<T> for Signal<T> {
+    fn entity(self, cx: &App) -> Entity<T> {
+        self.resolve(cx)
+            .expect("signal has been disposed or belongs to another application")
+            .clone()
     }
 }

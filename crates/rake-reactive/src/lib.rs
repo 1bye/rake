@@ -1034,6 +1034,254 @@ impl<K: Clone + Eq + Hash> DependencyReconciler<K> {
     }
 }
 
+/// A renderer-independent dependency collection stack.
+///
+/// Backend adapters keep this owner in their application state. Dependency
+/// values remain backend-defined; the tracker supplies nesting, panic-safe
+/// scope pop, and pass-through of the adapter's reusable dependency buffer.
+pub struct DependencyTracker<D> {
+    stack: Rc<RefCell<Vec<Vec<D>>>>,
+}
+
+impl<D> Clone for DependencyTracker<D> {
+    fn clone(&self) -> Self {
+        Self {
+            stack: Rc::clone(&self.stack),
+        }
+    }
+}
+
+impl<D> Default for DependencyTracker<D> {
+    fn default() -> Self {
+        Self {
+            stack: Rc::new(RefCell::new(Vec::new())),
+        }
+    }
+}
+
+struct DependencyTrackingScope<D>(DependencyTracker<D>);
+
+impl<D> Drop for DependencyTrackingScope<D> {
+    fn drop(&mut self) {
+        self.0.stack.borrow_mut().pop();
+    }
+}
+
+impl<D> DependencyTracker<D> {
+    /// Runs `read` in a fresh collection scope.
+    pub fn collect<R>(&self, read: impl FnOnce() -> R) -> (R, Vec<D>) {
+        let mut dependencies = Vec::new();
+        let value = self.collect_into(&mut dependencies, read);
+
+        (value, dependencies)
+    }
+
+    /// Runs `read`, reusing the supplied vector as the collection buffer.
+    pub fn collect_into<R>(&self, dependencies: &mut Vec<D>, read: impl FnOnce() -> R) -> R {
+        self.stack.borrow_mut().push(std::mem::take(dependencies));
+        let scope = DependencyTrackingScope(self.clone());
+        let value = read();
+
+        *dependencies = std::mem::take(scope.0.stack.borrow_mut().last_mut().unwrap());
+
+        value
+    }
+
+    /// Records one backend-defined dependency in the innermost active scope.
+    /// Reads outside a tracked computation are ignored.
+    pub fn record(&self, dependency: D) {
+        if let Some(dependencies) = self.stack.borrow_mut().last_mut() {
+            dependencies.push(dependency);
+        }
+    }
+}
+
+/// Reconciles backend-native subscription ownership for changing dependencies.
+///
+/// `K` identifies a dependency, while `S` is the backend subscription token.
+/// The reconciler computes set changes with [`DependencyReconciler`] and owns
+/// only the subscription tokens for currently active keys. New subscriptions
+/// are installed before stale tokens are dropped, matching the replacement
+/// ordering required by renderer observers.
+pub struct SubscriptionReconciler<K, S> {
+    dependencies: DependencyReconciler<K>,
+    subscriptions: HashMap<K, S>,
+}
+
+impl<K, S> Default for SubscriptionReconciler<K, S> {
+    fn default() -> Self {
+        Self {
+            dependencies: DependencyReconciler::default(),
+            subscriptions: HashMap::new(),
+        }
+    }
+}
+
+impl<K: Clone + Eq + Hash, S> SubscriptionReconciler<K, S> {
+    /// Replaces the dependency set, subscribing only additions and dropping removals.
+    pub fn replace(
+        &mut self,
+        dependencies: impl IntoIterator<Item = K>,
+        mut subscribe: impl FnMut(&K) -> Option<S>,
+    ) -> DependencyDiff<K> {
+        let diff = self.dependencies.replace(dependencies);
+
+        for key in &diff.added {
+            if let Some(subscription) = subscribe(key) {
+                self.subscriptions.insert(key.clone(), subscription);
+            } else {
+                self.dependencies.entries.remove(key);
+            }
+        }
+
+        for key in &diff.removed {
+            self.subscriptions.remove(key);
+        }
+
+        diff
+    }
+
+    /// Whether no subscription-owning dependency is active.
+    pub fn is_empty(&self) -> bool {
+        self.subscriptions.is_empty()
+    }
+
+    /// Number of active subscription-owning dependencies.
+    pub fn len(&self) -> usize {
+        self.subscriptions.len()
+    }
+}
+
+/// Hierarchical typed context storage shared by backend adapters.
+///
+/// Keys are backend-defined component or owner identities. Lookup walks from
+/// the starting key through installed parents and stops if a cycle reaches its
+/// own parent, matching mount-time provider-chain semantics.
+pub struct ScopedContext<K> {
+    entries: HashMap<K, ScopedContextEntry<K>>,
+}
+
+struct ScopedContextEntry<K> {
+    parent: K,
+    values: HashMap<TypeId, Rc<dyn Any>>,
+}
+
+impl<K> Default for ScopedContext<K> {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+        }
+    }
+}
+
+impl<K: Copy + Eq + Hash> ScopedContext<K> {
+    /// Installs or replaces a scope and its parent link.
+    pub fn install(&mut self, key: K, parent: K) {
+        self.entries.insert(
+            key,
+            ScopedContextEntry {
+                parent,
+                values: HashMap::new(),
+            },
+        );
+    }
+
+    /// Removes a scope and all values it provided.
+    pub fn remove(&mut self, key: K) {
+        self.entries.remove(&key);
+    }
+
+    /// Provides one typed value in a scope.
+    pub fn provide<T: 'static>(&mut self, key: K, value: T) {
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.values.insert(TypeId::of::<T>(), Rc::new(value));
+        }
+    }
+
+    /// Looks up the closest typed value along the parent chain.
+    pub fn context<T: Clone + 'static>(&self, start: K) -> Option<T> {
+        let mut key = start;
+
+        while let Some(entry) = self.entries.get(&key) {
+            if let Some(value) = entry.values.get(&TypeId::of::<T>()) {
+                return value.downcast_ref::<T>().cloned();
+            }
+
+            if key == entry.parent {
+                break;
+            }
+
+            key = entry.parent;
+        }
+
+        None
+    }
+}
+
+/// Owner-scoped resource lists and backend-independent disposal ordering.
+///
+/// Backends keep their concrete cleanup, task, retained-object, and signal
+/// registration types. `dispose_with` enforces the shared ordering: cancel
+/// tasks first, run cleanups in reverse registration order, release retained
+/// objects, then dispose owned signals.
+pub struct OwnerResources<C, T, R, S> {
+    cleanups: Vec<C>,
+    tasks: Vec<T>,
+    retained: Vec<R>,
+    signals: Vec<S>,
+}
+
+impl<C, T, R, S> Default for OwnerResources<C, T, R, S> {
+    fn default() -> Self {
+        Self {
+            cleanups: Vec::new(),
+            tasks: Vec::new(),
+            retained: Vec::new(),
+            signals: Vec::new(),
+        }
+    }
+}
+
+impl<C, T, R, S> OwnerResources<C, T, R, S> {
+    /// Registers an unmount cleanup.
+    pub fn push_cleanup(&mut self, cleanup: C) {
+        self.cleanups.push(cleanup);
+    }
+
+    /// Registers a cancel-on-drop task token.
+    pub fn push_task(&mut self, task: T) {
+        self.tasks.push(task);
+    }
+
+    /// Registers a retained backend object.
+    pub fn push_retained(&mut self, retained: R) {
+        self.retained.push(retained);
+    }
+
+    /// Registers an owned signal disposal record.
+    pub fn push_signal(&mut self, signal: S) {
+        self.signals.push(signal);
+    }
+
+    /// Disposes resources in the shared owner order.
+    pub fn dispose_with<A>(&mut self, context: &mut A, mut dispose_signal: impl FnMut(S, &mut A))
+    where
+        C: FnOnce(&mut A),
+    {
+        self.tasks.clear();
+
+        for cleanup in self.cleanups.drain(..).rev() {
+            cleanup(context);
+        }
+
+        self.retained.clear();
+
+        for signal in self.signals.drain(..) {
+            dispose_signal(signal, context);
+        }
+    }
+}
+
 /// A copyable generational signal handle.
 pub struct Signal<T: 'static> {
     key: NodeKey,

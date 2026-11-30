@@ -1,7 +1,7 @@
-use std::any::{Any, TypeId};
-use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
+
+use rake_reactive::{OwnerResources, ScopedContext};
 
 use crate::gpui::{
     AnyElement, AnyEntity, App, AsyncApp, Context, EntityId, Global, IntoElement, Render, Task,
@@ -24,37 +24,21 @@ struct Retained {
 
 #[derive(Default)]
 pub(super) struct Owner {
-    signals: Vec<Registration>,
+    resources: OwnerResources<super::effect::Cleanup, Task<()>, Retained, Registration>,
     #[cfg(feature = "devtools")]
     inspection: Vec<super::inspection::Entry>,
-    tasks: Vec<Task<()>>,
-    retained: Vec<Retained>,
-    cleanups: Vec<super::effect::Cleanup>,
 }
 
 impl Owner {
     fn dispose(&mut self, cx: &mut App) {
-        self.tasks.clear();
-
-        for cleanup in self.cleanups.drain(..).rev() {
-            cleanup(cx);
-        }
-
-        self.retained.clear();
-
-        for signal in self.signals.drain(..) {
+        self.resources.dispose_with(cx, |signal, cx| {
             (signal.dispose)(signal.key, cx);
-        }
+        });
     }
 }
 
-struct Provider {
-    parent: EntityId,
-    values: HashMap<TypeId, Rc<dyn Any>>,
-}
-
 #[derive(Default)]
-struct Providers(HashMap<EntityId, Provider>);
+struct Providers(ScopedContext<EntityId>);
 
 impl Global for Providers {}
 
@@ -72,13 +56,7 @@ impl<'a, 'cx, V: 'static> Setup<'a, 'cx, V> {
         let id = cx.entity_id();
         let parent = window.current_view();
 
-        cx.default_global::<Providers>().0.insert(
-            id,
-            Provider {
-                parent,
-                values: HashMap::new(),
-            },
-        );
+        cx.default_global::<Providers>().0.install(id, parent);
 
         Self {
             cx,
@@ -92,7 +70,7 @@ impl<'a, 'cx, V: 'static> Setup<'a, 'cx, V> {
     pub fn signal<T: 'static>(&mut self, value: T) -> Signal<T> {
         let signal = Signal::new(self.cx, value);
 
-        self.owner.signals.push(Registration {
+        self.owner.resources.push_signal(Registration {
             key: signal.key,
             dispose: |key, cx| Signal::<T>::from_key(key).dispose(cx),
         });
@@ -138,50 +116,34 @@ impl<'a, 'cx, V: 'static> Setup<'a, 'cx, V> {
         #[cfg(feature = "view-test-support")]
         let lifetime = super::stats::Lifetime::new(self.cx, super::stats::Kind::Task);
 
-        self.owner.tasks.push(App::spawn(self.cx, async move |cx| {
-            #[cfg(feature = "view-test-support")]
-            let _lifetime = lifetime;
+        self.owner
+            .resources
+            .push_task(App::spawn(self.cx, async move |cx| {
+                #[cfg(feature = "view-test-support")]
+                let _lifetime = lifetime;
 
-            task(cx).await;
-        }));
+                task(cx).await;
+            }));
     }
 
     #[doc = "Runs a cleanup while the application is still available at unmount."]
     pub fn on_cleanup(&mut self, cleanup: impl FnOnce(&mut App) + 'static) {
-        self.owner.cleanups.push(Box::new(cleanup));
+        self.owner.resources.push_cleanup(Box::new(cleanup));
     }
 
     #[doc = "Provides a value to descendant function components. Provide a signal for reactive updates."]
     pub fn provide<T: Clone + 'static>(&mut self, value: T) {
         let id = self.cx.entity_id();
 
-        self.cx
-            .global_mut::<Providers>()
-            .0
-            .get_mut(&id)
-            .unwrap()
-            .values
-            .insert(TypeId::of::<T>(), Rc::new(value));
+        self.cx.global_mut::<Providers>().0.provide(id, value);
     }
 
     #[doc = "Looks up the closest provider once during setup. Ordinary GPUI views interrupt the provider chain."]
     pub fn context<T: Clone + 'static>(&self) -> Option<T> {
-        let providers = self.cx.global::<Providers>();
-        let mut id = self.cx.entity_id();
-
-        while let Some(provider) = providers.0.get(&id) {
-            if let Some(value) = provider.values.get(&TypeId::of::<T>()) {
-                return value.downcast_ref::<T>().cloned();
-            }
-
-            if id == provider.parent {
-                break;
-            }
-
-            id = provider.parent;
-        }
-
-        None
+        self.cx
+            .global::<Providers>()
+            .0
+            .context::<T>(self.cx.entity_id())
     }
 
     #[doc = "Borrows the real window during setup."]
@@ -190,7 +152,7 @@ impl<'a, 'cx, V: 'static> Setup<'a, 'cx, V> {
     }
 
     pub(super) fn retain<T: 'static>(&mut self, entity: crate::gpui::Entity<T>) {
-        self.owner.retained.push(Retained {
+        self.owner.resources.push_retained(Retained {
             _entity: entity.into_any(),
             #[cfg(feature = "view-test-support")]
             _lifetime: super::stats::Lifetime::new(self.cx, super::stats::Kind::Observer),
@@ -249,7 +211,7 @@ impl<V: 'static> Drop for Setup<'_, '_, V> {
             self.owner.dispose(self.cx);
             let id = self.cx.entity_id();
 
-            self.cx.global_mut::<Providers>().0.remove(&id);
+            self.cx.global_mut::<Providers>().0.remove(id);
         }
     }
 }
@@ -287,7 +249,7 @@ impl<P: 'static, F: 'static, U: Fn(&P, &mut App) + 'static> ComponentView<P, F, 
 
         cx.on_release(move |this, cx| {
             this.owner.dispose(cx);
-            cx.global_mut::<Providers>().0.remove(&id);
+            cx.global_mut::<Providers>().0.remove(id);
         })
         .detach();
     }
