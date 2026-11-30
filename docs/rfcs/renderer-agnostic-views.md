@@ -519,25 +519,70 @@ This separation means the prototype cannot literally be launched from one Cargo 
 
 ## Phase 1 status (t3/reactive-core, draft)
 
-Proven so far:
+Proven:
 
 - `crates/rake-reactive`: renderer-neutral owner tree, `Copy` generational
   `Signal`/`Memo`/`Resource` handles, effects with `on_cleanup`, typed scoped
   context, owner-scoped `spawn_local` with cancel-on-drop tokens, batching,
-  and dependency replacement. 17 headless tests cover every "Required
-  semantics" bullet. Builds for `wasm32-unknown-unknown`; CI rejects GPUI/zgx
-  in its graph via `scripts/check-core-dependencies.sh`.
+  dependency replacement, and backend-shared `DependencyTracker`,
+  `SubscriptionReconciler`, `ScopedContext`, and `OwnerResources` primitives.
+  Headless tests cover the "Required semantics" bullets and the shared
+  adapter primitives. The crate builds for `wasm32-unknown-unknown`; CI
+  rejects GPUI/zgx in its graph via `scripts/check-core-dependencies.sh`.
 - Macro spike: `#[rake::component]` accepts `<B: Backend>` components taking
   `cx: &mut Setup<B>`; a narrow lowering emits backend-generic construction
   for containers, static/signal-bound text, buttons with `on:click`, and
   keyed `for` loops. Generated shape: `<B as rake::portable::Backend>::container(&mut *cx, spec, vec![...])`
   with children bound to `let`s first (reborrow safety), reactive closures
   shadowing `cx` as the neutral `&mut Cx`.
-- GPUI backend (`experimental-portable`): data-tree `PortableView` rendered
-  by a `PortableRoot` entity; neutral flushes scheduled on the GPUI
-  foreground executor; clicks run the neutral handler, flush, then `notify`.
-- One component source (`examples/portable-counter`) compiles for both the
-  GPUI leaf (`examples/portable-counter-gpui`, verified) and the zgx leaf.
+- GPUI `experimental-reactive` now uses the neutral semantic primitives for
+  dependency collection, subscription replacement, scoped context, and owner
+  resource disposal. Entity-backed signal storage, observer entities, render
+  subscriptions that notify the owning entity, GPUI foreground tasks, and
+  cached-layout behavior intentionally remain GPUI-side: they are backend
+  implementation mechanisms rather than portable semantics. `Signal::entity`
+  moved out of the inherent signal API into the GPUI-only
+  `rake::reactive::SignalExt` escape hatch (the closest existing public path
+  to the GPUI backend leaf).
+- GPUI parity bench command on both baseline `b28a421e` and the branch:
+  `cargo bench -p rake-app --locked --features experimental-reactive,view-test-support --bench function_components -- --quick`
+  (same Mac, 114 matching scenario rows). Quick-mode noise threshold used:
+  ±25% on `p50_us`, because unchanged Plain/PlainCached/Raw control rows
+  moved by as much as +23.0% on a single-instance microcase. Allocation and
+  live-memory changes were treated as structural rather than noise. Results:
+  Signals maximum `p50` delta +6.3% (`mount`, 100 instances: 593.209 →
+  630.333 µs); Cached maximum +2.8%; memo chains were flat or faster
+  (depth 1: 16.583 → 16.583 µs, depth 10: 19.834 → 19.792 µs, depth 50:
+  37.0 → 36.5 µs); fanout 1000: 14104.875 → 13242.709 µs; signals 100×50:
+  770.792 → 748.417 µs. Allocations/sample and live-after-mount bytes are
+  unchanged in those rows (the mount allocation average differs by 0.143,
+  one allocation in one quick sample, not a per-instance regression). The
+  initial shared reconciliation implementation did regress allocations; the
+  reconciler was tightened to one subscription map and a no-diff adapter
+  path before these final numbers.
+- zgx adapter: neutral signals copy out through zgx effect ordering and
+  batching; keyed regions retain through zgx keys; owner disposal drops the
+  neutral observers/subscriptions; zgx window task spawners are exposed to
+  route mounts only when a real window is attached, preserving headless
+  route-mount tests. Portable tests cover owner cancellation on the zgx
+  runner, bound-text subscription disposal, and keyed-region disposal.
+- One component source (`examples/portable-counter`) is the only
+  application view implementation. Both leaf apps expose the same typed
+  local-control actions (`counter.increment`, `counter.add-row`,
+  `counter.reverse`, `counter.remove`, `counter.state`) under
+  `RAKE_DEV_CONTROL=1`; the actions mutate the same shared signals as the
+  buttons. Observed transcripts:
+
+  | step | GPUI result | zgx result |
+  | --- | --- | --- |
+  | initial `counter.state` | `count=0; rows=[1, 2, 3]` | `count=0; rows=[1, 2, 3]` |
+  | `counter.increment` | `count=1; rows=[1, 2, 3]` | `count=1; rows=[1, 2, 3]` |
+  | `counter.add-row` | `count=1; rows=[1, 2, 3, 4]` | `count=1; rows=[1, 2, 3, 4]` |
+  | `counter.reverse` | `count=1; rows=[4, 3, 2, 1]` | `count=1; rows=[4, 3, 2, 1]` |
+  | `counter.remove` | `count=1; rows=[4, 3, 2]` | `count=1; rows=[4, 3, 2]` |
+
+  A `counter.state` query after each mutation returned the same string on
+  both backends.
 
 Decisions/deviations recorded:
 
@@ -549,10 +594,20 @@ Decisions/deviations recorded:
   workspace.
 - Spike limitations: GPUI keyed rows are rebuilt per render in item order
   (zgx rows retain through zgx's keyed region); async-driven invalidation
-  without an event does not yet re-render GPUI; the zgx runtime reaches
-  constructors through a thread-local; the shared crate aliases
-  `rake-view-core` as `rake` so `#[rake::component]` resolves its facade.
-- Not yet done in this phase: moving the GPUI `experimental-reactive`
-  implementation onto `rake-reactive` (parity bench gate), driving both
-  proof apps end-to-end, conformance crate.
+  without an event does not yet re-render GPUI portable roots; the zgx
+  runtime reaches constructors through a thread-local; the shared crate
+  aliases `rake-view-core` as `rake` so `#[rake::component]` resolves its
+  facade.
+- The portable control commands prove shared observable state transitions.
+  They are not a zgx element-inspection implementation; zgx inspection
+  remains a later capability.
 
+Remaining gaps after Phase 1:
+
+- No independent conformance crate yet; the semantics tests, adapter tests,
+  benchmarks, and two proof leaves are the current gate.
+- The portable primitive vocabulary is still the narrow spike subset. Full
+  elements, styles, events, capabilities, inspection metadata, and the
+  unified compiler are Phase 2+.
+- Browser/WebGPUI backend selection, zgx upstream headless conformance,
+  continuous host visibility, and reload quiescence remain open.
