@@ -72,6 +72,9 @@ pub use rake_macros::Props;
 #[cfg(feature = "experimental-reactive")]
 pub mod reactive;
 
+#[cfg(feature = "experimental-portable")]
+pub mod portable;
+
 #[cfg(feature = "experimental-reactive")]
 pub use rake_macros::component;
 

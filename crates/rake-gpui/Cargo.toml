@@ -39,6 +39,7 @@ locale = ["gpui", "dep:fluent-bundle", "dep:icu_locale_core", "dep:sys-locale"]
 locale-icu = ["locale", "dep:fixed_decimal", "dep:icu_calendar", "dep:icu_datetime", "dep:icu_decimal", "dep:icu_plurals", "dep:icu_provider", "dep:icu_provider_blob", "dep:writeable"]
 
 experimental-reactive = ["gpui", "rake-macros/reactive", "dep:slotmap"]
+experimental-portable = ["gpui", "dep:rake-reactive", "dep:rake-view-core", "rake-macros/portable"]
 
 [dependencies]
 slotmap = { version = "1.1", optional = true }
@@ -53,6 +54,8 @@ fixed_decimal = { version = "0.7", optional = true }
 icu_locale_core = { version = "2.4", optional = true }
 fluent-bundle = { version = "0.16", optional = true }
 rake-core.workspace = true
+rake-reactive = { workspace = true, optional = true }
+rake-view-core = { version = "=0.1.0-alpha.7", path = "../rake-view", optional = true }
 rake-shortcuts = { version = "=0.1.0-alpha.7", path = "../rake-shortcuts", optional = true }
 image = { version = "0.25.10", default-features = false, features = ["png"], optional = true }
 rake-tray = { version = "=0.1.0-alpha.7", path = "../rake-tray", optional = true }

@@ -54,6 +54,11 @@ pub(super) fn expand(args: TokenStream, mut function: ItemFn) -> syn::Result<Tok
         ));
     }
 
+    #[cfg(feature = "portable")]
+    if let Some(param) = portable_backend_param(&function) {
+        return expand_portable(function, &param);
+    }
+
     let output = &function.sig.output;
     let rake = crate::facade()?;
     let name = &function.sig.ident;
@@ -544,4 +549,156 @@ fn forward_rest(
     view.forward_rest(rest)?;
 
     syn::parse2(view.expand_resilient(rake)?)
+}
+
+#[cfg(feature = "portable")]
+fn portable_backend_param(function: &ItemFn) -> Option<syn::Ident> {
+    let param = function.sig.generics.type_params().find(|param| {
+        param.bounds.iter().any(|bound| {
+            matches!(bound, syn::TypeParamBound::Trait(bound) if bound.path.segments.last().is_some_and(|segment| segment.ident == "Backend"))
+        })
+    })?;
+    let param = param.ident.clone();
+    let setup = function.sig.inputs.iter().filter_map(|argument| match argument {
+        FnArg::Typed(argument) => Some(argument),
+        _ => None,
+    }).find(|argument| is_setup(&argument.ty))?;
+
+    if let Type::Reference(reference) = &*setup.ty
+        && let Type::Path(path) = &*reference.elem
+        && let Some(segment) = path.path.segments.last()
+        && let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments
+        && arguments.args.iter().any(|argument| matches!(argument, syn::GenericArgument::Type(Type::Path(path)) if path.path.is_ident(&param)))
+    {
+        return Some(param);
+    }
+
+    None
+}
+
+#[cfg(feature = "portable")]
+fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<TokenStream> {
+    if function.sig.generics.params.len() != 1 {
+        return Err(syn::Error::new_spanned(
+            &function.sig.generics,
+            "the portable spike supports exactly one backend type parameter",
+        ));
+    }
+
+    let props: Vec<_> = function
+        .sig
+        .inputs
+        .iter()
+        .filter(|argument| matches!(argument, FnArg::Typed(argument) if !is_setup(&argument.ty)))
+        .collect();
+
+    if !props.is_empty() {
+        return Err(syn::Error::new_spanned(
+            props[0],
+            "the portable spike does not support component props yet",
+        ));
+    }
+
+    let rake = crate::facade()?;
+    let name = function.sig.ident.clone();
+    let vis = function.vis.clone();
+    let attrs = function.attrs.clone();
+
+    let setup_ident = function
+        .sig
+        .inputs
+        .iter()
+        .filter_map(|argument| match argument {
+            FnArg::Typed(argument) => Some(argument),
+            _ => None,
+        })
+        .find(|argument| is_setup(&argument.ty))
+        .and_then(|argument| match &*argument.pat {
+            Pat::Ident(pattern) => Some(pattern.ident.clone()),
+            _ => None,
+        })
+        .ok_or_else(|| syn::Error::new_spanned(&function.sig.inputs, "Setup must be a named parameter"))?;
+
+    let tail = match function.block.stmts.pop() {
+        Some(Stmt::Expr(tail, None)) => tail,
+        Some(Stmt::Macro(statement)) if statement.semi_token.is_none() => {
+            syn::Expr::Macro(syn::ExprMacro {
+                attrs: statement.attrs,
+                mac: statement.mac,
+            })
+        }
+        _ => {
+            return Err(syn::Error::new_spanned(
+                &function.block,
+                "the final expression must be the component view",
+            ));
+        }
+    };
+
+    let tail = match tail {
+        syn::Expr::Macro(expression)
+            if expression
+                .mac
+                .path
+                .segments
+                .last()
+                .is_some_and(|segment| segment.ident == "view") =>
+        {
+            let view: rake_view_syntax::View = syn::parse2(expression.mac.tokens.clone())?;
+            let expanded = view.expand_portable(&rake, param)?;
+            syn::parse2::<syn::Expr>(expanded)?
+        }
+        other => other,
+    };
+
+    let output = function.sig.output.clone();
+    let setup_ty = function
+        .sig
+        .inputs
+        .iter()
+        .filter_map(|argument| match argument {
+            FnArg::Typed(argument) => Some(argument),
+            _ => None,
+        })
+        .find(|argument| is_setup(&argument.ty))
+        .map(|argument| (*argument.ty).clone())
+        .unwrap_or_else(|| parse_quote!(&mut #rake::portable::Setup<#param>));
+    let setup = &function.block.stmts;
+    let instantiate_underscore = quote!();
+
+    let generics = function.sig.generics.clone();
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+
+    Ok(quote! {
+        #(#attrs)*
+        #vis struct #name #ty_generics #where_clause {
+            __rake_backend: ::core::marker::PhantomData<fn() -> #param>,
+        }
+
+        impl #impl_generics #name #ty_generics #where_clause {
+            /// Creates the component value; construction happens in `instantiate`.
+            pub fn new() -> Self {
+                Self {
+                    __rake_backend: ::core::marker::PhantomData,
+                }
+            }
+
+            /// Runs setup once and builds the backend-native view tree.
+            pub fn instantiate(
+                self,
+                #setup_ident: #setup_ty,
+            ) #output {
+                #(#setup)*
+                #tail
+            }
+        }
+
+        impl #impl_generics ::core::default::Default for #name #ty_generics #where_clause {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        #instantiate_underscore
+    })
 }
