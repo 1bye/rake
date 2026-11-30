@@ -7828,6 +7828,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rake-reactive"
+version = "0.1.0-alpha.7"
+
+[[package]]
 name = "rake-resources"
 version = "0.1.0-alpha.7"
 dependencies = [
@@ -7932,6 +7936,14 @@ name = "rake-view"
 version = "0.1.0"
 dependencies = [
  "rake-app",
+]
+
+[[package]]
+name = "rake-view-core"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "rake-macros",
+ "rake-reactive",
 ]
 
 [[package]]

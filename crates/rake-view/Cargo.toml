@@ -1,0 +1,19 @@
+[package]
+name = "rake-view-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Experimental backend-neutral view contracts for Rake"
+
+[lints]
+workspace = true
+
+[features]
+portable-macros = ["dep:rake-macros"]
+
+[dependencies]
+rake-reactive = { version = "=0.1.0-alpha.7", path = "../rake-reactive" }
+rake-macros = { version = "=0.1.0-alpha.7", path = "../rake-macros", optional = true, features = ["portable"] }

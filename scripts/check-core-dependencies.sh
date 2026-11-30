@@ -24,3 +24,15 @@ for package in rake-core rake-app; do
         exit 1
     fi
 done
+
+# rake-reactive and rake-view-core are renderer-neutral: neither GPUI nor zgx
+# may appear in their dependency graphs.
+for package in rake-reactive rake-view-core; do
+    for target in "" "--target wasm32-unknown-unknown"; do
+        tree=$(cargo tree -p "$package" -e normal --locked --prefix none $target)
+        if grep -Ei '^[^[:space:]]*(gpui|zgx)' <<<"$tree"; then
+            echo "$package has a renderer dependency (${target:-native})" >&2
+            exit 1
+        fi
+    done
+done
