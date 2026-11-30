@@ -1,0 +1,15 @@
+[package]
+name = "rake-portable-counter-zgx"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT OR Apache-2.0"
+publish = false
+workspace = "../../crates/rake-zgx"
+description = "zgx entry point for the renderer-neutral counter prototype"
+
+[dependencies]
+rake-core = { version = "=0.1.0-alpha.7", path = "../../crates/rake-core" }
+rake-portable-counter = { version = "0.1.0", path = "../portable-counter", default-features = false }
+rake-view-portable = { version = "=0.1.0-alpha.7", path = "../../crates/rake-view-portable" }
+rake-zgx = { version = "=0.1.0-alpha.7", path = "../../crates/rake-zgx" }
