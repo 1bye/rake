@@ -88,6 +88,8 @@ struct ObserverRecord {
     dirty: Cell<bool>,
 }
 
+type CleanupStack = Vec<Box<dyn FnOnce()>>;
+
 struct RuntimeInner {
     identity: u64,
     nodes: RefCell<Vec<Option<NodeSlot>>>,
@@ -96,7 +98,7 @@ struct RuntimeInner {
     next_observer: Cell<u64>,
     dirty: RefCell<BTreeSet<u64>>,
     tracking: RefCell<Vec<Vec<NodeKey>>>,
-    cleanups: RefCell<Vec<Vec<Box<dyn FnOnce()>>>>,
+    cleanups: RefCell<Vec<CleanupStack>>,
     flushing: Cell<bool>,
     batch_depth: Cell<usize>,
     hooks: Rc<dyn BackendHooks>,

@@ -559,10 +559,15 @@ fn portable_backend_param(function: &ItemFn) -> Option<syn::Ident> {
         })
     })?;
     let param = param.ident.clone();
-    let setup = function.sig.inputs.iter().filter_map(|argument| match argument {
-        FnArg::Typed(argument) => Some(argument),
-        _ => None,
-    }).find(|argument| is_setup(&argument.ty))?;
+    let setup = function
+        .sig
+        .inputs
+        .iter()
+        .filter_map(|argument| match argument {
+            FnArg::Typed(argument) => Some(argument),
+            _ => None,
+        })
+        .find(|argument| is_setup(&argument.ty))?;
 
     if let Type::Reference(reference) = &*setup.ty
         && let Type::Path(path) = &*reference.elem
@@ -617,7 +622,9 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
             Pat::Ident(pattern) => Some(pattern.ident.clone()),
             _ => None,
         })
-        .ok_or_else(|| syn::Error::new_spanned(&function.sig.inputs, "Setup must be a named parameter"))?;
+        .ok_or_else(|| {
+            syn::Error::new_spanned(&function.sig.inputs, "Setup must be a named parameter")
+        })?;
 
     let tail = match function.block.stmts.pop() {
         Some(Stmt::Expr(tail, None)) => tail,

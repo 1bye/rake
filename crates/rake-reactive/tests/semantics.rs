@@ -4,19 +4,12 @@ use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::fmt;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::task::{Context as TaskContext, Wake, Waker};
+use std::task::{Context as TaskContext, Waker};
 
 use rake_reactive::{BackendHooks, Cx, LocalBoxFuture, ResourceStatus, Runtime, TaskCancellation};
 
-struct NoopWaker;
-
-impl Wake for NoopWaker {
-    fn wake(self: Arc<Self>) {}
-}
-
 fn noop_waker() -> Waker {
-    Waker::from(Arc::new(NoopWaker))
+    Waker::noop().clone()
 }
 
 type Slot = Rc<RefCell<Option<LocalBoxFuture>>>;
@@ -339,7 +332,7 @@ fn reads_through_disposed_handles_are_diagnosed() {
     child_value.set(&cx, 3);
     child_value.get(&cx);
     drop(runtime);
-    drop(value);
+    let _ = value;
 }
 
 #[test]
@@ -404,13 +397,7 @@ fn resource_captures_sync_inputs_and_completes() {
     harness.drive();
     runtime.flush();
 
-    assert!(matches!(
-        resource.with_status(&cx, |status| matches!(
-            status,
-            Some(ResourceStatus::Ready(1))
-        )),
-        true
-    ));
+    assert!(resource.with_status(&cx, |status| matches!(status, Some(ResourceStatus::Ready(1)))));
 }
 
 #[test]
@@ -482,7 +469,7 @@ fn resource_ignores_stale_generation_completion() {
 
 #[test]
 fn resource_completion_after_owner_disposal_is_ignored() {
-    let (runtime, harness, mut cx) = runtime();
+    let (runtime, harness, cx) = runtime();
     let mut child = cx.child();
     let resource = child.resource(move |_cx| async move { Ok::<_, TestError>(7_u32) });
 
@@ -525,7 +512,7 @@ fn resource_retry_restarts_loading_and_retains_latest() {
 
 #[test]
 fn owner_scoped_spawn_is_cancelled_on_dispose() {
-    let (_runtime, harness, mut cx) = runtime();
+    let (_runtime, harness, cx) = runtime();
     let mut child = cx.child();
     let completed = Rc::new(Cell::new(false));
 

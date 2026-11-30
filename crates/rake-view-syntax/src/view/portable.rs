@@ -23,9 +23,10 @@ impl View {
     pub fn expand_portable(&self, rake: &TokenStream, param: &Ident) -> syn::Result<TokenStream> {
         self.validate_recovered()?;
         let root = self.root();
-        let cx = root.reactive_context().cloned().unwrap_or_else(|| {
-            Ident::new("cx", proc_macro2::Span::call_site())
-        });
+        let cx = root
+            .reactive_context()
+            .cloned()
+            .unwrap_or_else(|| Ident::new("cx", proc_macro2::Span::call_site()));
 
         let mut counter = 0_u32;
 
@@ -56,12 +57,20 @@ fn literal_string(expression: &Expr) -> Option<String> {
     }
 }
 
-fn expand_element(element: &Element, rake: &TokenStream, param: &Ident, cx: &Ident, counter: &mut u32) -> syn::Result<TokenStream> {
+fn expand_element(
+    element: &Element,
+    rake: &TokenStream,
+    param: &Ident,
+    cx: &Ident,
+    counter: &mut u32,
+) -> syn::Result<TokenStream> {
     match element.kind() {
         ElementKind::Container(_) | ElementKind::List | ElementKind::ListItem => {
             expand_container(element, rake, param, cx, counter)
         }
-        ElementKind::Paragraph | ElementKind::Heading(_) => expand_text(element, rake, param, cx, counter),
+        ElementKind::Paragraph | ElementKind::Heading(_) => {
+            expand_text(element, rake, param, cx, counter)
+        }
         ElementKind::Button => expand_button(element, rake, param, cx, counter),
         other => Err(syn::Error::new_spanned(
             &element.tag,
@@ -71,16 +80,19 @@ fn expand_element(element: &Element, rake: &TokenStream, param: &Ident, cx: &Ide
 }
 
 fn direction(element: &Element, rake: &TokenStream) -> TokenStream {
-    let classes = attribute(element, "class").and_then(literal_string).unwrap_or_default();
-    let direction = if classes.split_whitespace().any(|class| class == "flex-row") {
+    let classes = attribute(element, "class")
+        .and_then(literal_string)
+        .unwrap_or_default();
+    if classes.split_whitespace().any(|class| class == "flex-row") {
         quote!(::core::option::Option::Some(#rake::portable::Direction::Row))
-    } else if classes.split_whitespace().any(|class| class == "flex-col" || class == "flex") {
+    } else if classes
+        .split_whitespace()
+        .any(|class| class == "flex-col" || class == "flex")
+    {
         quote!(::core::option::Option::Some(#rake::portable::Direction::Column))
     } else {
         quote!(::core::option::Option::None)
-    };
-
-    direction
+    }
 }
 
 fn spec_tokens(element: &Element, rake: &TokenStream) -> TokenStream {
@@ -88,13 +100,15 @@ fn spec_tokens(element: &Element, rake: &TokenStream) -> TokenStream {
         || quote!(id: ::core::option::Option::None,),
         |expression| quote!(id: ::core::option::Option::Some(::std::string::ToString::to_string(&(#expression))),),
     );
-    let class = attribute(element, "class").and_then(literal_string).map_or_else(
-        || quote!(class: ::core::option::Option::None,),
-        |classes| {
-            let literal = LitStr::new(&classes, proc_macro2::Span::call_site());
-            quote!(class: ::core::option::Option::Some(::std::string::String::from(#literal)),)
-        },
-    );
+    let class = attribute(element, "class")
+        .and_then(literal_string)
+        .map_or_else(
+            || quote!(class: ::core::option::Option::None,),
+            |classes| {
+                let literal = LitStr::new(&classes, proc_macro2::Span::call_site());
+                quote!(class: ::core::option::Option::Some(::std::string::String::from(#literal)),)
+            },
+        );
     let direction = direction(element, rake);
 
     quote! {
@@ -106,7 +120,13 @@ fn spec_tokens(element: &Element, rake: &TokenStream) -> TokenStream {
     }
 }
 
-fn expand_container(element: &Element, rake: &TokenStream, param: &Ident, cx: &Ident, counter: &mut u32) -> syn::Result<TokenStream> {
+fn expand_container(
+    element: &Element,
+    rake: &TokenStream,
+    param: &Ident,
+    cx: &Ident,
+    counter: &mut u32,
+) -> syn::Result<TokenStream> {
     let spec = spec_tokens(element, rake);
     let mut children = Vec::new();
 
@@ -119,7 +139,10 @@ fn expand_container(element: &Element, rake: &TokenStream, param: &Ident, cx: &I
         .map(|_| {
             let index = *counter;
             *counter += 1;
-            Ident::new(&format!("__rake_child_{index}"), proc_macro2::Span::mixed_site())
+            Ident::new(
+                &format!("__rake_child_{index}"),
+                proc_macro2::Span::mixed_site(),
+            )
         })
         .collect();
 
@@ -129,14 +152,22 @@ fn expand_container(element: &Element, rake: &TokenStream, param: &Ident, cx: &I
     }})
 }
 
-fn expand_text(element: &Element, rake: &TokenStream, param: &Ident, cx: &Ident, _counter: &mut u32) -> syn::Result<TokenStream> {
+fn expand_text(
+    element: &Element,
+    rake: &TokenStream,
+    param: &Ident,
+    cx: &Ident,
+    _counter: &mut u32,
+) -> syn::Result<TokenStream> {
     let mut literal = String::new();
     let mut arguments: Vec<&Expr> = Vec::new();
     let mut dynamic = false;
 
     for node in &element.children {
         match node {
-            Node::Text(text) => literal.push_str(&text.value().replace('{', "{{").replace('}', "}}")),
+            Node::Text(text) => {
+                literal.push_str(&text.value().replace('{', "{{").replace('}', "}}"))
+            }
             Node::Expression(expression) => {
                 literal.push_str("{}");
                 arguments.push(expression);
@@ -167,7 +198,13 @@ fn expand_text(element: &Element, rake: &TokenStream, param: &Ident, cx: &Ident,
     }
 }
 
-fn expand_button(element: &Element, rake: &TokenStream, param: &Ident, cx: &Ident, _counter: &mut u32) -> syn::Result<TokenStream> {
+fn expand_button(
+    element: &Element,
+    rake: &TokenStream,
+    param: &Ident,
+    cx: &Ident,
+    _counter: &mut u32,
+) -> syn::Result<TokenStream> {
     let mut label = String::new();
 
     for node in &element.children {
@@ -186,7 +223,9 @@ fn expand_button(element: &Element, rake: &TokenStream, param: &Ident, cx: &Iden
         .attributes
         .iter()
         .find(|attribute| attribute.name == "on:click")
-        .ok_or_else(|| syn::Error::new_spanned(&element.tag, "portable buttons require on:click"))?;
+        .ok_or_else(|| {
+            syn::Error::new_spanned(&element.tag, "portable buttons require on:click")
+        })?;
     let handler = handler.expression()?;
     let id = attribute(element, "id").map_or_else(
         || quote!(id: ::core::option::Option::None,),
@@ -214,7 +253,13 @@ fn expand_button(element: &Element, rake: &TokenStream, param: &Ident, cx: &Iden
     })
 }
 
-fn expand_node(node: &Node, rake: &TokenStream, param: &Ident, cx: &Ident, counter: &mut u32) -> syn::Result<TokenStream> {
+fn expand_node(
+    node: &Node,
+    rake: &TokenStream,
+    param: &Ident,
+    cx: &Ident,
+    counter: &mut u32,
+) -> syn::Result<TokenStream> {
     match node {
         Node::Element(element) => expand_element(element, rake, param, cx, counter),
         Node::Text(text) => Ok(quote! {
@@ -255,7 +300,10 @@ fn expand_for(
         ));
     };
     let key = attribute(row, "id").ok_or_else(|| {
-        syn::Error::new_spanned(&row.tag, "portable keyed rows require a stable id expression")
+        syn::Error::new_spanned(
+            &row.tag,
+            "portable keyed rows require a stable id expression",
+        )
     })?;
     let row = expand_element(row, rake, param, cx, counter)?;
 

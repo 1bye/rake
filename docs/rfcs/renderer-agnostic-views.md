@@ -516,3 +516,43 @@ This separation means the prototype cannot literally be launched from one Cargo 
 4. Are GPUI typed actions/keymaps part of the portable baseline, a capability, or permanently GPUI-specific?
 5. Should browser/WebGPUI be treated as another backend in this same contract, or as a platform target of the GPUI backend as it is today?
 6. Who owns zgx upstream changes needed for headless conformance, inspection, continuous host visibility, and reload quiescence?
+
+## Phase 1 status (t3/reactive-core, draft)
+
+Proven so far:
+
+- `crates/rake-reactive`: renderer-neutral owner tree, `Copy` generational
+  `Signal`/`Memo`/`Resource` handles, effects with `on_cleanup`, typed scoped
+  context, owner-scoped `spawn_local` with cancel-on-drop tokens, batching,
+  and dependency replacement. 17 headless tests cover every "Required
+  semantics" bullet. Builds for `wasm32-unknown-unknown`; CI rejects GPUI/zgx
+  in its graph via `scripts/check-core-dependencies.sh`.
+- Macro spike: `#[rake::component]` accepts `<B: Backend>` components taking
+  `cx: &mut Setup<B>`; a narrow lowering emits backend-generic construction
+  for containers, static/signal-bound text, buttons with `on:click`, and
+  keyed `for` loops. Generated shape: `<B as rake::portable::Backend>::container(&mut *cx, spec, vec![...])`
+  with children bound to `let`s first (reborrow safety), reactive closures
+  shadowing `cx` as the neutral `&mut Cx`.
+- GPUI backend (`experimental-portable`): data-tree `PortableView` rendered
+  by a `PortableRoot` entity; neutral flushes scheduled on the GPUI
+  foreground executor; clicks run the neutral handler, flush, then `notify`.
+- One component source (`examples/portable-counter`) compiles for both the
+  GPUI leaf (`examples/portable-counter-gpui`, verified) and the zgx leaf.
+
+Decisions/deviations recorded:
+
+- Open question 2 decided for Phase 1: signal handles stay `Copy`
+  generational handles; the zgx adapter maps onto the neutral runtime store
+  rather than exposing zgx `Rc` signals.
+- `crates/rake-view` ships as package `rake-view-core` because
+  `examples/view` already owns the `rake-view` package name in this
+  workspace.
+- Spike limitations: GPUI keyed rows are rebuilt per render in item order
+  (zgx rows retain through zgx's keyed region); async-driven invalidation
+  without an event does not yet re-render GPUI; the zgx runtime reaches
+  constructors through a thread-local; the shared crate aliases
+  `rake-view-core` as `rake` so `#[rake::component]` resolves its facade.
+- Not yet done in this phase: moving the GPUI `experimental-reactive`
+  implementation onto `rake-reactive` (parity bench gate), driving both
+  proof apps end-to-end, conformance crate.
+

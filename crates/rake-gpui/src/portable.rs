@@ -46,6 +46,7 @@ impl GpuiHooks {
     }
 }
 
+#[expect(dead_code, reason = "the token is held purely for cancel-on-drop semantics")]
 struct TaskToken(gpui::Task<()>);
 
 impl TaskCancellation for TaskToken {}
@@ -193,14 +194,14 @@ fn render_node(
     node: &PortableView,
     ncx: &Cx,
     root: &Entity<PortableRoot>,
-    cx: &mut Context<PortableRoot>,
+    _cx: &mut Context<PortableRoot>,
 ) -> AnyElement {
     match node {
         PortableView::Container { spec, children } => {
             let mut element = apply_container_style(div(), spec);
 
             for child in children {
-                element = element.child(render_node(child, ncx, root, cx));
+                element = element.child(render_node(child, ncx, root, _cx));
             }
 
             element.into_any_element()
@@ -240,7 +241,7 @@ fn render_node(
             let mut element = div().flex().flex_col();
 
             for (_hash, child) in &rows {
-                element = element.child(render_node(child, ncx, root, cx));
+                element = element.child(render_node(child, ncx, root, _cx));
             }
 
             element.into_any_element()

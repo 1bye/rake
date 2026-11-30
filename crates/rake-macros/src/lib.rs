@@ -139,15 +139,21 @@ pub fn command(input: TokenStream) -> TokenStream {
 }
 
 fn facade() -> syn::Result<Tokens> {
-    let (package, found) = ["rake-app", "rak", "rake-gpui", "rake-view-core", "rake-core"]
-        .into_iter()
-        .find_map(|package| crate_name(package).ok().map(|found| (package, found)))
-        .ok_or_else(|| {
-            syn::Error::new(
-                proc_macro2::Span::call_site(),
-                "a rake-app, rake-gpui, rake-view-core or rake-core dependency is required",
-            )
-        })?;
+    let (package, found) = [
+        "rake-app",
+        "rak",
+        "rake-gpui",
+        "rake-view-core",
+        "rake-core",
+    ]
+    .into_iter()
+    .find_map(|package| crate_name(package).ok().map(|found| (package, found)))
+    .ok_or_else(|| {
+        syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "a rake-app, rake-gpui, rake-view-core or rake-core dependency is required",
+        )
+    })?;
 
     match (package, found) {
         // Without a dependency rename, Cargo uses the facade library target name.
