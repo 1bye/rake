@@ -558,8 +558,8 @@ Proven:
   unchanged in those rows (the mount allocation average differs by 0.143,
   one allocation in one quick sample, not a per-instance regression). The
   initial shared reconciliation implementation did regress allocations; the
-  reconciler was tightened to one subscription map and a no-diff adapter
-  path before these final numbers.
+  reconciler was tightened to one subscription map plus a fast path for
+  unchanged dependency sets before these final numbers.
 - zgx adapter: neutral signals copy out through zgx effect ordering and
   batching; keyed regions retain through zgx keys; owner disposal drops the
   neutral observers/subscriptions; zgx window task spawners are exposed to
