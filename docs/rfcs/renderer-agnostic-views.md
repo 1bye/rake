@@ -583,6 +583,11 @@ Proven:
 
   A `counter.state` query after each mutation returned the same string on
   both backends.
+- Local CI-equivalent verification on macOS passes for the gate scripts and
+  formatting, portable workflow group, native macOS command list, function
+  components command list, spacing/deep-lint commands, syntax snapshots,
+  zgx nested workspace checks, and example lint corpus. Linux- and
+  Windows-hosted jobs remain CI-only checks after push.
 
 Decisions/deviations recorded:
 
