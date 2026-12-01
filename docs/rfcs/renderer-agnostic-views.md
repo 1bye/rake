@@ -713,7 +713,7 @@ Follow-up verification on macOS after freeing disk space (debug info off):
   exactly one warning and GPUI logged none:
 
   ```text
-  WARN rake_view_core::portable {"backend": "zgx", "item": "overflow-y-scroll", "location": "examples/portable-counter/src/lib.rs:155:27", "message": "portable item unsupported by backend; item skipped"}
+  WARN rake_view_core::portable {"backend": "zgx", "item": "overflow-y-scroll", "location": "examples/portable-counter/src/lib.rs:159:27", "message": "portable item unsupported by backend; item skipped"}
   ```
 
 Still not verified locally:

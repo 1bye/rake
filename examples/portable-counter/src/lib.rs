@@ -96,7 +96,11 @@ pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
         <section class="flex flex-col gap-4 p-4 w-full">
             <h1 class="font-bold text-xl">"Portable counter"</h1>
             <article class="flex flex-col gap-1 rounded border p-2 bg-[#f8fafc]">
-                <p><span>"Shared source, "</span><strong>"typed portable styles"</strong><em>", two backends"</em></p>
+                <p>
+                    <span>"Shared source, "</span>
+                    <strong>"typed portable styles"</strong>
+                    <em>", two backends"</em>
+                </p>
                 <p>"Count: " {count.get(cx)}</p>
             </article>
             if B::supports(Capability::Inspection) {
@@ -155,11 +159,16 @@ pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
             <ul id="rows" class="flex flex-col gap-1 overflow-y-scroll max-h-40 p-1">
                 for row in rows.get(cx) {
                     <li id={row} class="flex-row gap-1 opacity-[0.95]">
-                        <span>"Row "</span><strong>{row}</strong>
+                        <span>"Row "</span>
+                        <strong>{row}</strong>
                     </li>
                 }
             </ul>
-            <p class="text-[#666666]">"Line one"<br/>"line two"</p>
+            <p class="text-[#666666]">
+                "Line one"
+                <br/>
+                "line two"
+            </p>
         </section>
     }
 }
