@@ -117,6 +117,7 @@ use rake_view_syntax as view;
 #[cfg(feature = "view")]
 pub fn view(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as view::View);
+
     let expanded = facade().and_then(|rake| {
         if input.has_explicit_portable_backend() {
             let backend = syn::Ident::new("B", proc_macro2::Span::call_site());

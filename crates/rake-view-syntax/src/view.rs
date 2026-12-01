@@ -525,6 +525,7 @@ impl Parse for View {
             if selector == "zgx" {
                 input.parse::<Ident>()?;
                 input.parse::<Token![=>]>()?;
+
                 true
             } else {
                 false

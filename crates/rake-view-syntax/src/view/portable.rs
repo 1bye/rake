@@ -587,11 +587,13 @@ fn expand_node(
 
             for arm in arms {
                 let pattern = &arm.pattern;
+
                 let guard = arm
                     .guard
                     .as_ref()
                     .map(|guard| quote!(if #guard))
                     .unwrap_or_default();
+
                 let body = expand_group(&arm.children, rake, param, cx, counter)?;
 
                 bodies.extend(quote!(#pattern #guard => #body,));
