@@ -46,7 +46,7 @@ struct Draft {
 
 impl Render for Draft {
     fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
-        rake::view! {
+        rake::native_view! {
             <div
                 focus={&self.focus}
                 scroll={&self.scroll}
@@ -70,7 +70,7 @@ struct RetainedHost {
 
 impl Render for RetainedHost {
     fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
-        rake::view! {
+        rake::native_view! {
             <div>
                 for row in &self.rows {
                     <div id={("row", row.id)}>
@@ -185,7 +185,7 @@ struct KeyedHost {
 
 impl Render for KeyedHost {
     fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
-        rake::view! {
+        rake::native_view! {
             <div>
                 for key in &self.keys {
                     // rake-lint: allow(view-button-label) This lowering/event fixture intentionally omits accessible labels to exercise the default button behavior.
@@ -291,7 +291,7 @@ fn mounting_the_same_entity_twice_in_one_scope_is_diagnosed() {
     impl Render for DuplicateHost {
         fn render(&mut self, _: &mut gpui::Window, _: &mut Context<Self>) -> impl IntoElement {
             let duplicate = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                rake::view! {
+                rake::native_view! {
                     <div>
                         <view entity={&self.editor} />
                         <view entity={&self.editor} />

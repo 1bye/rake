@@ -30,37 +30,37 @@ impl Render for Host {
                 observed.replace(bounds);
             })
             .children([
-                rake::view! {
+                rake::native_view! {
                     <p wrap={true} style={|s| s.w(gpui::px(self.width))}>
                         "one two "
                         <span>{&TEXT["one two ".len()..]}</span>
                     </p>
                 },
-                rake::view! {
+                rake::native_view! {
                     <p style={|s| s.w(gpui::px(self.width))}>{TEXT}</p>
                 },
-                rake::view! {
+                rake::native_view! {
                     <p wrap={false} ellipsis={true} style={|s| s.w(gpui::px(self.width))}>{TEXT}</p>
                 },
-                rake::view! {
+                rake::native_view! {
                     <p max-lines={2} ellipsis={true} style={|s| s.w(gpui::px(self.width))}>
                         {TEXT}
                     </p>
                 },
-                rake::view! {
+                rake::native_view! {
                     <p wrap={false} style={|s| s.w(gpui::px(self.width))}>
                         "first"
                         <br/>
                         "second"
                     </p>
                 },
-                rake::view! {
+                rake::native_view! {
                     <p max-lines={0} style={|s| s.w(gpui::px(self.width))}>{TEXT}</p>
                 },
-                rake::view! {
+                rake::native_view! {
                     <p/>
                 },
-                rake::view! {
+                rake::native_view! {
                     <p max-lines={1} ellipsis={true} style={|s| s.w(gpui::px(self.width))}>
                         "first"
                         <br/>
@@ -131,7 +131,7 @@ impl Render for HeadingHost {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         let count = 42;
 
-        let heading = rake::view! {
+        let heading = rake::native_view! {
             <h2 max-lines={1} style={|s| s.w(gpui::px(400.))}>
                 "Count: "
                 <strong>{count.to_string()}</strong>
@@ -139,7 +139,7 @@ impl Render for HeadingHost {
             </h2>
         };
 
-        let explicit = rake::view! {
+        let explicit = rake::native_view! {
             <h3 aria-label="Custom name">
                 "Visible "
                 <strong>"text"</strong>

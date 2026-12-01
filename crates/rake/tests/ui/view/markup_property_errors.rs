@@ -4,5 +4,5 @@ struct Card {
 }
 
 fn main() {
-    let _ = rake::view! { <Card header={<img/>} footer={<svg/>}/> };
+    let _ = rake::native_view! { <Card header={<img/>} footer={<svg/>}/> };
 }

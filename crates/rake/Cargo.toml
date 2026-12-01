@@ -36,7 +36,6 @@ kit = ["gpui", "rake-gpui/kit"]
 # Deprecated compatibility alias; UI is provided by gpui (enabled by default).
 experimental-view = []
 experimental-reactive = ["gpui", "rake-gpui/experimental-reactive"]
-experimental-portable = ["gpui", "rake-gpui/experimental-portable"]
 locale = ["gpui", "rake-gpui/locale"]
 locale-icu = ["locale", "rake-gpui/locale-icu"]
 view-test-support = ["gpui", "rake-gpui/view-test-support", "dep:rake-ui"]

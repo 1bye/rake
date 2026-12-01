@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <img src="x"/> };
+    let _ = rake::native_view! { <img src="x"/> };
 }

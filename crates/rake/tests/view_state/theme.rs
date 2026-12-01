@@ -75,7 +75,7 @@ impl gpui::RenderOnce for DeepThemed {
         let background = self.background;
 
         if self.preset {
-            return rake::view! {
+            return rake::native_view! {
                 <div
                     style={
                         |s| {
@@ -96,7 +96,7 @@ impl gpui::RenderOnce for DeepThemed {
             };
         }
 
-        rake::view! {
+        rake::native_view! {
             <div
                 class="w-20 h-20 bg-surface text-surface hover:bg-hover hover:text-hover"
                 style={
@@ -130,7 +130,7 @@ impl gpui::Render for ThemedHost {
         _: &mut gpui::Window,
         _: &mut gpui::Context<Self>,
     ) -> impl gpui::IntoElement {
-        rake::view! {
+        rake::native_view! {
             <div>
                 <section>
                     <DeepThemed
@@ -218,7 +218,7 @@ impl gpui::Render for FileDropHost {
     ) -> impl gpui::IntoElement {
         let color = self.color.clone();
 
-        rake::view! {
+        rake::native_view! {
             <div
                 class="w-20 h-20 text-surface drag-over:text-hover"
                 aria-label="Drop a file"

@@ -17,7 +17,7 @@ impl Render for Host {
         let label = self.label.clone();
 
         let list = gpui::list(self.list.clone(), move |index, _, _| {
-            crate::view! {
+            crate::native_view! {
                 <div id={format!("row-{index}")} style={|s| s.h(px(28.))}>
                     {format!("{label} {index}")}
                 </div>

@@ -480,7 +480,7 @@ fn property(label: &str, value: impl Into<SharedString>, colors: Palette) -> imp
     let label = label.to_owned();
     let value = value.into();
 
-    rake::view! {
+    rake::native_view! {
         <div
             id={format!("property-{label}")}
             class="flex flex-row gap-3 px-3 py-1"
@@ -537,7 +537,7 @@ impl ElementsView {
     }
 
     fn detail_button(&self, tab: &'static str, cx: &mut Context<Self>) -> impl IntoElement {
-        rake::view! {
+        rake::native_view! {
             <button
                 id={format!("detail-{tab}")}
                 aria-label={tab}
@@ -1035,7 +1035,7 @@ impl ElementsView {
             .as_ref()
             .is_some_and(|styles| styles["display"] == "Flex");
 
-        rake::view! {
+        rake::native_view! {
             <div
                 id={format!("line-{}-{}", row.index, row.closing)}
                 aria-label={
@@ -1187,7 +1187,7 @@ impl ElementsView {
         let expanded = self.expanded_styles.contains(&row.name);
         let complex = row.raw.is_object() || row.raw.is_array();
 
-        rake::view! {
+        rake::native_view! {
             <div id={format!("declaration-{}", row.name)} class="flex flex-col min-w-0">
                 <div class="flex flex-row min-h-[20px] pl-[8px] pr-[10px] hover:bg-hover">
                     if complex {
@@ -1384,7 +1384,7 @@ impl Render for ElementsView {
         }]
         .clone();
 
-        let tree_pane = rake::view! {
+        let tree_pane = rake::native_view! {
             <section
                 id="tree-pane"
                 class="flex flex-col min-h-0 min-w-0"
@@ -1522,7 +1522,7 @@ impl Render for ElementsView {
             </section>
         }.inspect("inspector.tree");
 
-        let details = rake::view! {
+        let details = rake::native_view! {
             <section
                 id="element-details"
                 class="flex flex-col flex-1 min-w-0 min-h-0"
@@ -2205,7 +2205,7 @@ impl Render for ElementsView {
             </section>
         }.inspect("inspector.details");
 
-        rake::view! {
+        rake::native_view! {
             <div
                 id="inspector"
                 class="size-full flex flex-col min-h-0 relative bg-background text-ink text-[12px] leading-[20px]"

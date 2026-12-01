@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <svg path="search.svg">"child"</svg> };
+    let _ = rake::native_view! { <svg path="search.svg">"child"</svg> };
 }

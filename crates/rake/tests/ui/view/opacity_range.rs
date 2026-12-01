@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <div class="opacity-[1.2]"/> };
+    let _ = rake::native_view! { <div class="opacity-[1.2]"/> };
 }

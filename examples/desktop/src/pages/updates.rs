@@ -57,7 +57,7 @@ impl Render for Updates {
         let can_restart = self.updates.can_restart(cx);
         let can_cancel = self.updates.can_cancel(cx);
 
-        rake::view! {
+        rake::native_view! {
             <section class="gap-3">
                 <h2>"Updates"</h2>
                 <p>{label}</p>

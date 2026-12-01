@@ -468,7 +468,7 @@ pub(crate) fn status_notice(cx: &App) -> Option<gpui::AnyElement> {
             .bg(colors.surface)
             .text_color(colors.surface_foreground)
             .border_color(colors.border)
-            .child(crate::view! {
+            .child(crate::native_view! {
                 <p id="rake-live-status" role={gpui::Role::Status}>{message}</p>
             })
             .into_any_element(),

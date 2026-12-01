@@ -7,7 +7,7 @@ use super::*;
 use catalogue::{BUTTON, IMAGE, INDEX, REASON, SUPPRESSION, SYNTAX};
 
 fn check(markup: &str) -> Vec<Diagnostic> {
-    let text = format!("fn main() {{ rake::view! {{ {markup} }}; }}");
+    let text = format!("fn main() {{ rake::native_view! {{ {markup} }}; }}");
 
     check_source(Path::new("src/main.rs"), &text, &Levels::new())
 }
@@ -132,11 +132,11 @@ fn inline_loop_links_need_stable_keys() {
 fn component_slots_and_nested_view_macros_are_checked_once() {
     assert_eq!(
         ids(&check(
-            "<Card header={<button>{icon}</button>}>{rake::view! { <img src=\"a\"/> }}</Card>"
+            "<Card header={<button>{icon}</button>}>{rake::native_view! { <img src=\"a\"/> }}</Card>"
         )),
         [BUTTON, IMAGE]
     );
-    let source = "fn main() { wrap!(rake::view! { <button/> }); }";
+    let source = "fn main() { wrap!(rake::native_view! { <button/> }); }";
 
     assert_eq!(
         ids(&check_source(Path::new("main.rs"), source, &Levels::new())),
@@ -146,7 +146,7 @@ fn component_slots_and_nested_view_macros_are_checked_once() {
 
 #[test]
 fn spans_point_to_original_tags_and_key_expressions() {
-    let source = "fn main() {\n    rake::view! {\n        <div>\n            <button>{icon}</button>\n            <img src=\"a\"/>\n            for (i, row) in rows.enumerate() { <div id={(\"row\", i)}/> }\n        </div>\n    };\n}";
+    let source = "fn main() {\n    rake::native_view! {\n        <div>\n            <button>{icon}</button>\n            <img src=\"a\"/>\n            for (i, row) in rows.enumerate() { <div id={(\"row\", i)}/> }\n        </div>\n    };\n}";
     let diagnostics = check_source(Path::new("main.rs"), source, &Levels::new());
 
     let positions: Vec<_> = diagnostics
@@ -166,7 +166,7 @@ fn spans_point_to_original_tags_and_key_expressions() {
 
 #[test]
 fn unicode_positions_count_characters() {
-    let source = "fn main() { let _ = \"é🙂\"; rake::view! { <button/> }; }";
+    let source = "fn main() { let _ = \"é🙂\"; rake::native_view! { <button/> }; }";
     let diagnostics = check_source(Path::new("main.rs"), source, &Levels::new());
     let column = source.chars().position(|c| c == '<').unwrap() + 2;
 
@@ -178,7 +178,7 @@ fn unicode_positions_count_characters() {
 fn json_report_snapshot() {
     let diagnostics = check_source(
         Path::new("src/main.rs"),
-        "fn main() { rake::view! { <img src=\"a\"/> }; }",
+        "fn main() { rake::native_view! { <img src=\"a\"/> }; }",
         &Levels::new(),
     );
 
@@ -199,7 +199,7 @@ fn json_report_snapshot() {
 
 #[test]
 fn syntax_errors_are_deny_and_not_silently_skipped() {
-    for source in ["fn {", "fn main() { rake::view! { <div></span> }; }"] {
+    for source in ["fn {", "fn main() { rake::native_view! { <div></span> }; }"] {
         let diagnostics = check_source(Path::new("main.rs"), source, &Levels::new());
 
         assert_eq!(ids(&diagnostics), [SYNTAX], "{source}");
@@ -210,9 +210,9 @@ fn syntax_errors_are_deny_and_not_silently_skipped() {
 #[test]
 fn suppression_with_reason_targets_same_or_next_code_line() {
     for source in [
-        "fn main() { rake::view! { <button/> }; } // rake-lint: allow(view-button-label) Named by widget.",
-        "// rake-lint: allow(view-button-label) Named by widget.\n\n// More context\nfn main() { rake::view! { <button/> }; }",
-        "fn main() { rake::view! { <div>\n// rake-lint: allow(view-button-label) Named by widget.\n<button/>\n</div> }; }",
+        "fn main() { rake::native_view! { <button/> }; } // rake-lint: allow(view-button-label) Named by widget.",
+        "// rake-lint: allow(view-button-label) Named by widget.\n\n// More context\nfn main() { rake::native_view! { <button/> }; }",
+        "fn main() { rake::native_view! { <div>\n// rake-lint: allow(view-button-label) Named by widget.\n<button/>\n</div> }; }",
     ] {
         assert!(
             check_source(Path::new("main.rs"), source, &Levels::new()).is_empty(),
@@ -224,7 +224,7 @@ fn suppression_with_reason_targets_same_or_next_code_line() {
 #[test]
 fn missing_reason_warns_and_does_not_suppress() {
     let source =
-        "// rake-lint: allow(view-button-label)  \nfn main() { rake::view! { <button/> }; }";
+        "// rake-lint: allow(view-button-label)  \nfn main() { rake::native_view! { <button/> }; }";
 
     let diagnostics = check_source(Path::new("main.rs"), source, &Levels::new());
 
@@ -241,8 +241,9 @@ fn invalid_suppressions_warn_and_never_hide_other_rules() {
         "allow(view-button-label,view-image-alt) Reason.",
         "deny(view-button-label) Reason.",
     ] {
-        let source =
-            format!("// rake-lint: {directive}\nfn main() {{ rake::view! {{ <button/> }}; }}");
+        let source = format!(
+            "// rake-lint: {directive}\nfn main() {{ rake::native_view! {{ <button/> }}; }}"
+        );
 
         assert_eq!(
             ids(&check_source(Path::new("main.rs"), &source, &Levels::new())),
@@ -260,7 +261,7 @@ fn string_literals_and_nested_block_comments_are_not_directives() {
         "/* outer /* inner */ // rake-lint: allow(view-button-label) fake\n */",
         "let _ = r\"/*\"; /* // rake-lint: allow(view-button-label) fake */",
     ] {
-        let source = format!("fn main() {{ {prefix}\nrake::view! {{ <button/> }}; }}");
+        let source = format!("fn main() {{ {prefix}\nrake::native_view! {{ <button/> }}; }}");
 
         assert_eq!(
             ids(&check_source(Path::new("main.rs"), &source, &Levels::new())),
@@ -272,7 +273,7 @@ fn string_literals_and_nested_block_comments_are_not_directives() {
 
 #[test]
 fn suppression_is_local_and_rule_specific() {
-    let source = "// rake-lint: allow(view-button-label) Named by widget.\nfn first() { rake::view! { <button><img src=\"a\"/></button> }; }\nfn second() { rake::view! { <button/> }; }";
+    let source = "// rake-lint: allow(view-button-label) Named by widget.\nfn first() { rake::native_view! { <button><img src=\"a\"/></button> }; }\nfn second() { rake::native_view! { <button/> }; }";
 
     assert_eq!(
         ids(&check_source(Path::new("main.rs"), source, &Levels::new())),
@@ -288,7 +289,7 @@ fn levels_and_discovery_use_nearest_package_config() {
     fs::write(root.join("Cargo.toml"), "[package]\nname='fixture'\n[package.metadata.rake.lint.levels]\nview-button-label='deny'\nview-image-alt='allow'\n").unwrap();
     fs::write(
         root.join("main.rs"),
-        "fn main() { rake::view! { <button><img/></button> }; }",
+        "fn main() { rake::native_view! { <button><img/></button> }; }",
     )
     .unwrap();
     fs::create_dir(root.join("target")).unwrap();
@@ -297,7 +298,7 @@ fn levels_and_discovery_use_nearest_package_config() {
     fs::write(root.join("nested/Cargo.toml"), "[package]\nname='nested'\n").unwrap();
     fs::write(
         root.join("nested/lib.rs"),
-        "fn main() { rake::view! { <button/> }; }",
+        "fn main() { rake::native_view! { <button/> }; }",
     )
     .unwrap();
 
@@ -543,7 +544,7 @@ fn theme_rule_is_package_evidence_scoped_and_checks_only_design_values() {
         "<div style={|s| s.bg(gpui::rgb(0x112233))}/>",
         "<div style={|s| s.text_size(px(13.)).rounded(rems(0.5))}/>",
     ] {
-        let text = format!("{prefix}fn main() {{ rake::view! {{ {markup} }}; }}");
+        let text = format!("{prefix}fn main() {{ rake::native_view! {{ {markup} }}; }}");
         let diagnostics = check_source(Path::new("main.rs"), &text, &Levels::new());
 
         assert!(!diagnostics.is_empty(), "{markup}");
@@ -564,7 +565,7 @@ fn theme_rule_is_package_evidence_scoped_and_checks_only_design_values() {
         "<div class={if condition(\"bg-[#123456]\") { \"bg-surface\" } else { \"bg-ink\" }}/>",
         "<div class:rounded-control={active}/>",
     ] {
-        let text = format!("{prefix}fn main() {{ rake::view! {{ {markup} }}; }}");
+        let text = format!("{prefix}fn main() {{ rake::native_view! {{ {markup} }}; }}");
 
         assert!(
             check_source(Path::new("main.rs"), &text, &Levels::new()).is_empty(),
@@ -573,7 +574,7 @@ fn theme_rule_is_package_evidence_scoped_and_checks_only_design_values() {
     }
 
     let text = format!(
-        "{prefix}fn main() {{ rake::view! {{\n// rake-lint: allow(view-theme-literal) Intentional palette swatch.\n<div class=\"bg-[#112233]\"/> }}; }}"
+        "{prefix}fn main() {{ rake::native_view! {{\n// rake-lint: allow(view-theme-literal) Intentional palette swatch.\n<div class=\"bg-[#112233]\"/> }}; }}"
     );
 
     assert!(check_source(Path::new("main.rs"), &text, &Levels::new()).is_empty());
@@ -617,7 +618,7 @@ fn theme_evidence_crosses_source_files_but_not_package_boundaries() {
     .unwrap();
     fs::write(
         root.join("view.rs"),
-        "fn view() { rake::view! { <div class=\"bg-[#123456]\"/> }; }",
+        "fn view() { rake::native_view! { <div class=\"bg-[#123456]\"/> }; }",
     )
     .unwrap();
     fs::create_dir(root.join("nested")).unwrap();
@@ -628,7 +629,7 @@ fn theme_evidence_crosses_source_files_but_not_package_boundaries() {
     .unwrap();
     fs::write(
         root.join("nested/view.rs"),
-        "fn view() { rake::view! { <div class=\"bg-[#123456]\"/> }; }",
+        "fn view() { rake::native_view! { <div class=\"bg-[#123456]\"/> }; }",
     )
     .unwrap();
 
@@ -849,8 +850,7 @@ fn syntax_errors_prevent_edits_in_the_same_file() {
         "[package]\nname='app'\nversion='0.1.0'",
     )
     .unwrap();
-    let source =
-        "fn f() { rake::view! { <div style={|s| s.flex()}/> }; rake::view! { <div id=123/> }; }";
+    let source = "fn f() { rake::native_view! { <div style={|s| s.flex()}/> }; rake::native_view! { <div id=123/> }; }";
 
     fs::write(root.join("main.rs"), source).unwrap();
 
@@ -869,7 +869,7 @@ fn syntax_errors_prevent_edits_in_the_same_file() {
 
 #[test]
 fn every_style_fix_lowers_to_the_identical_ordered_method_chain() {
-    let source = "fn f() { rake::view! { <div aria-label=\"before\" style={|s| s.p_4().px_2().p_0().flex()} id=\"after\"/> }; }";
+    let source = "fn f() { rake::native_view! { <div aria-label=\"before\" style={|s| s.p_4().px_2().p_0().flex()} id=\"after\"/> }; }";
     let diagnostics = check_source(Path::new("main.rs"), source, &Levels::new());
     let edit = diagnostics[0].edit.as_ref().unwrap();
     let mut fixed = source.to_owned();
@@ -905,7 +905,7 @@ fn context_changes_invalidate_fixes_even_when_the_attribute_is_unchanged() {
         "[package]\nname='app'\nversion='0.1.0'",
     )
     .unwrap();
-    let original = "fn f() { rake::view! { <div style={|s| s.flex()}/> }; }";
+    let original = "fn f() { rake::native_view! { <div style={|s| s.flex()}/> }; }";
 
     fs::write(root.join("main.rs"), original).unwrap();
     let report = check_project(root).unwrap();
@@ -919,14 +919,14 @@ fn context_changes_invalidate_fixes_even_when_the_attribute_is_unchanged() {
 
 #[test]
 fn file_suppressions_cover_matching_findings_without_hiding_other_rules() {
-    let source = "//! Header docs\n/* header block */\n// rake-lint: allow-file(view-button-label) Mounted widgets supply action names.\nfn f() { rake::view! { <div><button/><button/><img src=\"x\"/></div> }; }";
+    let source = "//! Header docs\n/* header block */\n// rake-lint: allow-file(view-button-label) Mounted widgets supply action names.\nfn f() { rake::native_view! { <div><button/><button/><img src=\"x\"/></div> }; }";
     let diagnostics = check_source(Path::new("main.rs"), source, &Levels::new());
 
     assert_eq!(ids(&diagnostics), [IMAGE]);
 
     let other_file = check_source(
         Path::new("other.rs"),
-        "fn f() { rake::view! { <button/> }; }",
+        "fn f() { rake::native_view! { <button/> }; }",
         &Levels::new(),
     );
 
@@ -939,7 +939,7 @@ fn file_suppressions_require_reasons_and_valid_header_placement() {
         "// rake-lint: allow-file(view-button-label)",
         "// rake-lint: allow-file(view-button-label)   ",
     ] {
-        let source = format!("{directive}\nfn f() {{ rake::view! {{ <button/> }}; }}");
+        let source = format!("{directive}\nfn f() {{ rake::native_view! {{ <button/> }}; }}");
 
         assert_eq!(
             ids(&check_source(Path::new("main.rs"), &source, &Levels::new())),
@@ -954,7 +954,7 @@ fn file_suppressions_require_reasons_and_valid_header_placement() {
         "// rake-lint: allow-file(view-button-label Reason.\nfn f() {}",
         "use std::fmt;\n// rake-lint: allow-file(view-button-label) Too late.\nfn f() {}",
         "fn f() {} // rake-lint: allow-file(view-button-label) Trailing.",
-        "fn f() {\n// rake-lint: allow-file(view-button-label) Nested.\nrake::view! { <button/> }; }",
+        "fn f() {\n// rake-lint: allow-file(view-button-label) Nested.\nrake::native_view! { <button/> }; }",
     ] {
         let diagnostics = check_source(Path::new("main.rs"), source, &Levels::new());
 
@@ -987,7 +987,7 @@ fn file_suppressions_report_unused_and_duplicate_directives_at_their_comments() 
         source.lines().next().unwrap().chars().count() + 1
     );
 
-    let source = "// rake-lint: allow-file(view-button-label) First reason.\n// rake-lint: allow-file(view-button-label) Redundant reason.\nfn f() { rake::view! { <button/> }; }";
+    let source = "// rake-lint: allow-file(view-button-label) First reason.\n// rake-lint: allow-file(view-button-label) Redundant reason.\nfn f() { rake::native_view! { <button/> }; }";
     let diagnostics = check_source(Path::new("main.rs"), source, &Levels::new());
 
     assert_eq!(ids(&diagnostics), [SUPPRESSION]);
@@ -997,7 +997,7 @@ fn file_suppressions_report_unused_and_duplicate_directives_at_their_comments() 
 
 #[test]
 fn file_suppression_usage_respects_effective_levels() {
-    let source = "// rake-lint: allow-file(view-button-label) Embedded widget.\nfn f() { rake::view! { <button/> }; }";
+    let source = "// rake-lint: allow-file(view-button-label) Embedded widget.\nfn f() { rake::native_view! { <button/> }; }";
     let levels = BTreeMap::from([(BUTTON.into(), Level::Allow)]);
     let diagnostics = check_source(Path::new("main.rs"), source, &levels);
 
@@ -1035,7 +1035,7 @@ fn file_suppressions_ignore_strings_docs_and_nested_block_comments() {
         "//! rake-lint: allow-file(view-button-label) Fake.",
         "/* outer /* // rake-lint: allow-file(view-button-label) Fake. */ */",
     ] {
-        let source = format!("{prefix}\nfn f() {{ rake::view! {{ <button/> }}; }}");
+        let source = format!("{prefix}\nfn f() {{ rake::native_view! {{ <button/> }}; }}");
 
         assert_eq!(
             ids(&check_source(Path::new("main.rs"), &source, &Levels::new())),
@@ -1090,7 +1090,7 @@ fn file_suppression_does_not_leak_to_other_files_in_a_themed_package() {
         "fn install() { rake::theme::install(cx, colors); }",
     )
     .unwrap();
-    let view = "fn view() { rake::view! { <div class=\"text-[10px]\"/> }; }";
+    let view = "fn view() { rake::native_view! { <div class=\"text-[10px]\"/> }; }";
 
     fs::write(
         root.join("allowed.rs"),
@@ -1174,7 +1174,7 @@ fn single_file_lint_uses_package_theme_evidence_without_visiting_nested_packages
     .unwrap();
     fs::write(
         root.join("view.rs"),
-        "fn f() { rake::view! { <div class=\"bg-[#123456]\"/> }; }",
+        "fn f() { rake::native_view! { <div class=\"bg-[#123456]\"/> }; }",
     )
     .unwrap();
     fs::create_dir(root.join("nested")).unwrap();

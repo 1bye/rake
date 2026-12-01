@@ -72,10 +72,8 @@ pub use rake_macros::Props;
 #[cfg(feature = "experimental-reactive")]
 pub mod reactive;
 
-#[cfg(feature = "experimental-portable")]
 pub mod portable;
 
-#[cfg(feature = "experimental-reactive")]
 pub use rake_macros::component;
 
 #[cfg(feature = "locale")]
@@ -157,7 +155,7 @@ pub use rake_macros::app;
 pub use rake_macros::{Command, Route, data, instrument};
 #[cfg(feature = "gpui")]
 #[doc = include_str!("../view-macro.md")]
-pub use rake_macros::{Theme, style, view};
+pub use rake_macros::{Theme, native_view, style, view};
 pub use router::Route;
 pub use schemars;
 pub use serde;

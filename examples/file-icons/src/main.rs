@@ -90,7 +90,7 @@ impl Render for Listing {
                                 let icon =
                                     rake::platform::icons::for_path(path, px(22.), window, cx);
 
-                                rake::view! {
+                                rake::native_view! {
                                     <div
                                         id={("file", gpui::hash(path))}
                                         class="h-[30px] flex-row items-center gap-2"
@@ -106,7 +106,7 @@ impl Render for Listing {
                 .h_full(),
             );
 
-        rake::view! {
+        rake::native_view! {
             <div class="size-full flex flex-col bg-surface text-ink">{content}</div>
         }
     }

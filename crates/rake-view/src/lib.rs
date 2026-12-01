@@ -1444,7 +1444,7 @@ pub mod portable {
 }
 
 #[cfg(feature = "portable-macros")]
-pub use rake_macros::component;
+pub use rake_macros::{component, view};
 
 pub use portable::{
     Align, Backend, ButtonSpec, Capabilities, Capability, ClickEvent, Color, ContainerSpec, Cursor,

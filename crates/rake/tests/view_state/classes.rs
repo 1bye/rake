@@ -21,7 +21,7 @@ impl Render for Host {
         let color = self.color.clone();
 
         if self.branch {
-            return rake::view! {
+            return rake::native_view! {
                 <div
                     class={
                         if self.selected {
@@ -42,7 +42,7 @@ impl Render for Host {
             };
         }
 
-        rake::view! {
+        rake::native_view! {
             <div
                 class="w-20 h-20 text-[#111111] hover:text-[#ff0000] hover:font-bold"
                 class:hover:text-[#00ff00]={self.selected}

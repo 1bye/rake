@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <div class="group-hover:bg-[#fff]"/> };
+    let _ = rake::native_view! { <div class="group-hover:bg-[#fff]"/> };
 }

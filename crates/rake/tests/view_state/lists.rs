@@ -28,7 +28,7 @@ impl Render for Host {
     ) -> impl IntoElement {
         let _ = &window;
 
-        let content = rake::view! {
+        let content = rake::native_view! {
             <section>
                 if self.shown {
                     <section style={|s| s.w(gpui::px(240.)).h(gpui::px(160.)).overflow_hidden()}>
@@ -41,7 +41,7 @@ impl Render for Host {
                                         .map(|index| {
                                             this.rendered.borrow_mut().insert(index);
 
-                                            rake::view! {
+                                            rake::native_view! {
                                                 <div
                                                     id={("record", index)}
                                                     style={|s| s.h(gpui::px(32.))}
@@ -62,7 +62,7 @@ impl Render for Host {
         }
         .into_any_element();
 
-        rake::view! {
+        rake::native_view! {
             <OverlayHost state={self.overlays.clone()} body={gpui::Empty.into_any_element()}>
                 <Dialog
                     state={self.dialog.clone()}

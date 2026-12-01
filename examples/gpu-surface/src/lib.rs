@@ -308,7 +308,7 @@ impl Render for Demo {
                 self.started.elapsed().as_secs_f64()
             ));
 
-        let view = rake::view! {
+        let view = rake::native_view! {
             <OverlayHost state={self.overlays.clone()} body={body.into_any_element()}>
                 <Popover state={self.popup.clone()} anchor={self.anchor.clone()}>
                     <p>"GPUI popover above the renderer"</p>

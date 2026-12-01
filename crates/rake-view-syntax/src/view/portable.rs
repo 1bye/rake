@@ -134,7 +134,9 @@ fn kind_tokens(element: &Element, rake: &TokenStream) -> syn::Result<TokenStream
         other => {
             return Err(syn::Error::new_spanned(
                 &element.tag,
-                format!("the portable subset does not support {other:?} elements yet"),
+                format!(
+                    "{other:?} elements are outside the portable vocabulary; use rake::native_view! as the explicit GPUI escape hatch or embed a backend-native view"
+                ),
             ));
         }
     };
@@ -210,23 +212,56 @@ fn closure_arity(expression: &Expr) -> Option<usize> {
     }
 }
 
-fn adapt_click_handler(expression: &Expr, cx: &Ident) -> TokenStream {
+fn adapt_click_handler(expression: &Expr, cx: &Ident) -> syn::Result<TokenStream> {
     match closure_arity(expression) {
-        Some(0) => quote!(move |_event, #cx| (#expression)()),
-        Some(1) => quote!(move |_event, #cx| (#expression)(#cx)),
-        _ => quote!(#expression),
+        Some(0) => Ok(quote!(move |_event, #cx| (#expression)())),
+        Some(1) => Ok(quote!(move |_event, #cx| (#expression)(#cx))),
+        Some(2) | None => Ok(quote!(#expression)),
+        Some(_) => Err(syn::Error::new_spanned(
+            expression,
+            "three-argument GPUI handlers are not portable; use a portable `(event, cx)` handler or rake::native_view! as the explicit GPUI escape hatch",
+        )),
     }
 }
 
-fn adapt_key_handler(expression: &Expr, cx: &Ident) -> TokenStream {
-    match closure_arity(expression) {
-        Some(0) => quote!(move |_event, #cx| (#expression)()),
-        Some(1) => quote!(move |_event, #cx| (#expression)(#cx)),
-        _ => quote!(#expression),
-    }
+fn adapt_key_handler(expression: &Expr, cx: &Ident) -> syn::Result<TokenStream> {
+    adapt_click_handler(expression, cx)
 }
 
 fn events_tokens(element: &Element, cx: &Ident, rake: &TokenStream) -> syn::Result<TokenStream> {
+    for attribute in &element.attributes {
+        if attribute.action().is_some() {
+            return Err(syn::Error::new(
+                attribute.span,
+                "typed GPUI actions are not portable; use rake::native_view! as the explicit GPUI escape hatch",
+            ));
+        }
+
+        let portable = matches!(
+            attribute.name.as_str(),
+            "id" | "class" | "aria-label" | "on:click" | "on:key-down" | "on:key-up"
+        );
+
+        if !portable {
+            let escape = match attribute.name.as_str() {
+                "style" => {
+                    "GPUI style closures are not portable; use typed portable class utilities, or rake::native_view! as the explicit GPUI escape hatch"
+                }
+                "focus" | "scroll" | "key-context" | "tab-navigation" => {
+                    "retained GPUI focus, scroll, and keymap handles are not portable; use rake::native_view! as the explicit GPUI escape hatch"
+                }
+                name if name.starts_with("on:") => {
+                    "this GPUI event shape is not portable; use a zero-, one-, or two-argument portable handler, or rake::native_view! as the explicit GPUI escape hatch"
+                }
+                _ => {
+                    "this attribute is outside the portable vocabulary; use rake::native_view! as the explicit GPUI escape hatch or embed a backend-native view"
+                }
+            };
+
+            return Err(syn::Error::new(attribute.span, escape));
+        }
+    }
+
     let mut click = None;
     let mut key_down = None;
     let mut key_up = None;
@@ -238,9 +273,9 @@ fn events_tokens(element: &Element, cx: &Ident, rake: &TokenStream) -> syn::Resu
         };
 
         match attribute.name.as_str() {
-            "on:click" => click = Some(adapt_click_handler(expression, cx)),
-            "on:key-down" => key_down = Some(adapt_key_handler(expression, cx)),
-            "on:key-up" => key_up = Some(adapt_key_handler(expression, cx)),
+            "on:click" => click = Some(adapt_click_handler(expression, cx)?),
+            "on:key-down" => key_down = Some(adapt_key_handler(expression, cx)?),
+            "on:key-up" => key_up = Some(adapt_key_handler(expression, cx)?),
             _ => {}
         }
     }
@@ -286,7 +321,9 @@ fn expand_element(
         ElementKind::Button => expand_button(element, rake, param, cx, counter),
         other => Err(syn::Error::new_spanned(
             &element.tag,
-            format!("the portable subset does not support {other:?} elements yet"),
+            format!(
+                "{other:?} elements are outside the portable vocabulary; use rake::native_view! as the explicit GPUI escape hatch or embed a backend-native view"
+            ),
         )),
     }
 }
@@ -355,7 +392,7 @@ fn expand_button(
             syn::Error::new_spanned(&element.tag, "portable buttons require on:click")
         })?;
 
-    let handler = adapt_click_handler(handler.expression()?, cx);
+    let handler = adapt_click_handler(handler.expression()?, cx)?;
 
     let id = attribute(element, "id").map_or_else(
         || quote!(id: ::core::option::Option::None,),
@@ -515,10 +552,44 @@ fn expand_node(
             iterator,
             children,
         } => expand_for(pattern, iterator, children, rake, param, cx, counter),
-        Node::Match { .. } => Err(syn::Error::new_spanned(
-            cx.clone(),
-            "portable match lowering is Phase 3 scope; use Backend::conditional with an explicit selector in Phase 2",
-        )),
+        Node::Match { expression, arms } => {
+            if arms.is_empty() {
+                return Err(syn::Error::new_spanned(
+                    expression,
+                    "portable match regions require at least one arm",
+                ));
+            }
+
+            let mut bodies = TokenStream::new();
+
+            for arm in arms {
+                let pattern = &arm.pattern;
+                let guard = arm
+                    .guard
+                    .as_ref()
+                    .map(|guard| quote!(if #guard))
+                    .unwrap_or_default();
+                let body = expand_group(&arm.children, rake, param, cx, counter)?;
+
+                bodies.extend(quote!(#pattern #guard => #body,));
+            }
+
+            Ok(quote! {
+                <#param as #rake::portable::Backend>::conditional(
+                    &mut *#cx,
+                    move |#cx| {
+                        let _ = &#cx;
+                        #expression
+                    },
+                    move |__rake_match, #cx| {
+                        let _ = &#cx;
+                        match __rake_match {
+                            #bodies
+                        }
+                    },
+                )
+            })
+        }
     }
 }
 

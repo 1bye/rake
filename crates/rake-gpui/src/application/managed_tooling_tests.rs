@@ -19,7 +19,7 @@ struct Content {
 
 impl Render for Content {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        crate::view! {
+        crate::native_view! {
             <div
                 id="content"
                 class="h-10"

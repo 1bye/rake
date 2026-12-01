@@ -61,7 +61,7 @@ fn comments_and_multiline_literals_are_indivisible() {
 #[test]
 fn nested_views_properties_and_control_flow() {
     let output = formatted(
-        r#"fn main() { rake::view!{<Panel heading={<h1>"Title"</h1>}><div>if let Some(x)=selected {<span>{x}</span>} else if other {<span/>} else {} match value { Some(x) if x>0=>{<span>{x}</span>}, _=>{} } for (i,row) in rows.iter().enumerate(){<p id={row.id}>{row.name}</p>} {items.map(|item| view!{<span id={item.id}>"Inner"</span>})}</div></Panel>}; }"#,
+        r#"fn main() { rake::native_view!{<Panel heading={<h1>"Title"</h1>}><div>if let Some(x)=selected {<span>{x}</span>} else if other {<span/>} else {} match value { Some(x) if x>0=>{<span>{x}</span>}, _=>{} } for (i,row) in rows.iter().enumerate(){<p id={row.id}>{row.name}</p>} {items.map(|item| view!{<span id={item.id}>"Inner"</span>})}</div></Panel>}; }"#,
     );
 
     assert!(output.contains("if let Some(x) = selected {"), "{output}");

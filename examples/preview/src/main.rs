@@ -25,7 +25,7 @@ impl Render for Preview {
         let count = self.count;
         let blurred = self.blurred;
 
-        rake::view! {
+        rake::native_view! {
             <div
                 id="preview-root"
                 class="size-full flex flex-col p-6 gap-4"

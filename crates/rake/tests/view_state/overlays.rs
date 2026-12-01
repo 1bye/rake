@@ -57,7 +57,7 @@ impl Render for Host {
         let _ = &window;
         let view = &*self;
 
-        let body = rake::view! {
+        let body = rake::native_view! {
             <section
                 focus={&view.body}
                 scroll={&view.scroll}
@@ -109,7 +109,7 @@ impl Render for Host {
         }
         .into_any_element();
 
-        let footer = rake::view! {
+        let footer = rake::native_view! {
             <button
                 focus={&view.dialog_last}
                 style={|s| s.h(gpui::px(32.))}
@@ -132,7 +132,7 @@ impl Render for Host {
         }
         .into_any_element();
 
-        rake::view! {
+        rake::native_view! {
             <OverlayHost state={view.overlays.clone()} body={body}>
                 if view.show_popup {
                     <Popover state={view.popup.clone()} anchor={view.anchor.clone()}>

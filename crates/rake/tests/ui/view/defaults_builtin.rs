@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <div {..Default::default()}/> };
+    let _ = rake::native_view! { <div {..Default::default()}/> };
 }

@@ -44,7 +44,7 @@ impl Documents {
 
 impl Render for Documents {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        rake::view! {
+        rake::native_view! {
             <section
                 focus={&self.focus}
                 key-context="Documents"
@@ -92,7 +92,7 @@ impl Render for Documents {
                                         let id = row.id;
                                         let selected = this.selected == Some(id);
 
-                                        rake::view! {
+                                        rake::native_view! {
                                             <button
                                                 id={("document", id)}
                                                 aria-label={row.title.clone()}

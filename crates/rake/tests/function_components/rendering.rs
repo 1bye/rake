@@ -20,7 +20,7 @@ fn automatic_cache_preserves_positioned_roots_and_sibling_flow() {
     fn Positioned(probe: Rc<BoundsProbe>, cx: &mut Setup) -> impl IntoElement {
         let _state = cx.signal(0);
 
-        rake::view! {
+        rake::native_view! {
             <div class="absolute left-4 top-4 w-40 h-10">
                 {
                     gpui::canvas(
@@ -302,7 +302,7 @@ fn direct_reactive_text_and_attributes_follow_signal_updates() {
         let active = app.memo(move |cx| selected.get(cx) > 0);
 
         {
-            rake::view! {
+            rake::native_view! {
                 <section>
                     <h2 aria-expanded={active} aria-label={label}>
                         <strong>{heading}</strong>
@@ -326,7 +326,7 @@ fn direct_reactive_text_and_attributes_follow_signal_updates() {
         fn render(&mut self, _: &mut Window, app: &mut Context<Self>) -> impl IntoElement {
             let leading = self.2;
 
-            rake::view! {
+            rake::native_view! {
                 app =>
                 <div>
                     <p>{leading}</p>
@@ -358,7 +358,7 @@ fn forwarded_events_respect_reactive_button_disabled_state() {
 
     #[rake::component]
     fn Forwarded(blocked: Signal<bool>, #[rest] rest: Attrs) -> impl IntoElement {
-        rake::view! {
+        rake::native_view! {
             <button id="target" class="w-40 h-10" disabled={blocked}>"Target"</button>
         }
     }
@@ -377,7 +377,7 @@ fn forwarded_events_respect_reactive_button_disabled_state() {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let clicks = self.1.clone();
 
-            rake::view! {
+            rake::native_view! {
                 <Forwarded
                     blocked={self.0}
                     aria-label="Target"
@@ -442,7 +442,7 @@ fn flex_cache_replays_only_when_the_parent_supplies_a_definite_box() {
 
         probe.mounts.set(probe.mounts.get() + 1);
 
-        rake::view! {
+        rake::native_view! {
             <div class="flex-1 min-w-0 min-h-0">
                 {
                     {
@@ -466,14 +466,14 @@ fn flex_cache_replays_only_when_the_parent_supplies_a_definite_box() {
     impl Render for Parent {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             if self.constrained {
-                rake::view! {
+                rake::native_view! {
                     <div id="parent" class="w-80 h-40 flex-row items-stretch">
                         <Stretch id="child" probe={self.probe.clone()} />
                     </div>
                 }
                 .into_any_element()
             } else {
-                rake::view! {
+                rake::native_view! {
                     <div id="parent" class="items-start">
                         <Stretch id="child" probe={self.probe.clone()} />
                     </div>

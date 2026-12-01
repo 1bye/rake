@@ -14,7 +14,7 @@ struct Panel {
 
 impl gpui::RenderOnce for Panel {
     fn render(self, _: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
-        rake::view! {
+        rake::native_view! {
             <div id={self.id} />
         }
     }
@@ -22,14 +22,14 @@ impl gpui::RenderOnce for Panel {
 
 #[test]
 fn markup_returns_original_types_and_removes_metadata_tokens() {
-    let _: gpui::Stateful<gpui::Div> = rake::view! {
+    let _: gpui::Stateful<gpui::Div> = rake::native_view! {
         <div class="p-2">
             <p>Text</p>
             {"Accessible text"}
         </div>
     };
 
-    let _: Panel = rake::view! {
+    let _: Panel = rake::native_view! {
         <Panel id={"owned".to_owned()} />
     };
 

@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <div class="hover:group/card"/> };
+    let _ = rake::native_view! { <div class="hover:group/card"/> };
 }

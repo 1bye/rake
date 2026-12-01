@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <div focus={focus}/> };
+    let _ = rake::native_view! { <div focus={focus}/> };
 }

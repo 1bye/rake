@@ -100,7 +100,7 @@ impl Render for Foundation {
             .as_ref()
             .is_some_and(|updates| matches!(updates.state(cx), LoadStatus::Ready(Some(_))));
 
-        rake::view! {
+        rake::native_view! {
             <main class="size-full p-6 gap-4 bg-[#18232b] text-[#f0f4e8]" tab-navigation>
                 <h1>"Rake"</h1>
                 <p>{message}</p>

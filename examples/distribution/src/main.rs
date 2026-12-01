@@ -32,7 +32,7 @@ impl Render for Desktop {
             window.defer(cx, |window, _| window.refresh());
         }
 
-        rake::view! {
+        rake::native_view! {
             <div
                 class="flex flex-col items-center justify-center size-full gap-4 bg-surface text-ink"
             >

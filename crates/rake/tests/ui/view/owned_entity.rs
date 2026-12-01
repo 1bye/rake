@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <view entity={entity}/> };
+    let _ = rake::native_view! { <view entity={entity}/> };
 }

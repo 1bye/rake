@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <div class="bg-[#ggg]"/> };
+    let _ = rake::native_view! { <div class="bg-[#ggg]"/> };
 }

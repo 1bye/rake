@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <div>match value { _ => <span/> }</div> };
+    let _ = rake::native_view! { <div>match value { _ => <span/> }</div> };
 }

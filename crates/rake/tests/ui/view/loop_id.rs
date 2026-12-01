@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <div>for row in rows { <span/> }</div> };
+    let _ = rake::native_view! { <div>for row in rows { <span/> }</div> };
 }

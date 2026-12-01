@@ -54,7 +54,6 @@ pub(super) fn expand(args: TokenStream, mut function: ItemFn) -> syn::Result<Tok
         ));
     }
 
-    #[cfg(feature = "portable")]
     if let Some(param) = portable_backend_param(&function) {
         return expand_portable(function, &param);
     }
@@ -551,7 +550,6 @@ fn forward_rest(
     syn::parse2(view.expand_resilient(rake)?)
 }
 
-#[cfg(feature = "portable")]
 fn portable_backend_param(function: &ItemFn) -> Option<syn::Ident> {
     let param = function.sig.generics.type_params().find(|param| {
         param.bounds.iter().any(|bound| {
@@ -583,7 +581,6 @@ fn portable_backend_param(function: &ItemFn) -> Option<syn::Ident> {
     None
 }
 
-#[cfg(feature = "portable")]
 fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<TokenStream> {
     if function.sig.generics.params.len() != 1 {
         return Err(syn::Error::new_spanned(

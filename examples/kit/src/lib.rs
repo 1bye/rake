@@ -118,7 +118,7 @@ impl Render for Demo {
                 .label("Open Kit dialog")
                 .on_click(|_, window, cx| {
                     window.open_dialog(cx, |dialog, _, _| {
-                        dialog.title("One Semantic theme").child(rake::view! {
+                        dialog.title("One Semantic theme").child(rake::native_view! {
                             <section id="kit-dialog-content" class="gap-3">
                                 <p class="text-foreground">
                                     "This dialog is owned by Kit's window presentation layer."
@@ -139,7 +139,7 @@ impl Render for Demo {
 
         let table = token_table(&palette).inspect("kit.table");
 
-        rake::view! {
+        rake::native_view! {
             <section
                 id="kit-page"
                 class="size-full flex flex-col p-6 gap-4 bg-background text-foreground"

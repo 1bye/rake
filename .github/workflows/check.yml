@@ -517,8 +517,8 @@ jobs:
           cargo test --manifest-path crates/rake-zgx/Cargo.toml -p rake-zgx-macros -p rake-zgx --locked
       - name: Portable GPUI lints and tests
         run: |
-          cargo clippy -p rake-gpui -p portable-counter-gpui --all-targets --locked --features rake-gpui/experimental-portable -- -D warnings
-          cargo test -p rake-gpui -p portable-counter-gpui --locked --features rake-gpui/experimental-portable
+          cargo clippy -p rake-gpui -p portable-counter-gpui --all-targets --locked -- -D warnings
+          cargo test -p rake-gpui -p portable-counter-gpui --locked
       - run: cargo clippy -p rake-app --features native-components --all-targets --locked -- -D warnings
       - run: cargo clippy -p rake-native --features native-tests --all-targets --locked -- -D warnings
       - run: cargo test -p rake-native --doc --locked

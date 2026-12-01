@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <Card {..}/> };
+    let _ = rake::native_view! { <Card {..}/> };
 }

@@ -20,7 +20,7 @@ struct Tile {
 
 impl RenderOnce for Tile {
     fn render(self, _: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
-        rake::view! {
+        rake::native_view! {
             // rake-lint: allow(view-button-label) This lowering/event fixture intentionally omits accessible labels to exercise the default button behavior.
             <button id={self.id} style={|s| s.size(gpui::px(80.)).children(self.children)} />
         }
@@ -40,7 +40,7 @@ impl Render for ComponentHost {
         let observed = &self.observed;
         let states_created = &self.states_created;
 
-        rake::view! {
+        rake::native_view! {
             <section>
                 for key in &self.keys {
                     <Tile id={("tile", *key).into()}>

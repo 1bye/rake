@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <svg/> };
+    let _ = rake::native_view! { <svg/> };
 }

@@ -68,7 +68,7 @@ impl Render for Inputs {
             "Password entered"
         };
 
-        rake::view! {
+        rake::native_view! {
             <section id="base-inputs" class="flex flex-col gap-2 text-ink">
                 <p>"Message"</p>
                 <div
