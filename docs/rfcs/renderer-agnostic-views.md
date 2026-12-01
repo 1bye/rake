@@ -779,9 +779,14 @@ Verification performed locally on this Mac:
   new portability escape diagnostics.
 - `cargo test -p rake-app-cli --locked --bin rake format::tests::every_repository_view_is_token_equivalent_and_idempotent`:
   passed.
-- Nested zgx build/tests were exercised during development; the final full
-  CI-equivalent matrix is reported in the draft PR rather than claimed here
-  before completion.
+- `python3 scripts/test-deep-lints.py` and `python3 scripts/check-deep-lints.py`:
+  passed, with zero unexpected/deep diagnostics.
+- `cargo clippy -p rake-gpui -p portable-counter-gpui --all-targets --locked -- -D warnings`
+  and `cargo test -p rake-gpui -p portable-counter-gpui --locked`: passed.
+- Nested zgx `cargo build`, `cargo clippy --all-targets --locked -- -D warnings`,
+  and `cargo test -p rake-zgx --locked`: passed.
+- Workspace `cargo clippy --workspace --all-targets --locked -- -D warnings` and
+  `cargo test --workspace --locked --no-fail-fast`: passed.
 
 Performance gate:
 
@@ -884,5 +889,3 @@ Remaining gaps after Phase 3:
 - Migration of in-repo GPUI applications to backend-generic components.
 - Explicit GPUI selector use at concrete call sites; unqualified invocations
   still mean GPUI.
-- Full workspace clippy/test, spacing/deep-lint, and zgx matrix completion
-  after the spacing fixes.
