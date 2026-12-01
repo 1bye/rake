@@ -1,9 +1,8 @@
-//! Backend-generic lowering for the experimental portable subset.
+//! Backend-generic lowering for portable markup.
 //!
-//! This lowering covers the Phase 2 primitive vocabulary: semantic containers,
+//! This lowering covers the portable primitive vocabulary: semantic containers,
 //! text elements, buttons, keyed lists, and conditional regions. It deliberately
-//! remains an experimental constructor-call lowering; the unified compiler and
-//! production cutover are Phase 3 scope.
+//! emits constructor calls over the backend type selected by the invocation.
 
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
@@ -20,7 +19,7 @@ impl View {
     /// both construction and reactive closures.
     ///
     /// # Errors
-    /// Returns an error for markup outside the Phase 2 portable subset.
+    /// Returns an error for markup outside the portable subset.
     pub fn expand_portable(&self, rake: &TokenStream, param: &Ident) -> syn::Result<TokenStream> {
         self.validate_recovered()?;
         let root = self.root();
@@ -135,7 +134,7 @@ fn kind_tokens(element: &Element, rake: &TokenStream) -> syn::Result<TokenStream
             return Err(syn::Error::new_spanned(
                 &element.tag,
                 format!(
-                    "{other:?} elements are outside the portable vocabulary; use rake::view! as the explicit GPUI escape hatch or embed a backend-native view"
+                    "{other:?} elements are outside the portable vocabulary; use the per-node native embed escape hatch (the `<native>` element in a concrete backend context)"
                 ),
             ));
         }
@@ -219,7 +218,7 @@ fn adapt_click_handler(expression: &Expr, cx: &Ident) -> syn::Result<TokenStream
         Some(2) | None => Ok(quote!(#expression)),
         Some(_) => Err(syn::Error::new_spanned(
             expression,
-            "three-argument GPUI handlers are not portable; use a portable `(event, cx)` handler or rake::view! as the explicit GPUI escape hatch",
+            "three-argument GPUI handlers are not portable; use a portable `(event, cx)` handler or the per-node native embed escape hatch (the `<native>` element in a concrete backend context)",
         )),
     }
 }
@@ -233,7 +232,7 @@ fn events_tokens(element: &Element, cx: &Ident, rake: &TokenStream) -> syn::Resu
         if attribute.action().is_some() {
             return Err(syn::Error::new(
                 attribute.span,
-                "typed GPUI actions are not portable; use rake::view! as the explicit GPUI escape hatch",
+                "typed GPUI actions are not portable; use portable events or the per-node native embed escape hatch (the `<native>` element in a concrete backend context)",
             ));
         }
 
@@ -245,16 +244,16 @@ fn events_tokens(element: &Element, cx: &Ident, rake: &TokenStream) -> syn::Resu
         if !portable {
             let escape = match attribute.name.as_str() {
                 "style" => {
-                    "GPUI style closures are not portable; use typed portable class utilities, or rake::view! as the explicit GPUI escape hatch"
+                    "GPUI style closures are not portable; use typed portable class utilities or the per-node native embed escape hatch (the `<native>` element in a concrete backend context)"
                 }
                 "focus" | "scroll" | "key-context" | "tab-navigation" => {
-                    "retained GPUI focus, scroll, and keymap handles are not portable; use rake::view! as the explicit GPUI escape hatch"
+                    "retained GPUI focus, scroll, and keymap handles are not portable; use the per-node native embed escape hatch (the `<native>` element in a concrete backend context)"
                 }
                 name if name.starts_with("on:") => {
-                    "this GPUI event shape is not portable; use a zero-, one-, or two-argument portable handler, or rake::view! as the explicit GPUI escape hatch"
+                    "this GPUI event shape is not portable; use a zero-, one-, or two-argument portable handler or the per-node native embed escape hatch (the `<native>` element in a concrete backend context)"
                 }
                 _ => {
-                    "this attribute is outside the portable vocabulary; use rake::view! as the explicit GPUI escape hatch or embed a backend-native view"
+                    "this attribute is outside the portable vocabulary; use the per-node native embed escape hatch (the `<native>` element in a concrete backend context)"
                 }
             };
 
@@ -319,10 +318,11 @@ fn expand_element(
         | ElementKind::Heading(_)
         | ElementKind::Inline => expand_container(element, rake, param, cx, counter),
         ElementKind::Button => expand_button(element, rake, param, cx, counter),
+        ElementKind::Native => expand_native(element, rake, param),
         other => Err(syn::Error::new_spanned(
             &element.tag,
             format!(
-                "{other:?} elements are outside the portable vocabulary; use rake::view! as the explicit GPUI escape hatch or embed a backend-native view"
+                "{other:?} elements are outside the portable vocabulary; use the per-node native embed escape hatch (the `<native>` element in a concrete backend context)"
             ),
         )),
     }
@@ -357,6 +357,29 @@ fn expand_container(
         #(let #bindings = #children;)*
         <#param as #rake::portable::Backend>::container(&mut *#cx, #spec, ::std::vec![#(#bindings),*], #events)
     }})
+}
+
+fn expand_native(element: &Element, rake: &TokenStream, param: &Ident) -> syn::Result<TokenStream> {
+    if !element.attributes.is_empty() {
+        return Err(syn::Error::new(
+            element.tag.span(),
+            "native accepts no attributes; place backend-specific construction in its expression",
+        ));
+    }
+
+    match element.children.as_slice() {
+        [Node::Expression(expression)] => Ok(quote! {
+            <#param as #rake::portable::Backend>::embed_native(move || #expression)
+        }),
+        [] => Err(syn::Error::new(
+            element.tag.span(),
+            "native requires one expression evaluating to the backend-native view",
+        )),
+        _ => Err(syn::Error::new(
+            element.tag.span(),
+            "native requires exactly one expression child",
+        )),
+    }
 }
 
 fn expand_button(

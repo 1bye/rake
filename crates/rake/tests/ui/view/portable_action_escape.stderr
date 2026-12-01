@@ -1,0 +1,5 @@
+error: typed GPUI actions are not portable; use portable events or the per-node native embed escape hatch (`<view entity=...>` in a concrete GPUI context)
+ --> tests/ui/view/portable_action_escape.rs:7:14
+  |
+7 |         <div on:Save={|_, _, _| {}}/>
+  |              ^^

@@ -1,12 +1,12 @@
+use rake_zgx::ZgxComponent;
 use rake_zgx::zgx::{compose::View, scene::NodeKind, widgets::Ui};
-use rake_zgx::{ZgxComponent, view};
 
 #[test]
 fn signal_text_updates_after_mount() {
     let mut ui = Ui::new(300., 200.);
     let message = ui.signal(String::from("before"));
     let shown = message.clone();
-    let handle = ui.mount(view!(
+    let handle = ui.mount(rake::view!(zgx =>
         <div id="root">{shown.get()}</div>
     ));
 
@@ -32,7 +32,7 @@ fn keyed_reorder_retains_row_node_identity() {
     let mut ui = Ui::new(300., 200.);
     let rows = ui.signal(vec![(1_u32, "alpha"), (2, "beta")]);
     let rows_in_view = rows.clone();
-    let handle = ui.mount(view!(
+    let handle = ui.mount(rake::view!(zgx =>
         <div>
             for row in rows_in_view.get() {
                 <div id={row.0}>{row.1}</div>
@@ -70,7 +70,7 @@ fn keyed_component_rows_can_use_cloned_owned_keys() {
     let rows = ui.signal(vec![(String::from("row-1"), String::from("alpha"))]);
     let rows_in_view = rows.clone();
 
-    let handle = ui.mount(view!(
+    let handle = ui.mount(rake::view!(zgx =>
         <div>
             for row in rows_in_view.get() {
                 <RowView id={row.0.clone()} label={row.1} />
@@ -97,7 +97,7 @@ fn containers_buttons_conditionals_styles_and_components_compile() {
     let clicks = ui.signal(0_u32);
     let clicked = clicks.clone();
 
-    let handle = ui.mount(view!(
+    let handle = ui.mount(rake::view!(zgx =>
         <Rows>
             <h1 class="text-lg font-bold">"Heading"</h1>
             <div class="flex-col items-center justify-between p-4 gap-2 w-full bg-[#123456]">
@@ -129,7 +129,7 @@ fn containers_buttons_conditionals_styles_and_components_compile() {
 fn supported_static_utility_mapping_compiles() {
     let mut ui = Ui::new(300., 200.);
 
-    let handle = ui.mount(view!(
+    let handle = ui.mount(rake::view!(zgx =>
         <div
             class="flex-row flex-col flex-wrap items-start items-center items-end items-stretch justify-start justify-center justify-end justify-between justify-around grow grow-0 shrink-0 w-full h-full min-w-0 min-h-0 overflow-hidden overflow-x-hidden overflow-y-hidden relative absolute truncate whitespace-nowrap cursor-pointer select-text text-left text-center text-right font-normal font-medium font-semibold font-bold text-xs text-sm text-base text-lg text-xl text-2xl text-3xl rounded-none rounded-sm rounded rounded-md rounded-lg rounded-xl border-0 border border-1 border-2 opacity-50 opacity-[0.5] text-[#123456] bg-[#12345678] border-[#abc] font-[SF_Pro] w-1/2 h-1/3 w-4 h-[2rem] w-[50%] size-8 min-w-4 max-w-8 min-h-4 max-h-8 p-1 px-2 py-3 pt-4 pr-5 pb-6 pl-7 m-1 mx-2 my-3 mt-4 mr-5 mb-6 ml-7 -mt-1 gap-1 gap-x-2 gap-y-3 top-1 right-2 bottom-3 left-4 basis-8 text-[13px]"
         />
@@ -142,7 +142,7 @@ fn supported_static_utility_mapping_compiles() {
 fn semantic_elements_text_attributes_and_events_compile() {
     let mut ui = Ui::new(300., 200.);
 
-    let handle = ui.mount(view!(
+    let handle = ui.mount(rake::view!(zgx =>
         <article
             class="w-1/2 h-1/2 overflow-hidden relative"
             style={|s| s.opacity(0.9)}
@@ -190,7 +190,7 @@ fn match_patterns_bind_values_in_rebuilt_branches() {
     let mut ui = Ui::new(300., 200.);
     let mode = ui.signal(Mode::Named(String::from("one")));
     let mode_in_view = mode.clone();
-    let handle = ui.mount(view!(
+    let handle = ui.mount(rake::view!(zgx =>
         <div>
             match mode_in_view.get() {
                 Mode::Ready => {
@@ -206,5 +206,16 @@ fn match_patterns_bind_values_in_rebuilt_branches() {
     assert!(handle.is_mounted());
     mode.set(Mode::Ready);
     ui.prepare_frame();
+    assert!(handle.is_mounted());
+}
+
+#[test]
+fn native_escape_hatch_embeds_a_zgx_view() {
+    let mut ui = Ui::new(300., 200.);
+
+    let handle = ui.mount(rake::view!(zgx =>
+        <native>{rake_zgx::zgx::compose::text("native")}</native>
+    ));
+
     assert!(handle.is_mounted());
 }

@@ -118,6 +118,8 @@ pub fn view(input: TokenStream) -> TokenStream {
             let backend = syn::Ident::new("B", proc_macro2::Span::call_site());
 
             input.expand_portable(&rake, &backend)
+        } else if input.has_explicit_zgx_backend() {
+            zgx_facade().and_then(|zgx| input.expand_zgx(&zgx))
         } else {
             input.expand_unified(&rake)
         }
@@ -144,6 +146,22 @@ pub fn command(input: TokenStream) -> TokenStream {
     command::derive(parse_macro_input!(input as DeriveInput))
         .unwrap_or_else(|error| error.to_compile_error())
         .into()
+}
+
+#[cfg(feature = "view")]
+fn zgx_facade() -> syn::Result<Tokens> {
+    match crate_name("rake-zgx") {
+        Ok(FoundCrate::Itself) => Ok(quote!(crate)),
+        Ok(FoundCrate::Name(name)) => {
+            let name = format_ident!("{name}");
+
+            Ok(quote!(::#name))
+        }
+        Err(error) => Err(syn::Error::new(
+            proc_macro2::Span::call_site(),
+            format!("a rake-zgx dependency is required for zgx view lowering: {error}"),
+        )),
+    }
 }
 
 fn facade() -> syn::Result<Tokens> {

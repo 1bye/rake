@@ -47,7 +47,7 @@ gpui_fast_platform = { workspace = true, optional = true }
 rake-core.workspace = true
 rake-gpui = { workspace = true, optional = true }
 rake-ui = { workspace = true, optional = true }
-rake-macros = { version = "=0.1.0-alpha.7", path = "../rake-macros" }
+rake-macros = { version = "=0.1.0-alpha.7", path = "../rake-macros", features = ["components", "view"] }
 
 [dev-dependencies]
 rake-protocol.workspace = true

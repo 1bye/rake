@@ -2980,6 +2980,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
+name = "rake-app"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "rake-core",
+ "rake-macros",
+]
+
+[[package]]
 name = "rake-client"
 version = "0.1.0-alpha.7"
 dependencies = [
@@ -3141,10 +3149,10 @@ version = "0.1.0-alpha.7"
 dependencies = [
  "event-listener",
  "futures",
+ "rake-app",
  "rake-core",
  "rake-reactive",
  "rake-view-core",
- "rake-zgx-macros",
  "thiserror 2.0.21",
  "tracing",
  "trybuild",
@@ -3156,19 +3164,9 @@ dependencies = [
 name = "rake-zgx-hello"
 version = "0.1.0"
 dependencies = [
+ "rake-app",
  "rake-core",
  "rake-zgx",
-]
-
-[[package]]
-name = "rake-zgx-macros"
-version = "0.1.0-alpha.7"
-dependencies = [
- "proc-macro-crate",
- "proc-macro2",
- "quote",
- "rake-view-syntax",
- "syn 2.0.119",
 ]
 
 [[package]]

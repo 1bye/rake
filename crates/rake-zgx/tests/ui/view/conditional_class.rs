@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake_zgx::view!(<div class="hover:bg-[#ffffff]"/>);
+    let _ = rake::view!(zgx => <div class="hover:bg-[#ffffff]"/>);
 }

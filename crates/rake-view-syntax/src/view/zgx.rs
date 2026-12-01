@@ -1,30 +1,32 @@
 //! Backend lowering from the shared view tree to zgx compose views.
 
+use super::{Attribute, AttributeValue, Element, ElementKind, MatchArm, Node, View};
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
-use rake_view_syntax::{Attribute, AttributeValue, Element, ElementKind, Node, View};
 use syn::{Expr, Lit, LitStr, Pat, spanned::Spanned};
 
-/// Lowers one parsed view to a zgx compose view expression.
-///
-/// # Errors
-/// Returns a compile error for unsupported zgx constructs or invalid shared syntax.
-pub fn expand(view: &View, rake: &TokenStream) -> syn::Result<TokenStream> {
-    view.validate_recovered()?;
+impl View {
+    /// Lowers one parsed view to a concrete zgx compose view expression.
+    ///
+    /// # Errors
+    /// Returns a compile error for unsupported zgx constructs or invalid shared syntax.
+    pub fn expand_zgx(&self, zgx: &TokenStream) -> syn::Result<TokenStream> {
+        self.validate_recovered()?;
 
-    if view.has_context_prefix() {
-        return Err(syn::Error::new(
-            Span::call_site(),
-            "zgx view! does not support the GPUI `cx =>` reactive-context prefix; clone zgx signals before the macro and use reactive expressions directly",
-        ));
+        if self.has_context_prefix() {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "zgx view lowering does not support a reactive-context prefix; clone zgx signals before the macro and use reactive expressions directly",
+            ));
+        }
+
+        let root = lower_element(self.root(), zgx)?;
+
+        Ok(quote!({
+            use #zgx::zgx::style::Styled as _;
+            #root
+        }))
     }
-
-    let root = lower_element(view.root(), rake)?;
-
-    Ok(quote!({
-        use #rake::zgx::style::Styled as _;
-        #root
-    }))
 }
 
 fn lower_element(element: &Element, rake: &TokenStream) -> syn::Result<TokenStream> {
@@ -36,6 +38,27 @@ fn lower_element_with_key(
     rake: &TokenStream,
     key_override: Option<&syn::Ident>,
 ) -> syn::Result<TokenStream> {
+    if element.kind() == ElementKind::Native {
+        if !element.attributes.is_empty() {
+            return Err(syn::Error::new(
+                element.tag.span(),
+                "native accepts no attributes; place zgx-specific construction in its expression",
+            ));
+        }
+
+        return match element.children.as_slice() {
+            [Node::Expression(expression)] => Ok(quote!(#expression)),
+            [] => Err(syn::Error::new(
+                element.tag.span(),
+                "native requires one expression evaluating to a zgx view",
+            )),
+            _ => Err(syn::Error::new(
+                element.tag.span(),
+                "native requires exactly one expression child",
+            )),
+        };
+    }
+
     if matches!(element.kind(), ElementKind::Component) {
         return component(element, rake, key_override);
     }
@@ -73,11 +96,15 @@ fn lower_element_with_key(
             quote!(#rake::zgx::compose::div().role(#rake::zgx::semantics::Role::ListItem))
         }
         ElementKind::Button => quote!(#rake::zgx::compose::button()),
-        ElementKind::Entity | ElementKind::Image | ElementKind::Svg | ElementKind::Rule => {
+        ElementKind::Entity
+        | ElementKind::Native
+        | ElementKind::Image
+        | ElementKind::Svg
+        | ElementKind::Rule => {
             return Err(syn::Error::new(
                 element.tag.span(),
                 format!(
-                    "zgx view! does not support <{}> yet",
+                    "zgx lowering does not support <{}> yet",
                     element.display_name()
                 ),
             ));
@@ -88,7 +115,7 @@ fn lower_element_with_key(
         | ElementKind::Component => {
             return Err(syn::Error::new(
                 element.tag.span(),
-                format!("zgx view! does not support <{}>", element.display_name()),
+                format!("zgx lowering does not support <{}>", element.display_name()),
             ));
         }
     };
@@ -161,7 +188,7 @@ fn attributes(
         if attribute.action().is_some() {
             return Err(syn::Error::new(
                 attribute.span,
-                "zgx view! does not support typed GPUI actions; use on:event and match InputEvent::Action",
+                "zgx lowering does not support typed GPUI actions; use on:event and match InputEvent::Action",
             ));
         }
 
@@ -211,7 +238,7 @@ fn attributes(
                 return Err(syn::Error::new(
                     attribute.span,
                     format!(
-                        "unsupported zgx view attribute `{}` on <{}>",
+                        "unsupported zgx lowering attribute `{}` on <{}>",
                         attribute.name,
                         element.display_name()
                     ),
@@ -298,7 +325,7 @@ fn conditional(
 
 fn match_node(
     expression: &Expr,
-    arms: &[rake_view_syntax::MatchArm],
+    arms: &[MatchArm],
     rake: &TokenStream,
 ) -> syn::Result<TokenStream> {
     let mut bodies = TokenStream::new();
@@ -586,7 +613,7 @@ fn class(attribute: &Attribute, rake: &TokenStream) -> syn::Result<TokenStream> 
     else {
         return Err(syn::Error::new_spanned(
             value,
-            "zgx view! supports only literal class strings in this phase",
+            "zgx lowering supports only literal class strings in this phase",
         ));
     };
 
@@ -862,7 +889,7 @@ mod tests {
 
     fn expansion(source: &str) -> String {
         let view: View = syn::parse_str(source).expect("valid view");
-        expand(&view, &quote!(::rake_zgx))
+        view.expand_zgx(&quote!(::rake_zgx))
             .expect("lowering succeeds")
             .to_string()
     }
@@ -892,11 +919,15 @@ mod tests {
     #[test]
     fn unsupported_constructs_are_compile_errors() {
         let entity: View = syn::parse_str(r#"<view entity={&state}/>"#).expect("valid view");
-        let error = expand(&entity, &quote!(::rake_zgx)).expect_err("entity unsupported");
+        let error = entity
+            .expand_zgx(&quote!(::rake_zgx))
+            .expect_err("entity unsupported");
         assert!(error.to_string().contains("does not support <view>"));
 
         let image: View = syn::parse_str(r#"<img src={path} alt="Preview"/>"#).expect("valid view");
-        let error = expand(&image, &quote!(::rake_zgx)).expect_err("image unsupported");
+        let error = image
+            .expand_zgx(&quote!(::rake_zgx))
+            .expect_err("image unsupported");
         assert!(error.to_string().contains("does not support <img>"));
     }
 }

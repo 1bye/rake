@@ -1214,3 +1214,42 @@ fn lint_style_class_fix_preserves_real_gpui_style_and_attribute_evaluation_order
         format!("{:?}", after.style())
     );
 }
+
+#[test]
+fn explicit_portable_lowering_typechecks_against_the_backend_parameter() {
+    fn portable<B: rake::portable::Backend>(cx: &mut rake::portable::Setup<B>) -> B::View {
+        rake::view!(portable cx =>
+            <section class="flex flex-col gap-1">
+                <p>"Portable"</p>
+                <button aria-label="Save" on:click={|_, _| {}}>"Save"</button>
+            </section>
+        )
+    }
+
+    let _ = portable::<rake::portable::GpuiBackend>;
+}
+
+#[test]
+fn native_escape_hatch_typechecks_in_concrete_and_portable_gpui_contexts() {
+    use rake::gpui::IntoElement as _;
+
+    let _: rake::gpui::AnyElement = rake::view! {
+        <native>{rake::gpui::div().into_any_element()}</native>
+    };
+
+    fn portable_gpui(
+        cx: &mut rake::portable::Setup<rake::portable::GpuiBackend>,
+    ) -> <rake::portable::GpuiBackend as rake::portable::Backend>::View {
+        type B = rake::portable::GpuiBackend;
+
+        rake::view!(portable cx =>
+            <div>
+                <native>{
+                    rake::gpui::IntoElement::into_any_element(rake::gpui::div())
+                }</native>
+            </div>
+        )
+    }
+
+    let _ = portable_gpui;
+}

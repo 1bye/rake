@@ -364,7 +364,7 @@ Each backend exposes its native view type through associated types and explicit 
 ```rust
 trait Backend {
     type NativeView;
-    fn embed_native(native: Self::NativeView) -> Self::View;
+    fn embed_native(native: impl Fn() -> Self::NativeView + 'static) -> Self::View;
 }
 ```
 

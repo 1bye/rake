@@ -17,14 +17,14 @@ mod mount;
 pub use app::{App, AppBuilder, Error};
 pub use mount::{ZgxMountContext, ZgxRouteMount};
 
-pub use rake_zgx_macros::view;
 pub use zgx;
 pub use zgx_desktop;
 
 /// Converts a typed zgx component struct into its declarative view.
 ///
-/// `rake_zgx::view!` calls this trait for uppercase component tags. Implementations
-/// can return `zgx::compose::component` when they need a mount context.
+/// The unified `rake::view!` zgx lowering calls this trait for uppercase
+/// component tags. Implementations can return `zgx::compose::component` when
+/// they need a mount context.
 pub trait ZgxComponent {
     /// Builds the component's declarative zgx view.
     fn into_view(self) -> zgx::compose::View;

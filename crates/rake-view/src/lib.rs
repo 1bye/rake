@@ -1262,8 +1262,18 @@ pub mod portable {
     /// these methods through a concrete type parameter and no retained shadow
     /// tree or object dispatch is required by the contract.
     pub trait Backend: Sized + 'static {
-        /// The backend's native view handle.
+        /// The backend's portable view handle.
         type View: 'static;
+
+        /// The backend-native view type accepted by the explicit native escape hatch.
+        type NativeView: 'static;
+
+        /// Embeds one explicitly backend-native view as a leaf in the portable tree.
+        ///
+        /// Identity, focus, cleanup, and accessibility ownership transfer to the
+        /// backend-native value. Portable inspection and reconciliation do not
+        /// inspect below this boundary.
+        fn embed_native(native: impl Fn() -> Self::NativeView + 'static) -> Self::View;
 
         /// Advertised optional capabilities.
         fn capabilities() -> Capabilities {

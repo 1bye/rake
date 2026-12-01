@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -eu
 
-for package in rake-zgx rake-zgx-macros rake-zgx-hello; do
+for package in rake-zgx rake-zgx-hello; do
     tree=$(cargo tree --manifest-path crates/rake-zgx/Cargo.toml -p "$package" \
         -e normal --locked --prefix none)
 

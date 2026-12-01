@@ -1,0 +1,5 @@
+error: GPUI style closures are not portable; use typed portable class utilities or the per-node native embed escape hatch (`<view entity=...>` in a concrete GPUI context)
+ --> tests/ui/view/portable_style_escape.rs:5:14
+  |
+5 |         <div style={|style| style.flex()}/>
+  |              ^^^^^
