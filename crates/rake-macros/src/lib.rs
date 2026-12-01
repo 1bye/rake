@@ -37,9 +37,12 @@ pub fn component(args: TokenStream, input: TokenStream) -> TokenStream {
 #[cfg(feature = "view")]
 use rake_view_syntax as view;
 
-/// Builds a GPUI element tree from HTML-like markup.
+/// Builds a backend element tree from HTML-like markup.
 ///
-/// Exposed as `rake::view!` with Rake's default `gpui` feature. Supports
+/// Exposed as `rake::view!`. Unqualified invocations and `gpui cx =>` select
+/// concrete GPUI construction, `portable cx =>` lowers through the backend
+/// type parameter `B` in scope, and `zgx =>` selects concrete zgx construction.
+/// Supports
 /// unquoted/quoted text, `{expression}` children, `if`/`else`, `for`, and guarded `match`
 /// children with braced arm bodies. Untaken branches are not evaluated.
 /// `class` accepts checked GPUI utilities; `class:utility={bool}` applies one
@@ -78,6 +81,7 @@ use rake_view_syntax as view;
 /// `(payload, constructor)` tuple; drop callbacks need a typed first parameter.
 /// Repeated element roots require explicit, stable `id` attributes.
 /// `<view entity={&self.editor}/>` mounts a retained entity by borrowing its handle.
+/// `<native>{expression}</native>` embeds one explicitly backend-native view factory.
 /// `focus` and `scroll` borrow stored GPUI handles; inline constructors are rejected.
 /// `on:Action` registers a typed GPUI action handler; `key-context` scopes keymaps.
 /// `tab-navigation={true}` enables unconsumed Tab/Shift+Tab navigation.
