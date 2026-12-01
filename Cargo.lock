@@ -7037,6 +7037,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "portable-counter"
+version = "0.1.0"
+dependencies = [
+ "rake-view-core",
+]
+
+[[package]]
+name = "portable-counter-gpui"
+version = "0.1.0"
+dependencies = [
+ "portable-counter",
+ "rake-app",
+]
+
+[[package]]
 name = "postage"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7706,11 +7721,13 @@ dependencies = [
  "rake-macros",
  "rake-native",
  "rake-protocol",
+ "rake-reactive",
  "rake-resources",
  "rake-shortcuts",
  "rake-tray",
  "rake-ui",
  "rake-updates",
+ "rake-view-core",
  "raw-window-handle",
  "schemars 1.2.3",
  "serde",
@@ -7828,6 +7845,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rake-reactive"
+version = "0.1.0-alpha.7"
+
+[[package]]
 name = "rake-resources"
 version = "0.1.0-alpha.7"
 dependencies = [
@@ -7932,6 +7953,14 @@ name = "rake-view"
 version = "0.1.0"
 dependencies = [
  "rake-app",
+]
+
+[[package]]
+name = "rake-view-core"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "rake-macros",
+ "rake-reactive",
 ]
 
 [[package]]

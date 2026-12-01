@@ -29,3 +29,5 @@ pub trait ZgxComponent {
     /// Builds the component's declarative zgx view.
     fn into_view(self) -> zgx::compose::View;
 }
+
+pub mod portable;

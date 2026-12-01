@@ -27,7 +27,7 @@ pub use global::provide_global;
 pub use memo::Memo;
 pub use rake_ui::__private::Value;
 pub use resource::Resource;
-pub use signal::Signal;
+pub use signal::{Signal, SignalExt};
 
 #[cfg(all(test, feature = "view-test-support", not(target_family = "wasm")))]
 mod tests;

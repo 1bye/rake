@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use crate::gpui::{self, AppContext};
 
-use super::Signal;
+use super::{Signal, SignalExt};
 
 #[test]
 fn signals_borrow_non_clone_values_and_preserve_entity_identity() {

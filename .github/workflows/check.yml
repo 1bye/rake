@@ -90,6 +90,11 @@ jobs:
         run: cargo test -p rake-notes --no-default-features --locked
       - name: Portable Wasm libraries
         run: cargo check -p rake-diagnostics -p rake-protocol -p rake-http --lib --target wasm32-unknown-unknown --locked
+      - name: Renderer-neutral core (native and Wasm)
+        run: |
+          cargo clippy -p rake-reactive -p rake-view-core --lib --locked -- -D warnings
+          cargo check -p rake-reactive -p rake-view-core --lib --target wasm32-unknown-unknown --locked
+          cargo test -p rake-reactive --locked
       # Example packages enable updates on the facade, so retain the standalone default graph.
       - run: cargo check -p rake-app --lib --target wasm32-unknown-unknown --locked
       - name: Default Wasm lints

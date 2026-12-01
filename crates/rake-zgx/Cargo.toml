@@ -11,6 +11,8 @@ readme = "README.md"
 
 [dependencies]
 rake-core = { version = "=0.1.0-alpha.7", path = "../rake-core" }
+rake-reactive = { version = "=0.1.0-alpha.7", path = "../rake-reactive" }
+rake-view-core = { version = "=0.1.0-alpha.7", path = "../rake-view" }
 rake-zgx-macros = { version = "=0.1.0-alpha.7", path = "macros" }
 zgx = "=0.1.3"
 zgx-desktop = "=0.1.3"
@@ -20,7 +22,7 @@ thiserror = "2"
 tracing = "0.1"
 
 [workspace]
-members = ["macros", "../../examples/zgx-hello"]
+members = ["macros", "../../examples/zgx-hello", "../../examples/portable-counter-zgx"]
 
 [dev-dependencies]
 trybuild = "1"

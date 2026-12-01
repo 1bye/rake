@@ -1274,7 +1274,11 @@ fn preview_session_compiles_helper_before_server_and_marks_app_environment() {
 
     running.phase("watching");
     assert_eq!(
-        wait(|| fs::read_to_string(running.control.join("preview-env")).ok()),
+        wait(|| {
+            fs::read_to_string(running.control.join("preview-env"))
+                .ok()
+                .filter(|value| !value.is_empty())
+        }),
         "1"
     );
     assert!(!running.control.join("server-pid").exists());

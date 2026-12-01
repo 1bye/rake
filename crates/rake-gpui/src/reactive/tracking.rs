@@ -1,6 +1,6 @@
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::rc::Rc;
+
+use rake_reactive::{DependencyTracker, SubscriptionReconciler};
 
 use crate::gpui::{AnyWeakEntity, App, AppContext, Context, Entity, Global, Subscription};
 
@@ -11,18 +11,16 @@ pub(super) struct Dependency {
     subscribe: fn(Key, AnyWeakEntity, &mut App) -> Option<Subscription>,
 }
 
-#[derive(Clone, Default)]
-struct Tracking(Rc<RefCell<Vec<Vec<Dependency>>>>);
+#[derive(Default)]
+struct Tracking(DependencyTracker<Dependency>);
 
-impl Global for Tracking {}
-
-struct Scope(Tracking);
-
-impl Drop for Scope {
-    fn drop(&mut self) {
-        self.0.0.borrow_mut().pop();
+impl Clone for Tracking {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
     }
 }
+
+impl Global for Tracking {}
 
 pub(super) fn collect<R>(cx: &mut App, read: impl FnOnce(&mut App) -> R) -> (R, Vec<Dependency>) {
     let mut dependencies = Vec::new();
@@ -38,13 +36,7 @@ pub(super) fn collect_into<R>(
 ) -> R {
     let tracking = cx.default_global::<Tracking>().clone();
 
-    tracking.0.borrow_mut().push(std::mem::take(dependencies));
-    let scope = Scope(tracking);
-    let value = read(cx);
-
-    *dependencies = std::mem::take(scope.0.0.borrow_mut().last_mut().unwrap());
-
-    value
+    tracking.0.collect_into(dependencies, || read(cx))
 }
 
 pub(super) fn record<T: 'static>(signal: Signal<T>, cx: &App) {
@@ -52,13 +44,7 @@ pub(super) fn record<T: 'static>(signal: Signal<T>, cx: &App) {
         return;
     };
 
-    let mut stack = tracking.0.borrow_mut();
-
-    let Some(dependencies) = stack.last_mut() else {
-        return;
-    };
-
-    dependencies.push(Dependency {
+    tracking.0.record(Dependency {
         key: signal.key,
         subscribe: |key, target, cx| {
             let signal = Signal::<T>::from_key(key);
@@ -75,15 +61,13 @@ pub(super) fn record<T: 'static>(signal: Signal<T>, cx: &App) {
 
 #[derive(Default)]
 pub(super) struct Subscriptions {
-    entries: HashMap<Key, SubscriptionEntry>,
-    revision: u64,
+    entries: SubscriptionReconciler<Key, SubscriptionEntry>,
 }
 
 struct SubscriptionEntry {
     _subscription: Subscription,
     #[cfg(feature = "view-test-support")]
     _lifetime: super::stats::Lifetime,
-    revision: u64,
 }
 
 impl Subscriptions {
@@ -92,33 +76,18 @@ impl Subscriptions {
             return;
         }
 
-        self.revision = self.revision.wrapping_add(1);
-
-        for dependency in dependencies {
-            match self.entries.entry(dependency.key) {
-                std::collections::hash_map::Entry::Occupied(mut entry) => {
-                    entry.get_mut().revision = self.revision
-                }
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    if let Some(subscription) =
-                        (dependency.subscribe)(dependency.key, target.clone(), cx)
-                    {
-                        entry.insert(SubscriptionEntry {
-                            _subscription: subscription,
-                            revision: self.revision,
-                            #[cfg(feature = "view-test-support")]
-                            _lifetime: super::stats::Lifetime::new(
-                                cx,
-                                super::stats::Kind::Subscription,
-                            ),
-                        });
-                    }
-                }
-            }
-        }
-
-        self.entries
-            .retain(|_, entry| entry.revision == self.revision);
+        self.entries.replace(
+            dependencies
+                .iter()
+                .map(|dependency| (dependency.key, dependency.subscribe)),
+            |key, subscribe| {
+                subscribe(*key, target.clone(), cx).map(|subscription| SubscriptionEntry {
+                    _subscription: subscription,
+                    #[cfg(feature = "view-test-support")]
+                    _lifetime: super::stats::Lifetime::new(cx, super::stats::Kind::Subscription),
+                })
+            },
+        );
     }
 }
 

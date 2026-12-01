@@ -43,6 +43,7 @@ struct EntryShell {
 
 struct WindowShell {
     keys: Signal<Vec<EntryId>>,
+    tasks: OnceCell<zgx_desktop::TaskSpawner>,
     entries: RefCell<BTreeMap<EntryId, Rc<EntryShell>>>,
     handle: RefCell<Option<Rc<dyn NativeWindow>>>,
     attached: Cell<bool>,
@@ -52,6 +53,7 @@ impl WindowShell {
     fn new(runtime: &zgx::reactive::Runtime) -> Self {
         Self {
             keys: runtime.signal(Vec::new()),
+            tasks: OnceCell::new(),
             entries: RefCell::new(BTreeMap::new()),
             handle: RefCell::new(None),
             attached: Cell::new(false),
@@ -161,6 +163,7 @@ impl<R: Route> Host<R> {
         };
 
         *shell.handle.borrow_mut() = Some(Rc::new(cx.window.clone()));
+        let _ = shell.tasks.set(cx.tasks.clone());
         if let Some(driver) = self.inner.driver.borrow().upgrade() {
             Driver::attach_window_weak(&Rc::downgrade(&driver), &cx.tasks, cx.window.clone());
         }
@@ -309,6 +312,7 @@ impl<R: Route> RouteMount<R> for Host<R> {
             Ok(shell) => shell,
             Err(error) => return Box::pin(async { Err(error) }),
         };
+        let tasks = shell.tasks.get().cloned();
         let window_id = context.window_id;
         let entry_id = context.entry_id;
         let mount = self.mount.clone();
@@ -318,6 +322,7 @@ impl<R: Route> RouteMount<R> for Host<R> {
             entry: context.entry,
             navigator: context.navigator,
             runtime: runtime.clone(),
+            tasks,
         };
         let destination = destination.clone();
         let host = Rc::downgrade(&self.inner);
@@ -419,6 +424,7 @@ impl<R: Route> WindowHost for Host<R> {
 
                 let _ = build_inner.runtime.set(runtime);
                 *build_shell.handle.borrow_mut() = Some(Rc::new(cx.window.clone()));
+                let _ = build_shell.tasks.set(cx.tasks.clone());
                 Driver::attach_window_weak(&build_driver, &cx.tasks, cx.window.clone());
 
                 if !build_shell.attached.replace(true) {

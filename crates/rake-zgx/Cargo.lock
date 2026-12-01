@@ -2814,6 +2814,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "portable-counter"
+version = "0.1.0"
+dependencies = [
+ "rake-view-core",
+]
+
+[[package]]
+name = "portable-counter-zgx"
+version = "0.1.0"
+dependencies = [
+ "portable-counter",
+ "rake-core",
+ "rake-reactive",
+ "rake-zgx",
+ "zgx",
+ "zgx-desktop",
+]
+
+[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3061,6 +3080,7 @@ dependencies = [
  "proc-macro-crate",
  "proc-macro2",
  "quote",
+ "rake-view-syntax",
  "syn 2.0.119",
 ]
 
@@ -3078,6 +3098,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rake-reactive"
+version = "0.1.0-alpha.7"
+
+[[package]]
 name = "rake-resources"
 version = "0.1.0-alpha.7"
 dependencies = [
@@ -3085,6 +3109,14 @@ dependencies = [
  "rake-dist-core",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rake-view-core"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "rake-macros",
+ "rake-reactive",
 ]
 
 [[package]]
@@ -3103,6 +3135,8 @@ dependencies = [
  "event-listener",
  "futures",
  "rake-core",
+ "rake-reactive",
+ "rake-view-core",
  "rake-zgx-macros",
  "thiserror 2.0.21",
  "tracing",
