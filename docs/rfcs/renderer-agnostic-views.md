@@ -878,7 +878,7 @@ Final call-site counts in Rust sources on this branch:
 
 - `native_view!`: 0
 - `rake_zgx::view!`: 0
-- `view!` total: 417
+- `view!` total: 417 in the root workspace plus 13 in the nested zgx workspace (430 lexical invocations across all Rust sources)
 - explicit `view!(portable ...)`: 6
 - explicit `view!(zgx ...)`: 13
 - explicit `view!(gpui ...)`: 0
