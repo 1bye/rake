@@ -671,18 +671,18 @@ mod tests {
         zgx_runtime.flush();
         assert_eq!(constructed.get(), 3);
 
-        rows.set(&mut root.clone(), vec![3, 2, 1]);
+        rows.set(&root.clone(), vec![3, 2, 1]);
         neutral.flush();
         zgx_runtime.flush();
         assert_eq!(constructed.get(), 3);
         assert_eq!(disposed.get(), 0);
 
-        rows.set(&mut root.clone(), vec![3]);
+        rows.set(&root.clone(), vec![3]);
         neutral.flush();
         zgx_runtime.flush();
         assert_eq!(disposed.get(), 2);
 
-        rows.set(&mut root.clone(), vec![3, 4]);
+        rows.set(&root.clone(), vec![3, 4]);
         neutral.flush();
         zgx_runtime.flush();
         assert_eq!(constructed.get(), 4);
@@ -722,13 +722,13 @@ mod tests {
         zgx_runtime.flush();
         assert_eq!(constructed.get(), 1);
 
-        shown.set(&mut root.clone(), false);
+        shown.set(&root.clone(), false);
         neutral.flush();
         zgx_runtime.flush();
         assert_eq!(constructed.get(), 2);
         assert_eq!(disposed.get(), 1);
 
-        shown.set(&mut root.clone(), true);
+        shown.set(&root.clone(), true);
         neutral.flush();
         zgx_runtime.flush();
         assert_eq!(constructed.get(), 3);

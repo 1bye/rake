@@ -22,6 +22,9 @@ pub enum Error {
     /// Router installation failed before the zgx event loop started.
     #[error(transparent)]
     Router(#[from] OperationError),
+    /// Rake diagnostics could not be installed before the event loop started.
+    #[error(transparent)]
+    Diagnostics(#[from] rake_core::diagnostics::DiagnosticsError),
     /// zgx's desktop event loop failed.
     #[error("zgx application failed: {0}")]
     Zgx(#[source] Box<dyn std::error::Error>),
@@ -174,6 +177,10 @@ impl<R: Route> App<R> {
     /// # Errors
     /// Returns zgx event-loop initialization or runtime failures.
     pub fn run_with_control(self, initial: R, control: Option<LocalServer>) -> Result<(), Error> {
+        // Match the GPUI host: Rake diagnostics own the tracing subscriber, so
+        // portable skip-and-warn diagnostics and runtime errors are not silent.
+        rake_core::diagnostics::DiagnosticsConfig::new().install()?;
+
         let initial_window = self.router.snapshot().window_id;
         let router = self.router;
         let host = self.host;

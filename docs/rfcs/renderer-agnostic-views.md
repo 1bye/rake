@@ -682,20 +682,49 @@ Verification performed locally on macOS:
 - `cargo check -p portable-counter-gpui` with `CARGO_PROFILE_DEV_DEBUG=0`: passed.
 - `cargo check -p portable-counter-zgx` in the nested zgx workspace: passed.
 
-Known verification gaps in this draft:
+Follow-up verification on macOS after freeing disk space (debug info off):
 
-- The machine's system disk filled while linking the adapter test executables
-  (`No space left on device`, including rustc/LLVM output failures). The GPUI
-  and zgx ownership unit tests are therefore added but not yet executed in this
-  environment; they must run in CI or on a checkout with sufficient free disk.
-- For the same reason the GUI proof leaves could not be linked and driven under
-  `RAKE_DEV_CONTROL=1` after the Phase 2 example extension. The Phase 1
-  transcript table above remains the last observed end-to-end control transcript;
-  Phase 2 warning lines still need to be captured in a runnable environment.
-- Workspace-wide tests, the complete spacing/deep-lint matrix, and the
-  `function_components` benchmark comparison were not rerun. The production
-  GPUI `view!` lowering was not changed; the benchmark rerun is therefore not
-  required by the Phase 2 criterion, but the full CI matrix remains the gate.
+- `cargo test -p rake-gpui --features experimental-portable --lib portable`:
+  both GPUI keyed-row and conditional-branch ownership tests pass.
+- `cargo test --manifest-path crates/rake-zgx/Cargo.toml -p rake-zgx-macros -p rake-zgx --locked`:
+  passes, including all five zgx portable tests (owner cancellation, bound-text
+  subscription disposal, keyed-row and conditional-branch owner retention, keyed
+  region subscription disposal).
+- `cargo test -p rake-view-core -p rake-reactive`: 25 tests pass.
+- clippy `-D warnings --all-targets` for the zgx nested workspace (the CI
+  command) and for `rake-gpui` with `experimental-portable` plus
+  `portable-counter-gpui`: pass after fixing unnecessary `&mut` arguments in
+  the new tests and factoring a complex closure type.
+- The zgx host did not install Rake diagnostics, so the skip-and-warn warning
+  was emitted into no subscriber and was invisible. `rake_zgx::App::run_with_control`
+  now installs `DiagnosticsConfig` like the GPUI host does.
+- Both proof leaves were launched with `RAKE_DEV_CONTROL=1` and driven with the
+  same `rake ctl commands run <id> --args null` sequence:
+
+  | step | GPUI result | zgx result |
+  | --- | --- | --- |
+  | initial `counter.state` | `count=0; rows=[1, 2, 3]` | `count=0; rows=[1, 2, 3]` |
+  | `counter.increment` | `count=1; rows=[1, 2, 3]` | `count=1; rows=[1, 2, 3]` |
+  | `counter.add-row` | `count=1; rows=[1, 2, 3, 4]` | `count=1; rows=[1, 2, 3, 4]` |
+  | `counter.reverse` | `count=1; rows=[4, 3, 2, 1]` | `count=1; rows=[4, 3, 2, 1]` |
+  | `counter.remove` | `count=1; rows=[4, 3, 2]` | `count=1; rows=[4, 3, 2]` |
+
+  Over the whole run, including two extra mutations, the zgx leaf logged
+  exactly one warning and GPUI logged none:
+
+  ```text
+  WARN rake_view_core::portable {"backend": "zgx", "item": "overflow-y-scroll", "location": "examples/portable-counter/src/lib.rs:155:27", "message": "portable item unsupported by backend; item skipped"}
+  ```
+
+Still not verified locally:
+
+- Workspace-wide tests and the full spacing/deep-lint matrix; CI is the gate.
+- `function_components` benchmark: not rerun because the production GPUI
+  `view!` lowering and reactive path were not changed.
+- The GPUI async-invalidation fix (roots notified after a flush outside an
+  input event) has no dedicated test yet.
+- CI does not build `rake-gpui` with `experimental-portable`, so the GPUI
+  portable tests above run only locally.
 
 Remaining Phase 2 gaps:
 

@@ -147,10 +147,12 @@ impl BackendHooks for GpuiHooks {
 // `typed` above cannot recover the key through the equality closure. Use a
 // simpler exact representation: type-erased cloning is unnecessary, so store a
 // comparison closure over a boxed value alongside the boxed value itself.
+type KeyEquals = Rc<dyn Fn(&dyn std::any::Any, &dyn std::any::Any) -> bool>;
+
 struct RowKey {
     hash: u64,
     value: Rc<dyn std::any::Any>,
-    equals: Rc<dyn Fn(&dyn std::any::Any, &dyn std::any::Any) -> bool>,
+    equals: KeyEquals,
 }
 
 impl RowKey {
@@ -940,17 +942,17 @@ mod tests {
         assert_eq!((evaluate.borrow_mut())(&mut cx).len(), 3);
         assert_eq!(constructed.get(), 3);
 
-        rows.set(&mut cx, vec![3, 2, 1]);
+        rows.set(&cx, vec![3, 2, 1]);
         assert_eq!((evaluate.borrow_mut())(&mut cx).len(), 3);
         assert_eq!(constructed.get(), 3);
         assert_eq!(disposed.get(), 0);
 
-        rows.set(&mut cx, vec![3]);
+        rows.set(&cx, vec![3]);
         assert_eq!((evaluate.borrow_mut())(&mut cx).len(), 1);
         assert_eq!(constructed.get(), 3);
         assert_eq!(disposed.get(), 2);
 
-        rows.set(&mut cx, vec![3, 4]);
+        rows.set(&cx, vec![3, 4]);
         assert_eq!((evaluate.borrow_mut())(&mut cx).len(), 2);
         assert_eq!(constructed.get(), 4);
     }
@@ -989,12 +991,12 @@ mod tests {
         let _ = (evaluate.borrow_mut())(&mut cx);
         assert_eq!(constructed.get(), 1);
 
-        shown.set(&mut cx, false);
+        shown.set(&cx, false);
         let _ = (evaluate.borrow_mut())(&mut cx);
         assert_eq!(constructed.get(), 2);
         assert_eq!(disposed.get(), 1);
 
-        shown.set(&mut cx, true);
+        shown.set(&cx, true);
         let _ = (evaluate.borrow_mut())(&mut cx);
         assert_eq!(constructed.get(), 3);
         assert_eq!(disposed.get(), 2);
