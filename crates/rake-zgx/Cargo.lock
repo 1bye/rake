@@ -3117,6 +3117,8 @@ version = "0.1.0-alpha.7"
 dependencies = [
  "rake-macros",
  "rake-reactive",
+ "rake-view-values",
+ "tracing",
 ]
 
 [[package]]
@@ -3125,8 +3127,13 @@ version = "0.1.0-alpha.7"
 dependencies = [
  "proc-macro2",
  "quote",
+ "rake-view-values",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "rake-view-values"
+version = "0.1.0-alpha.7"
 
 [[package]]
 name = "rake-zgx"
