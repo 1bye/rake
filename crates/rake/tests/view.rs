@@ -1244,9 +1244,7 @@ fn native_escape_hatch_typechecks_in_concrete_and_portable_gpui_contexts() {
 
         rake::view!(portable cx =>
             <div>
-                <native>{
-                    rake::gpui::IntoElement::into_any_element(rake::gpui::div())
-                }</native>
+                <native>{rake::gpui::IntoElement::into_any_element(rake::gpui::div())}</native>
             </div>
         )
     }
