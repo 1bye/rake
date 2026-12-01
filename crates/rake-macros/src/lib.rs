@@ -39,7 +39,7 @@ use rake_view_syntax as view;
 
 /// Builds a GPUI element tree from HTML-like markup.
 ///
-/// Exposed as `rake::native_view!` with Rake's default `gpui` feature. Supports
+/// Exposed as `rake::view!` with Rake's default `gpui` feature. Supports
 /// unquoted/quoted text, `{expression}` children, `if`/`else`, `for`, and guarded `match`
 /// children with braced arm bodies. Untaken branches are not evaluated.
 /// `class` accepts checked GPUI utilities; `class:utility={bool}` applies one
@@ -113,24 +113,15 @@ use rake_view_syntax as view;
 #[cfg(feature = "view")]
 pub fn view(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as view::View);
-    let backend = syn::Ident::new("B", proc_macro2::Span::call_site());
-    let expanded = facade().and_then(|rake| input.expand_portable(&rake, &backend));
+    let expanded = facade().and_then(|rake| {
+        if input.has_explicit_portable_backend() {
+            let backend = syn::Ident::new("B", proc_macro2::Span::call_site());
 
-    expanded
-        .unwrap_or_else(|error| error.to_compile_error())
-        .into()
-}
-
-/// Builds a GPUI-native element tree from HTML-like markup.
-///
-/// This is the explicit GPUI escape hatch for typed actions, retained GPUI
-/// entities, three-argument handlers, GPUI style closures, and GPUI Kit. It is
-/// intentionally backend-specific; portable components use `view!`.
-#[proc_macro]
-#[cfg(feature = "view")]
-pub fn native_view(input: TokenStream) -> TokenStream {
-    let input = parse_macro_input!(input as view::View);
-    let expanded = facade().and_then(|rake| input.expand_resilient(&rake));
+            input.expand_portable(&rake, &backend)
+        } else {
+            input.expand_unified(&rake)
+        }
+    });
 
     expanded
         .unwrap_or_else(|error| error.to_compile_error())

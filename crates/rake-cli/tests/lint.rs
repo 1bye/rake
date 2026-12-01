@@ -27,20 +27,16 @@ fn run(source: &str, config: &str, arguments: &[&str]) -> Output {
 
 #[test]
 fn json_exit_status_distinguishes_warn_deny_and_allow() {
-    let warning = run(
-        "fn main() { rake::native_view! { <button/> }; }",
-        "",
-        &["--json"],
-    );
+    let warning = run("fn main() { rake::view! { <button/> }; }", "", &["--json"]);
 
     let denied = run(
-        "fn main() { rake::native_view! { <img src=\"a\"/> }; }",
+        "fn main() { rake::view! { <img src=\"a\"/> }; }",
         "",
         &["--json"],
     );
 
     let allowed = run(
-        "fn main() { rake::native_view! { <img src=\"a\"/> }; }",
+        "fn main() { rake::view! { <img src=\"a\"/> }; }",
         "[package.metadata.rake.lint.levels]\nview-image-alt='allow'",
         &["--json"],
     );
@@ -69,7 +65,7 @@ fn json_exit_status_distinguishes_warn_deny_and_allow() {
 #[test]
 fn deny_override_and_reasoned_suppression_control_exits() {
     let config = "[package.metadata.rake.lint.levels]\nview-button-label='deny'";
-    let source = "fn main() { rake::native_view! { <button/> }; }";
+    let source = "fn main() { rake::view! { <button/> }; }";
     let denied = run(source, config, &[]);
 
     let suppressed = run(
@@ -237,7 +233,7 @@ fn fix_rechecks_formats_preserves_comments_and_is_idempotent() {
     let root = project.path();
 
     fs::write(root.join("Cargo.toml"), "[package]\nname='lint-fix'\nversion='0.1.0'\nedition='2024'\n[profile.release]\ndebug-assertions=true # keep profile reason\n").unwrap();
-    let source = "fn main() {\n    // keep before\n    rake::native_view! { <div id=\"stable\" style={|s| s.flex().p_4()} aria-label=\"named\"/> }; // keep after\n}\n";
+    let source = "fn main() {\n    // keep before\n    rake::view! { <div id=\"stable\" style={|s| s.flex().p_4()} aria-label=\"named\"/> }; // keep after\n}\n";
 
     fs::write(root.join("main.rs"), source).unwrap();
     let run = |args: &[&str]| {
@@ -312,7 +308,7 @@ fn fix_retains_unsafe_commented_suppressed_and_denied_findings() {
         "[package]\nname='lint-fix'\nversion='0.1.0'\nedition='2024'",
     )
     .unwrap();
-    let source = "fn main() { rake::native_view! {\n<div>\n<div style={|s| s /* keep inside */ .flex()}/>\n// rake-lint: allow(view-style-class) Demonstrate builders.\n<div style={|s| s.p_2()}/>\n<img src=\"a\"/>\n</div> }; }\n";
+    let source = "fn main() { rake::view! {\n<div>\n<div style={|s| s /* keep inside */ .flex()}/>\n// rake-lint: allow(view-style-class) Demonstrate builders.\n<div style={|s| s.p_2()}/>\n<img src=\"a\"/>\n</div> }; }\n";
 
     fs::write(root.join("main.rs"), source).unwrap();
 
@@ -342,7 +338,7 @@ fn fix_works_with_unicode_crlf_and_attribute_order() {
         "[package]\nname='lint-fix'\nversion='0.1.0'\nedition='2024'",
     )
     .unwrap();
-    fs::write(root.join("main.rs"), "fn main() {\r\n    let _café = 1;\r\n    rake::native_view! { <div aria-label=\"你好\" style={|s| s.p_2()} id=\"last\"/> };\r\n}\r\n").unwrap();
+    fs::write(root.join("main.rs"), "fn main() {\r\n    let _café = 1;\r\n    rake::view! { <div aria-label=\"你好\" style={|s| s.p_2()} id=\"last\"/> };\r\n}\r\n").unwrap();
 
     let output = Command::new(env!("CARGO_BIN_EXE_rake"))
         .args(["lint", "--fix", "--json"])
@@ -387,7 +383,7 @@ fn fix_rejects_modes_that_do_not_check_a_project() {
 
 #[test]
 fn file_suppressions_control_json_exit_status_and_machine_fixes() {
-    let source = "// rake-lint: allow-file(view-button-label) Mounted widgets name their actions.\nfn main() { rake::native_view! { <div><button/><button/></div> }; }";
+    let source = "// rake-lint: allow-file(view-button-label) Mounted widgets name their actions.\nfn main() { rake::view! { <div><button/><button/></div> }; }";
 
     let output = run(
         source,
@@ -429,7 +425,7 @@ fn file_suppressions_control_json_exit_status_and_machine_fixes() {
         "[package]\nname='lint-fix'\nversion='0.1.0'",
     )
     .unwrap();
-    let source = "// rake-lint: allow-file(view-style-class) Demonstrates fluent builders.\nfn main(){rake::native_view! { <div style={|s| s.flex()}/> };}\n";
+    let source = "// rake-lint: allow-file(view-style-class) Demonstrates fluent builders.\nfn main(){rake::view! { <div style={|s| s.flex()}/> };}\n";
 
     fs::write(project.path().join("main.rs"), source).unwrap();
 
@@ -545,7 +541,7 @@ fn single_file_json_and_fixes_do_not_touch_siblings() {
     .unwrap();
     fs::write(
         root.join("main.rs"),
-        "fn main() { rake::native_view! { <div style={|s| s.flex().gap_2()}/> }; }",
+        "fn main() { rake::view! { <div style={|s| s.flex().gap_2()}/> }; }",
     )
     .unwrap();
     let sibling = "fn { intentionally broken Rust";
@@ -697,7 +693,7 @@ esac
             .unwrap()
     };
 
-    let source = "// header\nfn main() { task(); rake::native_view! { <button/> }; }\n";
+    let source = "// header\nfn main() { task(); rake::view! { <button/> }; }\n";
     let denied = invoke(source, "deny", true, "0");
     let report: serde_json::Value = serde_json::from_slice(&denied.stdout).unwrap();
 

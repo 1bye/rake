@@ -14,7 +14,7 @@ struct Host {
 
 impl Render for Host {
     fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
-        rake::native_view! {
+        rake::view! {
             <button
                 disabled={self.disabled}
                 style={|s| s.w(gpui::px(200.)).h(gpui::px(80.))}
@@ -152,7 +152,7 @@ struct DropHost {
 
 impl Render for DropHost {
     fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
-        rake::native_view! {
+        rake::view! {
             <div
                 class="size-full"
                 aria-label="Drop one file"

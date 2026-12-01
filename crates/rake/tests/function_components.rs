@@ -26,7 +26,7 @@ fn Counter(label: SharedString, start: i32, probe: Rc<Probe>, cx: &mut Setup) ->
     {
         probe.renders.set(probe.renders.get() + 1);
         probe.value.set(count.get(cx));
-        rake::native_view! {
+        rake::view! {
             <button
                 id="increment"
                 class="h-10 w-40"
@@ -56,7 +56,7 @@ impl Render for Host {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         self.renders.set(self.renders.get() + 1);
 
-        rake::native_view! {
+        rake::view! {
             <div>
                 for key in &self.keys {
                     <Counter
@@ -262,7 +262,7 @@ fn props_defaults_keep_the_existing_struct_update_syntax() {
         probe,
     };
 
-    let component = rake::native_view! {
+    let component = rake::view! {
         <Counter id="override" {..defaults} />
     };
 

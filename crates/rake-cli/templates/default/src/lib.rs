@@ -38,7 +38,7 @@ impl Page<Destination> for Home {
 
 impl Render for Home {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        rake::native_view! {
+        rake::view! {
             <section class="gap-4">
                 <h2>"Hello, Rake!"</h2>
                 <p>"One Rust app for desktop and the browser."</p>
@@ -75,7 +75,7 @@ impl Page<Destination> for About {
 
 impl Render for About {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        rake::native_view! {
+        rake::view! {
             <section class="gap-4">
                 <h2>"About"</h2>
                 <p>"The layout stays mounted while pages change. Back restores the counter."</p>
@@ -94,7 +94,7 @@ impl Render for Shell {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let outlet = self.layout.outlet();
 
-        rake::native_view! {
+        rake::view! {
             <main class="size-full p-6 gap-4 bg-background text-foreground" tab-navigation>
                 <h1>"{{name}}"</h1>
                 <nav class="flex-row gap-4">

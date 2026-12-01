@@ -227,7 +227,7 @@ impl Render for Toolkit {
                 _ => "Checking Web deployment…".into(),
             });
 
-        rake::native_view! {
+        rake::view! {
             <main
                 id="text-toolkit"
                 class="flex flex-col size-full p-6 gap-3 overflow-y-scroll bg-surface text-ink drag-over:bg-drop-surface"

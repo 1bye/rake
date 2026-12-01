@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::native_view! { <div class="hover:overflow-scroll"/> };
+    let _ = rake::view! { <div class="hover:overflow-scroll"/> };
 }

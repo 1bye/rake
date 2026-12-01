@@ -197,7 +197,7 @@ impl Render for Demo {
         .absolute()
         .size_full();
 
-        rake::native_view! {
+        rake::view! {
             <div
                 id="agent-root"
                 class="size-full flex flex-col p-4 gap-2"

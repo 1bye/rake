@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::native_view! { <div on:unknown={|_, _, _| {}}/> };
+    let _ = rake::view! { <div on:unknown={|_, _, _| {}}/> };
 }

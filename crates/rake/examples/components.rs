@@ -8,7 +8,7 @@ fn Counter(label: SharedString, cx: &mut Setup) -> impl IntoElement {
     let count = cx.signal(0_i32);
     let doubled = cx.memo(move |cx| count.get(cx) * 2);
 
-    rake::native_view! {
+    rake::view! {
         <section class="flex flex-col gap-2 p-4">
             <h2>{label.clone()}</h2>
             <p>{format!("Count: {}; doubled: {}", count.get(cx), doubled.get(cx))}</p>
@@ -47,7 +47,7 @@ struct Demo {
 
 impl Render for Demo {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        rake::native_view! {
+        rake::view! {
             <main class="size-full flex flex-col gap-4 p-6">
                 <h1>Function components</h1>
                 <p>Increment each counter, then reverse their order. State follows the key.</p>

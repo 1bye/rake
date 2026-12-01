@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::native_view! { <div disabled={true}/> };
+    let _ = rake::view! { <div disabled={true}/> };
 }

@@ -4,7 +4,7 @@ fn Label(text: String) -> impl rake::gpui::IntoElement {
 }
 
 fn main() {
-    let _ = rake::native_view! {
+    let _ = rake::view! {
         <Label/>
     };
 }

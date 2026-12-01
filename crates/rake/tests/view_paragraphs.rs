@@ -15,7 +15,7 @@ fn paragraph_controls_and_selected_text_evaluate_once_in_source_order() {
     let labels = ["é", "🙂", "你好"];
     let __rake_paragraph_content_1 = "Caller variable";
 
-    let paragraph = rake::native_view! {
+    let paragraph = rake::view! {
         <p
             id="summary"
             wrap={
@@ -95,7 +95,7 @@ fn borrowed_and_shared_strings_are_text_without_display_or_element_coercion() {
     let owned = String::from("owned");
     let shared = gpui::SharedString::from("shared");
 
-    let _paragraph = rake::native_view! {
+    let _paragraph = rake::view! {
         <p>
             {&owned}
             {shared}
@@ -106,7 +106,7 @@ fn borrowed_and_shared_strings_are_text_without_display_or_element_coercion() {
 
 #[test]
 fn inline_literal_colors_and_font_families_compile_with_styled_runs() {
-    let heading = rake::native_view! {
+    let heading = rake::view! {
         <h2>
             <span class="text-[#aabbcc] font-[JetBrains_Mono]">Typed text</span>
         </h2>
@@ -123,7 +123,7 @@ fn inline_literal_colors_and_font_families_compile_with_styled_runs() {
 fn inline_literal_branches_keep_run_attribute_evaluation_order() {
     let visits = RefCell::new(Vec::new());
 
-    let heading = rake::native_view! {
+    let heading = rake::view! {
         <h2>
             <span
                 font-family={
@@ -164,7 +164,7 @@ fn inline_literal_branches_keep_run_attribute_evaluation_order() {
 
 #[test]
 fn wrapping_ellipsis_and_zero_line_limits_configure_the_real_gpui_style() {
-    let mut paragraph = rake::native_view! {
+    let mut paragraph = rake::view! {
         <p wrap={false} ellipsis={true} max-lines={0}>"A long title"</p>
     };
 
@@ -177,11 +177,11 @@ fn wrapping_ellipsis_and_zero_line_limits_configure_the_real_gpui_style() {
 
 #[test]
 fn empty_paragraphs_construct_and_standalone_spans_keep_their_layout_contract() {
-    let _empty = rake::native_view! {
+    let _empty = rake::view! {
         <p/>
     };
 
-    let span = rake::native_view! {
+    let span = rake::view! {
         <span id="container">
             <button>"A widget outside a paragraph"</button>
         </span>
@@ -198,7 +198,7 @@ fn unreachable_text() -> &'static str {
 fn headings_accept_composed_runs_and_paragraph_controls() {
     let name = "Ada";
 
-    let mut heading = rake::native_view! {
+    let mut heading = rake::view! {
         <h1 wrap={false} ellipsis={true} max-lines={2}>
             "Hello, "
             <strong>{name}</strong>
@@ -220,7 +220,7 @@ fn headings_accept_composed_runs_and_paragraph_controls() {
 fn paragraph_and_heading_match_arms_share_the_same_text_composition() {
     let selected = Some("Ada");
 
-    let heading = rake::native_view! {
+    let heading = rake::view! {
         <h2>
             "Hello, "
             match selected {
@@ -239,7 +239,7 @@ fn paragraph_and_heading_match_arms_share_the_same_text_composition() {
     heading.write_a11y_info(&mut node);
 
     assert_eq!(node.label(), Some("Hello, Ada"));
-    let _ = rake::native_view! {
+    let _ = rake::view! {
         <p>
             match selected {
                 Some(name) => {
@@ -258,7 +258,7 @@ fn unquoted_text_composes_with_inline_markup_expressions_and_control_flow() {
     let name = "Ada";
     let selected = Some("friend");
 
-    let heading = rake::native_view! {
+    let heading = rake::view! {
         <h2>
             Hello, <strong>{name}</strong>!<br/>
             Welcome
@@ -294,11 +294,11 @@ fn unquoted_text_composes_with_inline_markup_expressions_and_control_flow() {
 
 #[test]
 fn unquoted_button_text_gets_an_accessible_label_and_quoted_spacing_stays_exact() {
-    let button = rake::native_view! {
+    let button = rake::view! {
         <button>Save changes</button>
     };
 
-    let heading = rake::native_view! {
+    let heading = rake::view! {
         <h2>"  exact   spacing  "</h2>
     };
 
@@ -315,12 +315,12 @@ fn unquoted_button_text_gets_an_accessible_label_and_quoted_spacing_stays_exact(
 #[test]
 fn text_source_locations_survive_macro_rules_forwarding() {
     macro_rules! heading {
-        ($($body:tt)*) => { rake::native_view! { <h2>$($body)*</h2> } };
+        ($($body:tt)*) => { rake::view! { <h2>$($body)*</h2> } };
     }
 
     macro_rules! literal_heading {
         ($text:literal) => {
-            rake::native_view! { <h2>$text</h2> }
+            rake::view! { <h2>$text</h2> }
         };
     }
 

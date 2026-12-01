@@ -48,7 +48,7 @@ impl Render for KeyboardHost {
     fn render(&mut self, _: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
         let focused_color = self.focused_color.clone();
 
-        rake::native_view! {
+        rake::view! {
             <section
                 focus={&self.root}
                 key-context={self.key_context}

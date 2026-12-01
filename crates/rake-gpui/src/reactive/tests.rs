@@ -482,7 +482,7 @@ fn tracked_props_refetch_and_children_render_with_their_owner() {
 
         {
             probe.loaded.set(resource.latest(cx).copied());
-            crate::native_view! {
+            crate::view! {
                 <div>{count}{value}{children}</div>
             }
         }
@@ -497,7 +497,7 @@ fn tracked_props_refetch_and_children_render_with_their_owner() {
         fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
             let probe = self.probe.clone();
 
-            crate::native_view! {
+            crate::view! {
                 <Panel id="panel" input={self.input} probe={self.probe.clone()}>
                     {
                         {
@@ -571,7 +571,7 @@ fn props_builders_support_generics_defaults_spreads_and_events() {
 
     #[crate::component]
     fn Button(label: SharedString, #[event] click: gpui::ClickEvent) -> impl IntoElement {
-        crate::native_view! {
+        crate::view! {
             <button
                 aria-label={label.clone()}
                 on:click={move |event, window, cx| click.call(event, window, cx)}
@@ -600,7 +600,7 @@ fn named_props_and_short_event_handlers_use_the_public_builder() {
 
     #[crate::component]
     fn Label(props: LabelProps) -> impl IntoElement {
-        crate::native_view! {
+        crate::view! {
             <button
                 aria-label={props.text.clone()}
                 disabled={props.disabled}
@@ -729,7 +729,7 @@ fn rest_attributes_and_signal_booleans_preserve_button_behavior() {
 
     #[crate::component]
     fn Button(#[rest] rest: Attrs) -> impl IntoElement {
-        crate::native_view! {
+        crate::view! {
             <button>"Save"</button>
         }
     }
@@ -738,7 +738,7 @@ fn rest_attributes_and_signal_booleans_preserve_button_behavior() {
     fn Controls(clicks: Rc<Cell<usize>>, cx: &mut Setup) -> impl IntoElement {
         let disabled = cx.signal(true);
 
-        crate::native_view! {
+        crate::view! {
             <div>
                 <Button
                     class="w-40 h-10"

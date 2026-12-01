@@ -1,1 +1,1 @@
-fn main() { let _ = rake::native_view! { <div class="bg-surface"/> }; }
+fn main() { let _ = rake::view! { <div class="bg-surface"/> }; }

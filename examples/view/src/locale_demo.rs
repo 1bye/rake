@@ -122,7 +122,7 @@ impl Render for Inbox {
             let date =
                 locale::format_date(cx, 2026, 11, 21).unwrap_or_else(|error| error.to_string());
 
-            rake::native_view! {
+            rake::view! {
                 <div class="flex flex-col gap-1">
                     {rake::t!(cx, "inbox-decimal", amount = amount)}
                     {rake::t!(cx, "inbox-date", date = date)}
@@ -144,7 +144,7 @@ impl Render for Inbox {
                 .accessibility_label(localized_name.clone())
                 .placeholder(placeholder);
 
-            rake::native_view! {
+            rake::view! {
                 <div class="flex flex-col gap-2">
                     <div>{fallback_name}{default_select}</div>
                     <div>{localized_name}{localized}</div>
@@ -155,7 +155,7 @@ impl Render for Inbox {
         #[cfg(not(all(feature = "kit", not(target_family = "wasm"))))]
         let kit = gpui::Empty.into_any_element();
 
-        rake::native_view! {
+        rake::view! {
             <section class="size-full p-6 gap-3 bg-surface text-ink" tab-navigation={true}>
                 <h1 message-key="inbox-title">{title}</h1>
                 {rake::t!(cx, "inbox-language", locale = language)}

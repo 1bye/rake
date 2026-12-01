@@ -248,7 +248,8 @@ fn project_formats_workspace_members_examples_and_nested_qualified_views() {
     )
     .unwrap();
     fs::create_dir_all(directory.path().join("examples/nested")).unwrap();
-    let source = "fn render(){let _=rake::native_view!{<div>{Some(rake::native_view!{<span id=\"nested\"/>})}</div>};}\n";
+    let source =
+        "fn render(){let _=rake::view!{<div>{Some(rake::view!{<span id=\"nested\"/>})}</div>};}\n";
 
     let paths = ["crates/member/src/lib.rs", "examples/nested/main.rs"];
 
@@ -278,11 +279,7 @@ fn project_formats_workspace_members_examples_and_nested_qualified_views() {
         .collect();
 
     for output in &formatted {
-        assert_eq!(
-            output.matches("rake::native_view! {").count(),
-            2,
-            "{output}"
-        );
+        assert_eq!(output.matches("rake::view! {").count(), 2, "{output}");
         assert!(output.contains("<div>\n"), "{output}");
         assert!(output.contains("<span id=\"nested\" />"), "{output}");
     }

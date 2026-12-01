@@ -13,7 +13,7 @@ pub(super) struct Badge {
 
 impl RenderOnce for Badge {
     fn render(self, _: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
-        rake::native_view! {
+        rake::view! {
             <span
                 id={self.id}
                 class={
@@ -41,7 +41,7 @@ pub(super) struct Card {
 
 impl RenderOnce for Card {
     fn render(self, _: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
-        rake::native_view! {
+        rake::view! {
             <section
                 id={self.id}
                 class="w-full flex flex-col gap-4 p-6 rounded-xl max-w-[640px] bg-panel"
@@ -61,7 +61,7 @@ pub(super) struct ActionsHint;
 
 impl Render for ActionsHint {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        rake::native_view! {
+        rake::view! {
             <p class="px-3 py-2 rounded-md text-sm bg-accent text-ink">
                 Actions open an anchored popover; the document browser keeps its selection and virtual-list scroll.
             </p>

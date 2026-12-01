@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::native_view! { <input/> };
+    let _ = rake::view! { <input/> };
 }

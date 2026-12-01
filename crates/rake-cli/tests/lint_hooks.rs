@@ -70,7 +70,7 @@ fn claude_edit_and_write_resolve_payload_cwd_and_return_compact_findings() {
     let root = project.path();
     let process_cwd = tempfile::tempdir().unwrap();
     let file = root.join("space ü.rs");
-    let original = "fn f() { rake::native_view! { <button/> }; }";
+    let original = "fn f() { rake::view! { <button/> }; }";
 
     fs::write(&file, original).unwrap();
 
@@ -103,7 +103,7 @@ fn multiedit_and_future_tools_with_file_paths_get_linted() {
 
     fs::write(
         root.join("main.rs"),
-        "fn f() { rake::native_view! { <button/> }; }",
+        "fn f() { rake::view! { <button/> }; }",
     )
     .unwrap();
 
@@ -149,11 +149,7 @@ fn codex_patch_handles_spaces_multiple_files_move_delete_and_duplicates() {
     let root = project.path();
 
     for name in ["added space.rs", "updated space.rs", "moved ü.rs"] {
-        fs::write(
-            root.join(name),
-            "fn f() { rake::native_view! { <button/> }; }",
-        )
-        .unwrap();
+        fs::write(root.join(name), "fn f() { rake::view! { <button/> }; }").unwrap();
     }
 
     fs::write(root.join("unrelated.rs"), "fn { broken source").unwrap();
@@ -182,7 +178,7 @@ fn missing_cwd_falls_back_to_the_process_directory() {
 
     fs::write(
         root.join("main.rs"),
-        "fn f() { rake::native_view! { <button/> }; }",
+        "fn f() { rake::view! { <button/> }; }",
     )
     .unwrap();
     let result = hook(
@@ -292,7 +288,7 @@ fn findings_are_capped_at_twenty_with_the_remaining_count() {
     let root = project.path();
 
     let source = format!(
-        "fn f() {{ rake::native_view! {{ <div>{}</div> }}; }}",
+        "fn f() {{ rake::view! {{ <div>{}</div> }}; }}",
         "<button/>\n".repeat(27)
     );
 
@@ -351,7 +347,7 @@ fn long_fields_are_shortened_without_losing_the_rule_and_fix() {
 
     let path = directory.join("main.rs");
 
-    fs::write(&path, "fn f() { rake::native_view! { <button/> }; }").unwrap();
+    fs::write(&path, "fn f() { rake::view! { <button/> }; }").unwrap();
     let result = hook(
         root,
         Some(root),

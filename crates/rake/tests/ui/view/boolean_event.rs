@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::native_view! { <div on:click/> };
+    let _ = rake::view! { <div on:click/> };
 }

@@ -60,7 +60,7 @@ impl Render for Home {
             _ => "Copying…".into(),
         });
 
-        rake::native_view! {
+        rake::view! {
             <section class="gap-3">
                 <p>{self.welcome.clone()}</p>
                 <button

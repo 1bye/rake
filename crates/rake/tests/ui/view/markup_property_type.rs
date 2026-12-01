@@ -3,5 +3,5 @@ struct Card {
 }
 
 fn main() {
-    let _ = rake::native_view! { <Card header={<h2>Profile</h2>}/> };
+    let _ = rake::view! { <Card header={<h2>Profile</h2>}/> };
 }

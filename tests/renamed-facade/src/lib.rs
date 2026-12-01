@@ -11,7 +11,7 @@ use framework::prelude::*;
 fn FunctionCounter(start: i32, cx: &mut framework::reactive::Setup) -> impl gpui::IntoElement {
     let value = cx.signal(start);
 
-    framework::native_view! {
+    framework::view! {
         <button
             id="increment"
             aria-label={value.get(cx).to_string()}
@@ -34,7 +34,7 @@ pub fn function_component_markup() -> impl gpui::IntoElement {
         start: 0,
     };
 
-    framework::native_view! {
+    framework::view! {
         <FunctionCounter id="counter" {..defaults} />
     }
 }
@@ -50,7 +50,7 @@ struct ComponentPanel {
 
 impl gpui::RenderOnce for ComponentPanel {
     fn render(self, _: &mut gpui::Window, _: &mut gpui::App) -> impl gpui::IntoElement {
-        framework::native_view! {
+        framework::view! {
             <section id={self.id}>
                 {self.header}
                 <h2>{self.title}</h2>
@@ -67,7 +67,7 @@ impl gpui::RenderOnce for ComponentPanel {
 pub fn component_markup(window: &mut gpui::Window, cx: &mut gpui::App) -> impl gpui::IntoElement {
     let _ = (&window, &cx);
 
-    framework::native_view! {
+    framework::view! {
         <self::ComponentPanel
             id={gpui::ElementId::from("panel")}
             title={gpui::SharedString::from("Components")}
@@ -84,7 +84,7 @@ pub fn component_markup(window: &mut gpui::Window, cx: &mut gpui::App) -> impl g
 
 /// Paragraph composition and inline run helpers resolve through the renamed facade.
 pub fn paragraph_markup(labels: &[&str]) -> impl gpui::IntoElement {
-    framework::native_view! {
+    framework::view! {
         <p
             wrap={true}
             max-lines={2}
@@ -119,7 +119,7 @@ pub fn overlay_markup(
     let _ = (&window, &cx);
     let open_popup = popup.clone();
 
-    let body = framework::native_view! {
+    let body = framework::view! {
         <OverlayAnchor state={anchor.clone()}>
             <button
                 on:click={
@@ -134,7 +134,7 @@ pub fn overlay_markup(
     }
     .into_any_element();
 
-    framework::native_view! {
+    framework::view! {
         <OverlayHost state={state} body={body}>
             <Popover state={popup} anchor={anchor}>
                 <p>"Controls"</p>
@@ -162,7 +162,7 @@ pub fn keyboard_markup(
 ) -> impl gpui::IntoElement {
     let _ = &cx;
 
-    framework::native_view! {
+    framework::view! {
         <section
             focus={&focus}
             key-context="Renamed"
@@ -184,7 +184,7 @@ pub fn keyboard_markup(
 
 /// Markup resolves GPUI and style paths through the renamed facade as well.
 pub fn markup() -> impl framework::gpui::IntoElement {
-    framework::native_view! {
+    framework::view! {
         <div class="flex flex-col gap-2 font-bold" style={|s| s.p_4()}>
             <h1>"Renamed facade"</h1>
             for index in 0..2usize {
@@ -201,7 +201,7 @@ pub fn retained_markup<V: framework::gpui::Render>(
     focus: &framework::gpui::FocusHandle,
     scroll: &framework::gpui::ScrollHandle,
 ) -> impl framework::gpui::IntoElement {
-    framework::native_view! {
+    framework::view! {
         <div focus={&focus} scroll={&scroll}>
             <view entity={&editor} />
         </div>
@@ -314,7 +314,7 @@ pub fn syntax_markup(
 ) -> impl gpui::IntoElement {
     let _ = (&window, &cx);
 
-    framework::native_view! {
+    framework::view! {
         <self::ComponentPanel {id} {..Default::default()}>
             <main>
                 <h2 ellipsis>
@@ -426,7 +426,7 @@ framework::theme!(ViewTheme);
 
 /// Theme paths also resolve through a renamed facade.
 pub fn themed_markup() -> impl gpui::IntoElement {
-    framework::native_view! {
+    framework::view! {
         <div class="bg-surface hover:bg-surface" />
     }
 }
@@ -436,7 +436,7 @@ fn themed_control();
 
 /// Presets resolve their helpers through the renamed facade.
 pub fn preset_markup() -> impl gpui::IntoElement {
-    framework::native_view! {
+    framework::view! {
         <div style={themed_control} />
     }
 }

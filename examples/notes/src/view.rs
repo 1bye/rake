@@ -691,7 +691,7 @@ impl Render for NotesView {
             ..gpui::font("IBM Plex Sans")
         };
 
-        rake::native_view! {
+        rake::view! {
             <div
                 id={
                     if library.is_some() {

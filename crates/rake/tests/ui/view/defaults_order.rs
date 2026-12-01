@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::native_view! { <Card {..Default::default()} id={"id".into()}/> };
+    let _ = rake::view! { <Card {..Default::default()} id={"id".into()}/> };
 }

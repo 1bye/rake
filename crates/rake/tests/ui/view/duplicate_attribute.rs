@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::native_view! { <div id="a" id="b"/> };
+    let _ = rake::view! { <div id="a" id="b"/> };
 }

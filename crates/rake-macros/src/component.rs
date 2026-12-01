@@ -271,7 +271,7 @@ pub(super) fn expand(args: TokenStream, mut function: ItemFn) -> syn::Result<Tok
                     .unwrap_or_else(|| syn::Ident::new("cx", name.span()));
 
                 view.use_reactive_context(&context);
-                tail = syn::parse2(view.expand_resilient(&rake)?)?;
+                tail = syn::parse2(view.expand_unified(&rake)?)?;
             }
         }
 
@@ -520,7 +520,7 @@ impl VisitMut for RenderContext<'_> {
             let context = self.0;
             let markup = &invocation.tokens;
 
-            invocation.tokens = quote!(#context => #markup);
+            invocation.tokens = quote!(gpui #context => #markup);
         }
     }
 
@@ -547,7 +547,7 @@ fn forward_rest(
     view.use_reactive_context(context);
     view.forward_rest(rest)?;
 
-    syn::parse2(view.expand_resilient(rake)?)
+    syn::parse2(view.expand_unified(rake)?)
 }
 
 fn portable_backend_param(function: &ItemFn) -> Option<syn::Ident> {

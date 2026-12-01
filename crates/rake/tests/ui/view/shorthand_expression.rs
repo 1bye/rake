@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::native_view! { <Card {self.id}/> };
+    let _ = rake::view! { <Card {self.id}/> };
 }

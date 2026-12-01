@@ -19,7 +19,7 @@ struct Row {
 
 impl gpui::RenderOnce for Row {
     fn render(self, _: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
-        crate::native_view! {
+        crate::view! {
             <button id={self.id} class="px-2 py-1 hover:opacity-50">"Private label"</button>
         }
     }
@@ -34,7 +34,7 @@ struct Fixture {
 
 impl Render for Fixture {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        crate::native_view! {
+        crate::view! {
             <section id="root" class="size-full flex flex-col">
                 <div
                     id="styled"
@@ -78,7 +78,7 @@ struct EditableTextFixture {
 
 impl Render for EditableTextFixture {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        crate::native_view! {
+        crate::view! {
             <section class="flex flex-col size-full">
                 <div id="plain">{self.value.clone()}</div>
                 for row in &self.rows {
@@ -427,7 +427,7 @@ fn views_without_an_inspection_host_do_not_sample_styles() {
             _: &mut gpui::Window,
             _: &mut gpui::Context<Self>,
         ) -> impl IntoElement {
-            let mut element = crate::native_view! {
+            let mut element = crate::view! {
                 <div class="p-2">"Normal application"</div>
             };
             element.style_reader = Some(|_| panic!("disabled inspection must not sample styles"));
@@ -455,7 +455,7 @@ fn component_properties_do_not_require_clone_debug_or_gpui_key_conversion() {
             gpui::div()
         }
     }
-    let component = crate::native_view! {
+    let component = crate::view! {
         <CustomComponent id={CustomId(17)} />
     };
     assert_eq!(component.id.0, 17);
@@ -478,7 +478,7 @@ impl Render for AccessibleFixture {
         let clicks = self.clicks.clone();
         let _ = &cx;
 
-        crate::native_view! {
+        crate::view! {
             <section
                 id="accessibility-root"
                 role={gpui::accesskit::Role::Group}
@@ -604,7 +604,7 @@ struct TextContents {
 
 impl Render for TextContents {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        crate::native_view! {
+        crate::view! {
             <section id="text-contents" class="flex flex-col">
                 <h1 id="heading">
                     "Hello "
@@ -791,7 +791,7 @@ fn rendered_text_covers_containers_and_inline_runs_with_stable_live_updates() {
 impl Render for ExpressionLabels {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
         let borrowed = "private borrowed text";
-        crate::native_view! {
+        crate::view! {
             <section id="expression-labels">
                 "private literal text"
                 {borrowed}
@@ -912,7 +912,7 @@ struct BaseButtonStyles(Store);
 
 impl Render for BaseButtonStyles {
     fn render(&mut self, _: &mut gpui::Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        crate::native_view! {
+        crate::view! {
             <button
                 id="base-button"
                 role={gpui::accesskit::Role::MenuItem}
@@ -1015,7 +1015,7 @@ fn signal_metadata_preserves_binding_names_and_bounds_value_previews() {
         let count = cx.signal(7_i32);
         let title = cx.signal("é".repeat(300));
 
-        crate::native_view! {
+        crate::view! {
             <div>{count}{title}</div>
         }
     }
@@ -1028,7 +1028,7 @@ fn signal_metadata_preserves_binding_names_and_bounds_value_previews() {
             _: &mut gpui::Window,
             _: &mut gpui::Context<Self>,
         ) -> impl IntoElement {
-            crate::native_view! {
+            crate::view! {
                 <div>
                     <Counter id="counter" />
                 </div>

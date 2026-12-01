@@ -70,7 +70,7 @@ impl Render for Shell {
         let ready = self.layout.navigator().current_tab().is_ok();
         let outlet = self.layout.outlet();
 
-        rake::native_view! {
+        rake::view! {
             <main class="size-full p-6 gap-4 bg-surface text-ink" tab-navigation>
                 <h1>{self.app.name}</h1>
                 <nav class="flex flex-row gap-3">

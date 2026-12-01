@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::native_view! { <div class="w-[320]"/> };
+    let _ = rake::view! { <div class="w-[320]"/> };
 }

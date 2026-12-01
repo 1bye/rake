@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::native_view! { <hr>"child"</hr> };
+    let _ = rake::view! { <hr>"child"</hr> };
 }

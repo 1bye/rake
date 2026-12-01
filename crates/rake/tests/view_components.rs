@@ -37,7 +37,7 @@ struct Badge {
 
 impl RenderOnce for Badge {
     fn render(self, _: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
-        rake::native_view! {
+        rake::view! {
             <button
                 id={self.id}
                 aria-label={self.label.clone()}
@@ -83,7 +83,7 @@ fn properties_keep_their_types_and_move_owned_values_once() {
         let activated = calls.clone();
         let label = String::from("Experimental");
 
-        let badge = rake::native_view! {
+        let badge = rake::view! {
             <Badge
                 id={"status".into()}
                 label={label}
@@ -105,7 +105,7 @@ fn paired_components_collect_selected_children_and_typed_slots_in_order() {
     with_view_context!(window, cx, {
         let visited = &RefCell::new(Vec::new());
 
-        let mut card = rake::native_view! {
+        let mut card = rake::view! {
             <ui::Card
                 id={
                     {
@@ -182,12 +182,12 @@ fn paired_components_collect_selected_children_and_typed_slots_in_order() {
 #[test]
 fn empty_paired_tags_and_explicit_children_accept_empty_vectors() {
     with_view_context!(window, cx, {
-        let paired = rake::native_view! {
+        let paired = rake::view! {
             <ui::Card id={"paired".into()} header={gpui::div().into_any_element()} footer={None}>
             </ui::Card>
         };
 
-        let explicit = rake::native_view! {
+        let explicit = rake::view! {
             <ui::Card
                 id={"explicit".into()}
                 header={gpui::div().into_any_element()}
@@ -206,7 +206,7 @@ fn empty_paired_tags_and_explicit_children_accept_empty_vectors() {
 fn duplicate_authored_children_are_diagnosed_before_component_rendering() {
     with_view_context!(window, cx, {
         let duplicate = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            rake::native_view! {
+            rake::view! {
                 <ui::Card
                     id={"duplicate".into()}
                     header={gpui::div().into_any_element()}
@@ -264,7 +264,7 @@ fn component_shorthand_booleans_defaults_and_match_children_compose() {
         let id = ElementId::from("panel");
         let seen = &RefCell::new(Vec::new());
 
-        let panel = rake::native_view! {
+        let panel = rake::view! {
             <DefaultsPanel
                 {id}
                 compact
@@ -298,7 +298,7 @@ fn component_shorthand_booleans_defaults_and_match_children_compose() {
         assert!(panel.footer.is_none());
         assert_eq!(panel.children.len(), 1);
         assert_eq!(*seen.borrow(), ["child", "defaults"]);
-        let panel = rake::native_view! {
+        let panel = rake::view! {
             <DefaultsPanel compact {..DefaultsPanel::default()} />
         };
 
@@ -313,7 +313,7 @@ fn markup_slots_convert_to_any_element_and_evaluate_once_before_children() {
         let seen = &RefCell::new(Vec::new());
         let title = String::from("Profile");
 
-        let mut card = rake::native_view! {
+        let mut card = rake::view! {
             <ui::Card
                 id={
                     {
@@ -368,7 +368,7 @@ fn markup_slots_convert_to_any_element_and_evaluate_once_before_children() {
 #[test]
 fn nested_markup_slots_accept_component_roots() {
     with_view_context!(window, cx, {
-        let card = rake::native_view! {
+        let card = rake::view! {
             <ui::Card
                 id={"outer".into()}
                 footer={None}

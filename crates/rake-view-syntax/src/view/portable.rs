@@ -135,7 +135,7 @@ fn kind_tokens(element: &Element, rake: &TokenStream) -> syn::Result<TokenStream
             return Err(syn::Error::new_spanned(
                 &element.tag,
                 format!(
-                    "{other:?} elements are outside the portable vocabulary; use rake::native_view! as the explicit GPUI escape hatch or embed a backend-native view"
+                    "{other:?} elements are outside the portable vocabulary; use rake::view! as the explicit GPUI escape hatch or embed a backend-native view"
                 ),
             ));
         }
@@ -219,7 +219,7 @@ fn adapt_click_handler(expression: &Expr, cx: &Ident) -> syn::Result<TokenStream
         Some(2) | None => Ok(quote!(#expression)),
         Some(_) => Err(syn::Error::new_spanned(
             expression,
-            "three-argument GPUI handlers are not portable; use a portable `(event, cx)` handler or rake::native_view! as the explicit GPUI escape hatch",
+            "three-argument GPUI handlers are not portable; use a portable `(event, cx)` handler or rake::view! as the explicit GPUI escape hatch",
         )),
     }
 }
@@ -233,7 +233,7 @@ fn events_tokens(element: &Element, cx: &Ident, rake: &TokenStream) -> syn::Resu
         if attribute.action().is_some() {
             return Err(syn::Error::new(
                 attribute.span,
-                "typed GPUI actions are not portable; use rake::native_view! as the explicit GPUI escape hatch",
+                "typed GPUI actions are not portable; use rake::view! as the explicit GPUI escape hatch",
             ));
         }
 
@@ -245,16 +245,16 @@ fn events_tokens(element: &Element, cx: &Ident, rake: &TokenStream) -> syn::Resu
         if !portable {
             let escape = match attribute.name.as_str() {
                 "style" => {
-                    "GPUI style closures are not portable; use typed portable class utilities, or rake::native_view! as the explicit GPUI escape hatch"
+                    "GPUI style closures are not portable; use typed portable class utilities, or rake::view! as the explicit GPUI escape hatch"
                 }
                 "focus" | "scroll" | "key-context" | "tab-navigation" => {
-                    "retained GPUI focus, scroll, and keymap handles are not portable; use rake::native_view! as the explicit GPUI escape hatch"
+                    "retained GPUI focus, scroll, and keymap handles are not portable; use rake::view! as the explicit GPUI escape hatch"
                 }
                 name if name.starts_with("on:") => {
-                    "this GPUI event shape is not portable; use a zero-, one-, or two-argument portable handler, or rake::native_view! as the explicit GPUI escape hatch"
+                    "this GPUI event shape is not portable; use a zero-, one-, or two-argument portable handler, or rake::view! as the explicit GPUI escape hatch"
                 }
                 _ => {
-                    "this attribute is outside the portable vocabulary; use rake::native_view! as the explicit GPUI escape hatch or embed a backend-native view"
+                    "this attribute is outside the portable vocabulary; use rake::view! as the explicit GPUI escape hatch or embed a backend-native view"
                 }
             };
 
@@ -322,7 +322,7 @@ fn expand_element(
         other => Err(syn::Error::new_spanned(
             &element.tag,
             format!(
-                "{other:?} elements are outside the portable vocabulary; use rake::native_view! as the explicit GPUI escape hatch or embed a backend-native view"
+                "{other:?} elements are outside the portable vocabulary; use rake::view! as the explicit GPUI escape hatch or embed a backend-native view"
             ),
         )),
     }

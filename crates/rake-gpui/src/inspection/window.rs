@@ -117,7 +117,7 @@ mod tests {
                 dialog.title("Kit dialog").child(
                     gpui::div()
                         .child("Global dialog content")
-                        .child(crate::native_view! {
+                        .child(crate::view! {
                             <button id="kit-dialog-rake-button">"Inside Kit dialog"</button>
                         })
                         .inspect("kit.dialog.content"),

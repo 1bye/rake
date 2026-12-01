@@ -116,7 +116,7 @@ impl HistoryItem {
 
 impl Render for HistoryItem {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        rake::native_view! {
+        rake::view! {
             <li class="px-3 py-1 rounded-md bg-surface">
                 <button
                     focus={&self.focus}
@@ -251,7 +251,7 @@ impl Counter {
         let _ = &window;
 
         if self.show_inputs {
-            return rake::native_view! {
+            return rake::view! {
                 <div
                     class="size-full flex flex-col items-center justify-center p-6 bg-surface text-ink"
                     tab-navigation={true}
@@ -285,7 +285,7 @@ impl Counter {
             "Control+I"
         };
 
-        rake::native_view! {
+        rake::view! {
             <div
                 class="size-full flex flex-col items-center justify-center p-6 bg-surface text-ink"
                 role={gpui::accesskit::Role::Group}
@@ -311,7 +311,7 @@ impl Counter {
                         </div>
                     }
                     footer={
-                        Some(rake::native_view! {
+                        Some(rake::view! {
                             <p class="text-xs">
                                 Card header and footer are typed slots; its body contains retained history views.
                             </p>
@@ -528,7 +528,7 @@ impl Render for Counter {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = self.content(window, cx).into_any_element();
 
-        let footer = rake::native_view! {
+        let footer = rake::view! {
             <div class="flex flex-row gap-2">
                 <button
                     class="px-3 py-2 rounded-md border border-line focus-visible:bg-accent"
@@ -557,7 +557,7 @@ impl Render for Counter {
 
         let view = &*self;
 
-        rake::native_view! {
+        rake::view! {
             <OverlayHost state={view.overlays.clone()} body={body}>
                 <Popover state={view.actions_popup.clone()} anchor={view.actions_anchor.clone()}>
                     <p class="font-semibold">Document actions</p>

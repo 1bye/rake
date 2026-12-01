@@ -13,9 +13,16 @@ use self::classes::{class_methods, expression_plan, utility_plan};
 use self::style_plan::StylePlan;
 use self::tag::{Tag, display_name};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BackendSelection {
+    Default,
+    Gpui,
+    Portable,
+}
+
 #[derive(Clone)]
 /// Parsed root of one `view!` invocation, retaining the source token spans.
-pub struct View(Element);
+pub struct View(Element, BackendSelection);
 
 pub use layout::{Layout, LayoutKind};
 
@@ -329,6 +336,11 @@ impl View {
         self.0.reactive_context.is_some()
     }
 
+    /// Whether the invocation explicitly selects backend-generic portable construction.
+    pub fn has_explicit_portable_backend(&self) -> bool {
+        self.1 == BackendSelection::Portable
+    }
+
     /// Borrows the parsed root without applying compiler recovery or lowering.
     pub fn root(&self) -> &Element {
         &self.0
@@ -498,6 +510,21 @@ impl Diagnostics {
 
 impl Parse for View {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let backend = if input.peek(Ident) && input.peek2(Ident) && input.peek3(Token![=>]) {
+            let backend = input.parse::<Ident>()?;
+
+            if backend != "gpui" && backend != "portable" {
+                return Err(syn::Error::new_spanned(
+                    backend,
+                    "explicit view backends are `gpui` for concrete GPUI construction or `portable` for backend-generic construction",
+                ));
+            }
+
+            Some(backend)
+        } else {
+            None
+        };
+
         let context = if input.peek(Ident) && input.peek2(Token![=>]) {
             let context = input.parse::<Ident>()?;
 
@@ -518,7 +545,15 @@ impl Parse for View {
             return Err(input.error("view! requires exactly one root element"));
         }
 
-        Ok(Self(root))
+        let backend = backend.map_or(BackendSelection::Default, |backend| {
+            if backend == "portable" {
+                BackendSelection::Portable
+            } else {
+                BackendSelection::Gpui
+            }
+        });
+
+        Ok(Self(root, backend))
     }
 }
 
