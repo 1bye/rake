@@ -1,17 +1,22 @@
 //! Experimental backend-neutral view contracts.
 //!
-//! This crate hosts the narrow Phase 1 spike: a minimal [`Backend`] trait
-//! covering containers, static and signal-bound text, buttons, and keyed
-//! lists. The full primitive vocabulary is Phase 2 scope.
+//! Phase 2 expands the narrow Phase 1 spike into a typed element, style, and
+//! event vocabulary for the initial portable subset in
+//! `docs/rfcs/renderer-agnostic-views.md`. The crate remains independent of
+//! GPUI, zgx, a windowing system, and a particular executor.
 
-/// Backend-neutral construction contracts for the Phase 1 spike.
+/// Backend-neutral construction contracts for portable views.
 pub mod portable {
     pub use rake_reactive::{
         BackendHooks, Cx, LocalBoxFuture, Memo, Owner, Resource, ResourceStatus, Runtime, Signal,
         TaskCancellation,
     };
 
+    use std::collections::HashSet;
     use std::hash::Hash;
+    use std::sync::{Mutex, OnceLock};
+
+    use rake_view_values as values;
 
     /// A reactive construction context scoped to one component instance.
     pub struct Setup<B: Backend> {
@@ -47,6 +52,11 @@ pub mod portable {
             &mut self.cx
         }
 
+        /// Creates a child setup scope whose owner is a child of this owner.
+        pub fn child_setup(&mut self) -> Self {
+            Self::new(self.cx.child())
+        }
+
         /// Pushes a constructed child view in document order.
         pub fn push_child(&mut self, view: B::View) {
             self.views.push(view);
@@ -58,30 +68,869 @@ pub mod portable {
         }
     }
 
-    /// Layout direction for a neutral container.
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    /// A source location preserved by the portable lowering.
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+    pub struct SourceLocation {
+        /// The authored source file.
+        pub file: String,
+        /// One-based line.
+        pub line: u32,
+        /// One-based column.
+        pub column: u32,
+    }
+
+    impl SourceLocation {
+        /// Creates a source location.
+        pub fn new(file: impl Into<String>, line: u32, column: u32) -> Self {
+            Self {
+                file: file.into(),
+                line,
+                column,
+            }
+        }
+
+        /// Formats the location as `file:line:column`.
+        pub fn display(&self) -> String {
+            format!("{}:{}:{}", self.file, self.line, self.column)
+        }
+    }
+
+    impl Default for SourceLocation {
+        fn default() -> Self {
+            Self::new("<unknown>", 0, 0)
+        }
+    }
+
+    /// One validated utility class and the source location at which it was authored.
+    #[derive(Clone, Debug, PartialEq, Eq, Hash)]
+    pub struct UtilityUse {
+        /// The utility without whitespace.
+        pub name: String,
+        /// Its authored source location.
+        pub location: SourceLocation,
+    }
+
+    impl UtilityUse {
+        /// Creates a utility use.
+        pub fn new(name: impl Into<String>, location: SourceLocation) -> Self {
+            Self {
+                name: name.into(),
+                location,
+            }
+        }
+    }
+
+    /// Layout direction for a neutral flex container.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
     pub enum Direction {
         /// Horizontal row layout.
         Row,
         /// Vertical column layout.
         Column,
+        /// Horizontal row layout in reverse order.
+        RowReverse,
+        /// Vertical column layout in reverse order.
+        ColumnReverse,
         /// Stacked overlay layout.
         Overlay,
     }
 
-    /// A neutral container description.
-    #[derive(Debug, Clone, Default)]
+    /// Flex wrapping behavior.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum FlexWrap {
+        /// Keep children on one line.
+        NoWrap,
+        /// Wrap children onto following lines.
+        Wrap,
+        /// Wrap children onto preceding lines.
+        WrapReverse,
+    }
+
+    /// Cross-axis alignment.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Align {
+        /// Automatic or parent-controlled alignment.
+        Auto,
+        /// Start edge.
+        Start,
+        /// Center.
+        Center,
+        /// End edge.
+        End,
+        /// Stretch to fill the cross axis.
+        Stretch,
+        /// Text baseline alignment.
+        Baseline,
+    }
+
+    /// Main-axis distribution.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Justify {
+        /// Pack children at the start.
+        Start,
+        /// Center children.
+        Center,
+        /// Pack children at the end.
+        End,
+        /// Distribute free space between children.
+        Between,
+        /// Distribute free space around children.
+        Around,
+    }
+
+    /// A portable length.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub enum Length {
+        /// Sized by layout.
+        Auto,
+        /// Logical pixels.
+        Px(f32),
+        /// Root-relative units.
+        Rem(f32),
+        /// A fraction of the containing block; `1.0` is 100%.
+        Fraction(f32),
+    }
+
+    impl Length {
+        fn parsed(length: values::Length) -> Self {
+            match length {
+                values::Length::Pixels(value) => Self::Px(value),
+                values::Length::Rems(value) => Self::Rem(value),
+                values::Length::Relative(value) => Self::Fraction(value),
+            }
+        }
+
+        /// Converts root-relative units to logical pixels using the portable 16px root.
+        pub fn logical_px(self, root_font_px: f32) -> Option<f32> {
+            match self {
+                Self::Auto => None,
+                Self::Px(value) => Some(value),
+                Self::Rem(value) => Some(value * root_font_px),
+                Self::Fraction(_) => None,
+            }
+        }
+    }
+
+    /// Sparse logical-edge lengths.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Edges {
+        /// Top edge.
+        pub top: Option<Length>,
+        /// Right edge.
+        pub right: Option<Length>,
+        /// Bottom edge.
+        pub bottom: Option<Length>,
+        /// Left edge.
+        pub left: Option<Length>,
+    }
+
+    impl Edges {
+        /// Edges with every side set.
+        pub fn all(value: Length) -> Self {
+            Self {
+                top: Some(value),
+                right: Some(value),
+                bottom: Some(value),
+                left: Some(value),
+            }
+        }
+
+        /// Edges with horizontal sides set.
+        pub fn horizontal(value: Length) -> Self {
+            Self {
+                right: Some(value),
+                left: Some(value),
+                ..Default::default()
+            }
+        }
+
+        /// Edges with vertical sides set.
+        pub fn vertical(value: Length) -> Self {
+            Self {
+                top: Some(value),
+                bottom: Some(value),
+                ..Default::default()
+            }
+        }
+    }
+
+    /// Overflow behavior on one axis.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Overflow {
+        /// Overflow remains visible.
+        Visible,
+        /// Overflow is clipped.
+        Hidden,
+        /// Overflow scrolls.
+        Scroll,
+    }
+
+    /// Visibility behavior.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Visibility {
+        /// Painted and hit-testable.
+        Visible,
+        /// Layout is retained while paint and hit testing are suppressed.
+        Hidden,
+    }
+
+    /// Display behavior.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Display {
+        /// Flex layout.
+        Flex,
+        /// Block-like layout where the backend has one.
+        Block,
+        /// Grid layout.
+        Grid,
+        /// Removed from layout and interaction.
+        None,
+    }
+
+    /// An RGBA color with eight-bit channels.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Color {
+        /// Red channel.
+        pub r: u8,
+        /// Green channel.
+        pub g: u8,
+        /// Blue channel.
+        pub b: u8,
+        /// Alpha channel.
+        pub a: u8,
+    }
+
+    impl Color {
+        /// Creates an opaque color.
+        pub const fn rgb(r: u8, g: u8, b: u8) -> Self {
+            Self { r, g, b, a: 255 }
+        }
+
+        /// Creates a color with alpha.
+        pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
+            Self { r, g, b, a }
+        }
+
+        fn packed(value: u32, alpha: bool) -> Self {
+            if alpha {
+                Self::rgba(
+                    ((value >> 24) & 0xff) as u8,
+                    ((value >> 16) & 0xff) as u8,
+                    ((value >> 8) & 0xff) as u8,
+                    (value & 0xff) as u8,
+                )
+            } else {
+                Self::rgb(
+                    ((value >> 16) & 0xff) as u8,
+                    ((value >> 8) & 0xff) as u8,
+                    (value & 0xff) as u8,
+                )
+            }
+        }
+    }
+
+    /// Text alignment.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum TextAlign {
+        /// Start/left alignment.
+        Left,
+        /// Centered text.
+        Center,
+        /// End/right alignment.
+        Right,
+    }
+
+    /// Cursor appearance.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Cursor {
+        /// Platform default cursor.
+        Default,
+        /// Pointer/hand cursor for activation.
+        Pointer,
+        /// Text editing cursor.
+        Text,
+    }
+
+    /// A typed portable style property.
+    #[derive(Clone, Debug, PartialEq)]
+    pub enum StyleProperty {
+        /// Display behavior.
+        Display(Display),
+        /// Flex direction.
+        FlexDirection(Direction),
+        /// Flex wrapping.
+        FlexWrap(FlexWrap),
+        /// Flex grow factor.
+        FlexGrow(f32),
+        /// Flex shrink factor.
+        FlexShrink(f32),
+        /// Flex basis.
+        FlexBasis(Length),
+        /// Compound flex grow/shrink/basis shorthand.
+        Flex {
+            /// Grow factor.
+            grow: f32,
+            /// Shrink factor.
+            shrink: f32,
+            /// Basis.
+            basis: Length,
+        },
+        /// Child cross-axis alignment.
+        AlignItems(Align),
+        /// This child's cross-axis alignment.
+        AlignSelf(Align),
+        /// Main-axis distribution.
+        Justify(Justify),
+        /// Row and column gap.
+        Gap(Length),
+        /// Horizontal gap.
+        GapX(Length),
+        /// Vertical gap.
+        GapY(Length),
+        /// Width and height.
+        Size(Length),
+        /// Width.
+        Width(Length),
+        /// Height.
+        Height(Length),
+        /// Minimum width.
+        MinWidth(Length),
+        /// Maximum width.
+        MaxWidth(Length),
+        /// Minimum height.
+        MinHeight(Length),
+        /// Maximum height.
+        MaxHeight(Length),
+        /// Padding edges.
+        Padding(Edges),
+        /// Margin edges.
+        Margin(Edges),
+        /// Overflow on both axes.
+        Overflow(Overflow),
+        /// Horizontal overflow.
+        OverflowX(Overflow),
+        /// Vertical overflow.
+        OverflowY(Overflow),
+        /// Visibility independent of layout participation.
+        Visibility(Visibility),
+        /// Background color.
+        Background(Color),
+        /// Foreground/text color.
+        Foreground(Color),
+        /// Border color.
+        BorderColor(Color),
+        /// Border widths.
+        BorderWidth(Edges),
+        /// Corner radius.
+        Radius(Length),
+        /// Paint opacity.
+        Opacity(f32),
+        /// Font family name.
+        FontFamily(String),
+        /// Numeric font weight.
+        FontWeight(u16),
+        /// Logical font size.
+        FontSize(Length),
+        /// Logical line height.
+        LineHeight(Length),
+        /// Text alignment.
+        TextAlign(TextAlign),
+        /// Whether text wraps.
+        TextWrap(bool),
+        /// Whether overflowing text truncates with an ellipsis.
+        Truncate(bool),
+        /// Cursor appearance.
+        Cursor(Cursor),
+        /// Selected text foreground color.
+        SelectedTextColor(Color),
+        /// Box shadow. This is governed by [`Capability::Shadow`].
+        Shadow,
+        /// A valid utility or portable property outside the implementing subset.
+        Unsupported(String),
+    }
+
+    impl StyleProperty {
+        /// Stable human-readable property name used in warnings and inspection.
+        pub fn name(&self) -> String {
+            match self {
+                Self::Display(_) => "display".into(),
+                Self::FlexDirection(_) => "flex-direction".into(),
+                Self::FlexWrap(_) => "flex-wrap".into(),
+                Self::FlexGrow(_) => "flex-grow".into(),
+                Self::FlexShrink(_) => "flex-shrink".into(),
+                Self::FlexBasis(_) => "flex-basis".into(),
+                Self::Flex { .. } => "flex".into(),
+                Self::AlignItems(_) => "align-items".into(),
+                Self::AlignSelf(_) => "align-self".into(),
+                Self::Justify(_) => "justify-content".into(),
+                Self::Gap(_) => "gap".into(),
+                Self::GapX(_) => "column-gap".into(),
+                Self::GapY(_) => "row-gap".into(),
+                Self::Size(_) => "size".into(),
+                Self::Width(_) => "width".into(),
+                Self::Height(_) => "height".into(),
+                Self::MinWidth(_) => "min-width".into(),
+                Self::MaxWidth(_) => "max-width".into(),
+                Self::MinHeight(_) => "min-height".into(),
+                Self::MaxHeight(_) => "max-height".into(),
+                Self::Padding(_) => "padding".into(),
+                Self::Margin(_) => "margin".into(),
+                Self::Overflow(_) => "overflow".into(),
+                Self::OverflowX(_) => "overflow-x".into(),
+                Self::OverflowY(_) => "overflow-y".into(),
+                Self::Visibility(_) => "visibility".into(),
+                Self::Background(_) => "background-color".into(),
+                Self::Foreground(_) => "color".into(),
+                Self::BorderColor(_) => "border-color".into(),
+                Self::BorderWidth(_) => "border-width".into(),
+                Self::Radius(_) => "border-radius".into(),
+                Self::Opacity(_) => "opacity".into(),
+                Self::FontFamily(_) => "font-family".into(),
+                Self::FontWeight(_) => "font-weight".into(),
+                Self::FontSize(_) => "font-size".into(),
+                Self::LineHeight(_) => "line-height".into(),
+                Self::TextAlign(_) => "text-align".into(),
+                Self::TextWrap(_) => "text-wrap".into(),
+                Self::Truncate(_) => "text-overflow".into(),
+                Self::Cursor(_) => "cursor".into(),
+                Self::SelectedTextColor(_) => "selected-text-color".into(),
+                Self::Shadow => "box-shadow".into(),
+                Self::Unsupported(name) => format!("unsupported `{name}`"),
+            }
+        }
+    }
+
+    /// One style property and its authored location.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct StyleItem {
+        /// The property.
+        pub property: StyleProperty,
+        /// The utility or explicit property's authored source location.
+        pub location: SourceLocation,
+        /// The utility spelling when class-authored.
+        pub utility: Option<String>,
+    }
+
+    /// A sparse, ordered portable style.
+    #[derive(Clone, Debug, Default, PartialEq)]
+    pub struct Style {
+        /// Properties in authored order. Later properties win when backends compose them.
+        pub items: Vec<StyleItem>,
+    }
+
+    impl Style {
+        /// Creates a typed style from already validated utility uses.
+        ///
+        /// Procedural markup validates the literal with the shared utility
+        /// grammar before constructing these values. Unknown strings supplied
+        /// by direct construction are represented as unsupported items rather
+        /// than being silently accepted.
+        pub fn from_utilities(utilities: &[UtilityUse]) -> Self {
+            Self {
+                items: utilities
+                    .iter()
+                    .map(|utility| StyleItem {
+                        property: utility_property(&utility.name),
+                        location: utility.location.clone(),
+                        utility: Some(utility.name.clone()),
+                    })
+                    .collect(),
+            }
+        }
+
+        /// Creates a style from typed properties at one source location.
+        pub fn typed(
+            properties: impl IntoIterator<Item = StyleProperty>,
+            location: SourceLocation,
+        ) -> Self {
+            Self {
+                items: properties
+                    .into_iter()
+                    .map(|property| StyleItem {
+                        property,
+                        location: location.clone(),
+                        utility: None,
+                    })
+                    .collect(),
+            }
+        }
+
+        /// Whether the style has no properties.
+        pub fn is_empty(&self) -> bool {
+            self.items.is_empty()
+        }
+    }
+
+    fn unsupported(class: &str) -> StyleProperty {
+        StyleProperty::Unsupported(class.to_owned())
+    }
+
+    fn parse_color(raw: &str) -> Option<Color> {
+        values::color(raw)
+            .ok()
+            .map(|(packed, alpha)| Color::packed(packed, alpha))
+    }
+
+    fn arbitrary(raw: &str) -> Option<&str> {
+        raw.strip_prefix('[').and_then(|raw| raw.strip_suffix(']'))
+    }
+
+    fn parse_scaled(raw: &str, fraction_allowed: bool, pixels: bool) -> Option<Length> {
+        let parsed = if let Some(raw) = arbitrary(raw) {
+            values::length(raw).ok()
+        } else if fraction_allowed && raw.contains('/') {
+            values::fraction(raw).ok()
+        } else if pixels {
+            values::number(raw).ok().map(values::Length::Pixels)
+        } else {
+            values::scale(raw).ok()
+        }?;
+
+        Some(Length::parsed(parsed))
+    }
+
+    fn length_utility(
+        class: &str,
+        prefixes: &[&str],
+        fraction_allowed: bool,
+        pixels: bool,
+    ) -> Option<(String, Length)> {
+        let negative = class.starts_with('-');
+        let unsigned = class.strip_prefix('-').unwrap_or(class);
+
+        for prefix in prefixes {
+            if let Some(raw) = unsigned.strip_prefix(&format!("{prefix}-")) {
+                let mut length = parse_scaled(raw, fraction_allowed, pixels)?;
+                if negative {
+                    length = match length {
+                        Length::Px(value) => Length::Px(-value),
+                        Length::Rem(value) => Length::Rem(-value),
+                        Length::Fraction(value) => Length::Fraction(-value),
+                        Length::Auto => Length::Auto,
+                    };
+                }
+
+                return Some(((*prefix).to_owned(), length));
+            }
+        }
+
+        None
+    }
+
+    fn spacing_edges(prefix: &str, length: Length, margin: bool) -> StyleProperty {
+        let edges = match prefix {
+            "p" | "m" => Edges::all(length),
+            "px" | "mx" => Edges::horizontal(length),
+            "py" | "my" => Edges::vertical(length),
+            "pt" | "mt" => Edges {
+                top: Some(length),
+                ..Default::default()
+            },
+            "pr" | "mr" => Edges {
+                right: Some(length),
+                ..Default::default()
+            },
+            "pb" | "mb" => Edges {
+                bottom: Some(length),
+                ..Default::default()
+            },
+            "pl" | "ml" => Edges {
+                left: Some(length),
+                ..Default::default()
+            },
+            _ => Edges::all(length),
+        };
+
+        if margin {
+            StyleProperty::Margin(edges)
+        } else {
+            StyleProperty::Padding(edges)
+        }
+    }
+
+    fn border_edges(prefix: &str, length: Length) -> Edges {
+        match prefix {
+            "border" => Edges::all(length),
+            "border-t" => Edges {
+                top: Some(length),
+                ..Default::default()
+            },
+            "border-r" => Edges {
+                right: Some(length),
+                ..Default::default()
+            },
+            "border-b" => Edges {
+                bottom: Some(length),
+                ..Default::default()
+            },
+            "border-l" => Edges {
+                left: Some(length),
+                ..Default::default()
+            },
+            _ => Edges::all(length),
+        }
+    }
+
+    fn font_size(raw: &str) -> Option<Length> {
+        Some(match raw {
+            "xs" => Length::Rem(0.75),
+            "sm" => Length::Rem(0.875),
+            "base" => Length::Rem(1.0),
+            "lg" => Length::Rem(1.125),
+            "xl" => Length::Rem(1.25),
+            "2xl" => Length::Rem(1.5),
+            "3xl" => Length::Rem(1.875),
+            _ => return None,
+        })
+    }
+
+    fn radius(raw: &str) -> Option<Length> {
+        Some(match raw {
+            "none" => Length::Px(0.),
+            "sm" => Length::Rem(0.125),
+            "md" => Length::Rem(0.375),
+            "lg" => Length::Rem(0.5),
+            "xl" => Length::Rem(0.75),
+            "full" => Length::Px(9999.),
+            _ => return None,
+        })
+    }
+
+    fn utility_property(class: &str) -> StyleProperty {
+        if class.contains(':') {
+            return unsupported(class);
+        }
+
+        match class {
+            "flex" => return StyleProperty::Display(Display::Flex),
+            "block" => return StyleProperty::Display(Display::Block),
+            "grid" => return StyleProperty::Display(Display::Grid),
+            "hidden" => return StyleProperty::Display(Display::None),
+            "flex-row" => return StyleProperty::FlexDirection(Direction::Row),
+            "flex-col" => return StyleProperty::FlexDirection(Direction::Column),
+            "flex-wrap" => return StyleProperty::FlexWrap(FlexWrap::Wrap),
+            "flex-nowrap" => return StyleProperty::FlexWrap(FlexWrap::NoWrap),
+            "flex-wrap-reverse" => return StyleProperty::FlexWrap(FlexWrap::WrapReverse),
+            "flex-1" => {
+                return StyleProperty::Flex {
+                    grow: 1.,
+                    shrink: 1.,
+                    basis: Length::Fraction(0.),
+                };
+            }
+            "flex-none" => {
+                return StyleProperty::Flex {
+                    grow: 0.,
+                    shrink: 0.,
+                    basis: Length::Auto,
+                };
+            }
+            "grow" => return StyleProperty::FlexGrow(1.),
+            "grow-0" => return StyleProperty::FlexGrow(0.),
+            "shrink-0" => return StyleProperty::FlexShrink(0.),
+            "items-start" => return StyleProperty::AlignItems(Align::Start),
+            "items-center" => return StyleProperty::AlignItems(Align::Center),
+            "items-end" => return StyleProperty::AlignItems(Align::End),
+            "items-stretch" => return StyleProperty::AlignItems(Align::Stretch),
+            "self-start" => return StyleProperty::AlignSelf(Align::Start),
+            "self-center" => return StyleProperty::AlignSelf(Align::Center),
+            "self-end" => return StyleProperty::AlignSelf(Align::End),
+            "justify-start" => return StyleProperty::Justify(Justify::Start),
+            "justify-center" => return StyleProperty::Justify(Justify::Center),
+            "justify-end" => return StyleProperty::Justify(Justify::End),
+            "justify-between" => return StyleProperty::Justify(Justify::Between),
+            "justify-around" => return StyleProperty::Justify(Justify::Around),
+            "w-full" => return StyleProperty::Width(Length::Fraction(1.)),
+            "h-full" => return StyleProperty::Height(Length::Fraction(1.)),
+            "size-full" => return StyleProperty::Size(Length::Fraction(1.)),
+            "min-w-0" => return StyleProperty::MinWidth(Length::Px(0.)),
+            "min-h-0" => return StyleProperty::MinHeight(Length::Px(0.)),
+            "overflow-hidden" => return StyleProperty::Overflow(Overflow::Hidden),
+            "overflow-x-hidden" => return StyleProperty::OverflowX(Overflow::Hidden),
+            "overflow-y-hidden" => return StyleProperty::OverflowY(Overflow::Hidden),
+            "overflow-scroll" => return StyleProperty::Overflow(Overflow::Scroll),
+            "overflow-x-scroll" => return StyleProperty::OverflowX(Overflow::Scroll),
+            "overflow-y-scroll" => return StyleProperty::OverflowY(Overflow::Scroll),
+            "truncate" => return StyleProperty::Truncate(true),
+            "whitespace-nowrap" => return StyleProperty::TextWrap(false),
+            "text-left" => return StyleProperty::TextAlign(TextAlign::Left),
+            "text-center" => return StyleProperty::TextAlign(TextAlign::Center),
+            "text-right" => return StyleProperty::TextAlign(TextAlign::Right),
+            "cursor-pointer" => return StyleProperty::Cursor(Cursor::Pointer),
+            "rounded" => return StyleProperty::Radius(Length::Rem(0.375)),
+            "border" => return StyleProperty::BorderWidth(Edges::all(Length::Px(1.))),
+            "shadow-sm" | "shadow-md" | "shadow-lg" => return StyleProperty::Shadow,
+            "font-normal" => return StyleProperty::FontWeight(400),
+            "font-medium" => return StyleProperty::FontWeight(500),
+            "font-semibold" => return StyleProperty::FontWeight(600),
+            "font-bold" => return StyleProperty::FontWeight(700),
+            "leading-none" => return StyleProperty::LineHeight(Length::Fraction(1.)),
+            _ => {}
+        }
+
+        if let Some(raw) = class.strip_prefix("opacity-")
+            && let Some(opacity) = arbitrary(raw).map_or_else(
+                || values::opacity(raw).ok(),
+                |raw| values::opacity(&format!("[{raw}]")).ok(),
+            )
+        {
+            return StyleProperty::Opacity(opacity);
+        }
+
+        for (prefix, property) in [("text", 0), ("bg", 1), ("border", 2)] {
+            if let Some(raw) = class
+                .strip_prefix(&format!("{prefix}-["))
+                .and_then(|raw| raw.strip_suffix(']'))
+                && raw.starts_with('#')
+                && let Some(color) = parse_color(raw)
+            {
+                return match property {
+                    0 => StyleProperty::Foreground(color),
+                    1 => StyleProperty::Background(color),
+                    _ => StyleProperty::BorderColor(color),
+                };
+            }
+        }
+
+        if let Some(font) = class
+            .strip_prefix("font-[")
+            .and_then(|raw| raw.strip_suffix(']'))
+            && !font.is_empty()
+        {
+            return StyleProperty::FontFamily(font.replace('_', " "));
+        }
+
+        if let Some(raw) = class.strip_prefix("text-") {
+            if let Some(size) = font_size(raw) {
+                return StyleProperty::FontSize(size);
+            }
+
+            if let Some(raw) = arbitrary(raw)
+                && let Ok(length) = values::length(raw)
+            {
+                return StyleProperty::FontSize(Length::parsed(length));
+            }
+        }
+
+        if let Some(raw) = class.strip_prefix("leading-")
+            && let Some(raw) = arbitrary(raw)
+            && let Ok(length) = values::length(raw)
+        {
+            return StyleProperty::LineHeight(Length::parsed(length));
+        }
+
+        if class == "rounded" {
+            return StyleProperty::Radius(Length::Rem(0.375));
+        }
+
+        if let Some(raw) = class.strip_prefix("rounded-") {
+            if let Some(radius) = radius(raw) {
+                return StyleProperty::Radius(radius);
+            }
+
+            if let Some(raw) = arbitrary(raw)
+                && let Ok(length) = values::length(raw)
+            {
+                return StyleProperty::Radius(Length::parsed(length));
+            }
+        }
+
+        const SPACING: &[&str] = &[
+            "px", "py", "pt", "pr", "pb", "pl", "p", "mx", "my", "mt", "mr", "mb", "ml", "m",
+            "gap-x", "gap-y", "gap",
+        ];
+
+        if let Some((prefix, length)) = length_utility(class, SPACING, false, false) {
+            return match prefix.as_str() {
+                "gap" => StyleProperty::Gap(length),
+                "gap-x" => StyleProperty::GapX(length),
+                "gap-y" => StyleProperty::GapY(length),
+                prefix if prefix.starts_with('m') => spacing_edges(prefix, length, true),
+                prefix => spacing_edges(prefix, length, false),
+            };
+        }
+
+        const SIZING: &[&str] = &[
+            "min-w", "max-w", "min-h", "max-h", "basis", "size", "w", "h",
+        ];
+
+        if let Some((prefix, length)) = length_utility(class, SIZING, true, false) {
+            return match prefix.as_str() {
+                "w" => StyleProperty::Width(length),
+                "h" => StyleProperty::Height(length),
+                "size" => StyleProperty::Size(length),
+                "min-w" => StyleProperty::MinWidth(length),
+                "max-w" => StyleProperty::MaxWidth(length),
+                "min-h" => StyleProperty::MinHeight(length),
+                "max-h" => StyleProperty::MaxHeight(length),
+                "basis" => StyleProperty::FlexBasis(length),
+                _ => unreachable!(),
+            };
+        }
+
+        const BORDER: &[&str] = &["border-t", "border-r", "border-b", "border-l", "border"];
+
+        if let Some((prefix, length)) = length_utility(class, BORDER, false, true) {
+            return StyleProperty::BorderWidth(border_edges(&prefix, length));
+        }
+
+        unsupported(class)
+    }
+
+    /// Portable element kinds in the initial vocabulary.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum ElementKind {
+        /// Generic grouping element.
+        Div,
+        /// Thematic section.
+        Section,
+        /// Self-contained article.
+        Article,
+        /// Ordered or unordered list container.
+        List,
+        /// List item.
+        ListItem,
+        /// Paragraph.
+        Paragraph,
+        /// Heading level 1–6.
+        Heading(u8),
+        /// Inline run.
+        Span,
+        /// Strong inline emphasis.
+        Strong,
+        /// Inline emphasis.
+        Emphasis,
+        /// Line break.
+        LineBreak,
+        /// Activation control.
+        Button,
+        /// Single-line text input. Governed by [`Capability::TextInput`].
+        TextInput,
+        /// Multi-line text input. Governed by [`Capability::TextArea`].
+        TextArea,
+    }
+
+    /// A neutral container/semantic-element description.
+    #[derive(Clone, Debug, Default)]
     pub struct ContainerSpec {
+        /// Element kind.
+        pub kind: Option<ElementKind>,
         /// Stable identifier when the author supplied one.
         pub id: Option<String>,
-        /// Class utilities authored on the container.
+        /// Class utilities authored on the element.
         pub class: Option<String>,
-        /// Requested layout direction.
+        /// Typed style interpreted from validated utilities or supplied directly.
+        pub style: Style,
+        /// Requested layout direction. Style flex-direction wins when present.
         pub direction: Option<Direction>,
+        /// Accessible label.
+        pub aria_label: Option<String>,
+        /// Authored element location.
+        pub location: SourceLocation,
     }
 
     /// A neutral button description.
-    #[derive(Debug, Clone, Default)]
+    #[derive(Clone, Debug, Default)]
     pub struct ButtonSpec {
         /// Stable identifier.
         pub id: Option<String>,
@@ -89,18 +938,348 @@ pub mod portable {
         pub aria_label: Option<String>,
         /// Visible label when static.
         pub label: String,
+        /// Class utilities authored on the button.
+        pub class: Option<String>,
+        /// Typed style interpreted from validated utilities or supplied directly.
+        pub style: Style,
+        /// Authored element location.
+        pub location: SourceLocation,
     }
 
-    /// A renderer backend for the Phase 1 portable subset.
+    /// A point in logical pixels.
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    pub struct Point {
+        /// Horizontal coordinate.
+        pub x: f32,
+        /// Vertical coordinate.
+        pub y: f32,
+    }
+
+    /// Keyboard or pointer modifiers.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Modifiers {
+        /// Shift.
+        pub shift: bool,
+        /// Control.
+        pub control: bool,
+        /// Alt/Option.
+        pub alt: bool,
+        /// Command/Windows/Super.
+        pub meta: bool,
+    }
+
+    /// Pointer button.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum PointerButton {
+        /// Primary activation button.
+        Primary,
+        /// Secondary/context button.
+        Secondary,
+        /// Middle button.
+        Middle,
+        /// Platform-specific numbered button.
+        Other(u16),
+    }
+
+    /// Owned neutral click data.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct ClickEvent {
+        /// Active modifiers.
+        pub modifiers: Modifiers,
+        /// Activation position.
+        pub position: Point,
+        /// Pointer button, or primary for keyboard activation.
+        pub button: PointerButton,
+    }
+
+    /// A semantic key.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub enum Key {
+        /// Tab.
+        Tab,
+        /// Enter/Return.
+        Enter,
+        /// Space.
+        Space,
+        /// Escape.
+        Escape,
+        /// Backspace.
+        Backspace,
+        /// Delete.
+        Delete,
+        /// Left arrow.
+        ArrowLeft,
+        /// Right arrow.
+        ArrowRight,
+        /// Up arrow.
+        ArrowUp,
+        /// Down arrow.
+        ArrowDown,
+        /// Home.
+        Home,
+        /// End.
+        End,
+        /// Page Up.
+        PageUp,
+        /// Page Down.
+        PageDown,
+        /// Insert.
+        Insert,
+        /// Function key number.
+        Function(u8),
+        /// A layout-produced character.
+        Character(String),
+        /// A backend key outside the portable baseline.
+        Other(String),
+    }
+
+    /// Key event direction.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum KeyEventKind {
+        /// Key down.
+        Down,
+        /// Key up.
+        Up,
+    }
+
+    /// Owned neutral key data.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct KeyEvent {
+        /// Down/up direction.
+        pub kind: KeyEventKind,
+        /// Semantic key.
+        pub key: Key,
+        /// Active modifiers.
+        pub modifiers: Modifiers,
+        /// Text produced by the key when the platform reports it.
+        pub text: Option<String>,
+        /// Whether this is an auto-repeated key-down.
+        pub repeat: bool,
+    }
+
+    /// Owned neutral text-input change data.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct InputEvent {
+        /// Current committed text.
+        pub text: String,
+    }
+
+    type ClickCallback = Box<dyn FnMut(ClickEvent, &mut Cx)>;
+    type KeyCallback = Box<dyn FnMut(KeyEvent, &mut Cx)>;
+
+    /// Owned portable event handlers attachable to semantic elements.
+    #[derive(Default)]
+    pub struct EventHandlers {
+        /// Click/activation handler.
+        pub on_click: Option<ClickCallback>,
+        /// Key-down handler.
+        pub on_key_down: Option<KeyCallback>,
+        /// Key-up handler.
+        pub on_key_up: Option<KeyCallback>,
+    }
+
+    impl EventHandlers {
+        /// Whether no handler is installed.
+        pub fn is_empty(&self) -> bool {
+            self.on_click.is_none() && self.on_key_down.is_none() && self.on_key_up.is_none()
+        }
+    }
+
+    /// A named optional backend capability.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum Capability {
+        /// Scrolling regions.
+        Scroll,
+        /// Box shadows.
+        Shadow,
+        /// Rich multi-style text.
+        RichText,
+        /// Raster images.
+        Image,
+        /// SVG images.
+        Svg,
+        /// Virtualized collections.
+        VirtualList,
+        /// Menus.
+        Menu,
+        /// Tooltips.
+        Tooltip,
+        /// Drag and drop.
+        DragDrop,
+        /// Detailed accessibility metadata beyond names and roles.
+        AccessibilityDetail,
+        /// Backend inspection metadata.
+        Inspection,
+        /// Single-line text input.
+        TextInput,
+        /// Multi-line text input.
+        TextArea,
+    }
+
+    impl Capability {
+        const fn bit(self) -> u32 {
+            match self {
+                Self::Scroll => 1 << 0,
+                Self::Shadow => 1 << 1,
+                Self::RichText => 1 << 2,
+                Self::Image => 1 << 3,
+                Self::Svg => 1 << 4,
+                Self::VirtualList => 1 << 5,
+                Self::Menu => 1 << 6,
+                Self::Tooltip => 1 << 7,
+                Self::DragDrop => 1 << 8,
+                Self::AccessibilityDetail => 1 << 9,
+                Self::Inspection => 1 << 10,
+                Self::TextInput => 1 << 11,
+                Self::TextArea => 1 << 12,
+            }
+        }
+
+        /// Stable capability name.
+        pub fn name(self) -> &'static str {
+            match self {
+                Self::Scroll => "scroll",
+                Self::Shadow => "shadow",
+                Self::RichText => "rich-text",
+                Self::Image => "image",
+                Self::Svg => "svg",
+                Self::VirtualList => "virtual-list",
+                Self::Menu => "menu",
+                Self::Tooltip => "tooltip",
+                Self::DragDrop => "drag-drop",
+                Self::AccessibilityDetail => "accessibility-detail",
+                Self::Inspection => "inspection",
+                Self::TextInput => "text-input",
+                Self::TextArea => "textarea",
+            }
+        }
+    }
+
+    /// A set of optional backend capabilities.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    pub struct Capabilities(u32);
+
+    impl Capabilities {
+        /// No optional capabilities.
+        pub const EMPTY: Self = Self(0);
+
+        /// Creates a set containing `capabilities`.
+        pub const fn of(capabilities: &[Capability]) -> Self {
+            let mut bits = 0;
+            let mut index = 0;
+
+            while index < capabilities.len() {
+                bits |= capabilities[index].bit();
+                index += 1;
+            }
+
+            Self(bits)
+        }
+
+        /// Whether the set contains `capability`.
+        pub const fn has(self, capability: Capability) -> bool {
+            self.0 & capability.bit() != 0
+        }
+
+        /// Adds `capability` to the set.
+        pub const fn with(self, capability: Capability) -> Self {
+            Self(self.0 | capability.bit())
+        }
+    }
+
+    /// One unsupported item recorded by a backend.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct UnsupportedOperation {
+        /// Backend name.
+        pub backend: String,
+        /// Item spelling or property name.
+        pub item: String,
+        /// Authored source location.
+        pub location: SourceLocation,
+    }
+
+    /// Portable inspection metadata exposed by backends with an inspection path.
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub struct InspectionMetadata {
+        /// Backend name.
+        pub backend: String,
+        /// Advertised capabilities by stable name.
+        pub capabilities: Vec<String>,
+        /// Items skipped through the degradation rule.
+        pub unsupported_operations: Vec<UnsupportedOperation>,
+    }
+
+    #[derive(Hash, PartialEq, Eq)]
+    struct WarningKey {
+        backend: String,
+        item: String,
+        file: String,
+        line: u32,
+        column: u32,
+    }
+
+    fn warning_log() -> &'static Mutex<HashSet<WarningKey>> {
+        static LOG: OnceLock<Mutex<HashSet<WarningKey>>> = OnceLock::new();
+
+        LOG.get_or_init(|| Mutex::new(HashSet::new()))
+    }
+
+    /// Emits one deduplicated skip warning for an unsupported portable item.
+    ///
+    /// The process-wide deduplication key is `(backend, item, file, line,
+    /// column)`. Returns whether this call emitted the warning; repeat calls
+    /// for the same authored location return `false`. Rendering or reconciling
+    /// a skipped item repeatedly therefore cannot flood the log.
+    pub fn warn_unsupported(backend: &str, item: &str, location: &SourceLocation) -> bool {
+        let key = WarningKey {
+            backend: backend.to_owned(),
+            item: item.to_owned(),
+            file: location.file.clone(),
+            line: location.line,
+            column: location.column,
+        };
+
+        let mut warnings = warning_log().lock().expect("portable warning log poisoned");
+
+        if !warnings.insert(key) {
+            return false;
+        }
+
+        tracing::warn!(
+            backend,
+            item,
+            location = %location.display(),
+            "portable item unsupported by backend; item skipped"
+        );
+
+        true
+    }
+
+    /// A renderer backend for the portable vocabulary.
+    ///
+    /// Backend dispatch is deliberately static: portable components instantiate
+    /// these methods through a concrete type parameter and no retained shadow
+    /// tree or object dispatch is required by the contract.
     pub trait Backend: Sized + 'static {
         /// The backend's native view handle.
         type View: 'static;
 
-        /// Builds a container from already-constructed children.
+        /// Advertised optional capabilities.
+        fn capabilities() -> Capabilities {
+            Capabilities::EMPTY
+        }
+
+        /// Whether this backend supports `capability`.
+        fn supports(capability: Capability) -> bool {
+            Self::capabilities().has(capability)
+        }
+
+        /// Builds a semantic container or inline element from already-constructed children.
         fn container(
             cx: &mut Setup<Self>,
             spec: ContainerSpec,
             children: Vec<Self::View>,
+            events: EventHandlers,
         ) -> Self::View;
 
         /// Builds static text.
@@ -112,14 +1291,20 @@ pub mod portable {
             compute: impl FnMut(&mut Cx) -> String + 'static,
         ) -> Self::View;
 
-        /// Builds a button; the handler receives the reactive context.
+        /// Builds a button; the handler receives normalized click data and the reactive context.
         fn button(
             cx: &mut Setup<Self>,
             spec: ButtonSpec,
-            on_click: impl FnMut(&mut Cx) + 'static,
+            on_click: impl FnMut(ClickEvent, &mut Cx) + 'static,
         ) -> Self::View;
 
-        /// Builds a keyed list whose items and rows recompute reactively.
+        /// Builds a keyed list whose membership recomputes reactively.
+        ///
+        /// Identity is `(parent path, key, row component type)`, never loop
+        /// position. A retained key keeps its row owner, cleanups, tasks, and
+        /// local subscriptions. Removing a key disposes that owner exactly once;
+        /// reinserting the key constructs a fresh owner. Duplicate keys are
+        /// authoring errors and may be diagnosed by either the lowering or backend.
         fn keyed<T, K>(
             cx: &mut Setup<Self>,
             items: impl FnMut(&mut Cx) -> Vec<T> + 'static,
@@ -129,6 +1314,21 @@ pub mod portable {
         where
             T: Clone + 'static,
             K: Eq + Hash + Clone + 'static;
+
+        /// Builds a conditional or match region selected by a reactive key.
+        ///
+        /// Equal selector values retain their branch owner and local state. A
+        /// changed selector disposes the old branch owner before constructing
+        /// the replacement. Reinserting a previously removed selector constructs
+        /// a fresh owner. Branch identity is `(parent path, selector, branch
+        /// component type)`; textual position never participates in identity.
+        fn conditional<K>(
+            cx: &mut Setup<Self>,
+            select: impl FnMut(&mut Cx) -> K + 'static,
+            branch: impl FnMut(K, &mut Setup<Self>) -> Self::View + 'static,
+        ) -> Self::View
+        where
+            K: PartialEq + Clone + 'static;
     }
 
     /// Runs a portable component root inside a fresh reactive runtime,
@@ -145,9 +1345,109 @@ pub mod portable {
 
         view
     }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        fn location(line: u32) -> SourceLocation {
+            SourceLocation::new("test.rs", line, 3)
+        }
+
+        #[test]
+        fn warning_deduplicates_backend_item_and_source_location() {
+            let item = format!("dedup-test-{}", line!());
+
+            assert!(warn_unsupported("test-backend", &item, &location(10)));
+            assert!(!warn_unsupported("test-backend", &item, &location(10)));
+            assert!(!warn_unsupported("test-backend", &item, &location(10)));
+            assert!(warn_unsupported("other-backend", &item, &location(10)));
+            assert!(warn_unsupported("test-backend", &item, &location(11)));
+        }
+
+        #[test]
+        fn utility_interpretation_covers_portable_style_subset() {
+            let uses = |classes: &str| {
+                classes
+                    .split_whitespace()
+                    .map(|class| UtilityUse::new(class, location(1)))
+                    .collect::<Vec<_>>()
+            };
+            let style = Style::from_utilities(&uses(
+                "flex-row flex-wrap grow shrink-0 basis-1/2 items-center self-end justify-between \
+                 gap-x-2 gap-y-4 w-1/2 h-[20px] min-w-0 max-w-[40rem] p-2 mx-1 overflow-x-hidden \
+                 bg-[#112233] text-[#ffffff] border-[#000000] border-2 rounded-md opacity-50 \
+                 font-[Fira_Sans] font-semibold text-lg leading-[1.25rem] text-center \
+                 whitespace-nowrap truncate cursor-pointer",
+            ));
+
+            let names = style
+                .items
+                .iter()
+                .map(|item| item.property.name())
+                .collect::<Vec<_>>();
+
+            for expected in [
+                "flex-direction",
+                "flex-wrap",
+                "flex-grow",
+                "flex-shrink",
+                "flex-basis",
+                "align-items",
+                "align-self",
+                "justify-content",
+                "column-gap",
+                "row-gap",
+                "width",
+                "height",
+                "min-width",
+                "max-width",
+                "padding",
+                "margin",
+                "overflow-x",
+                "background-color",
+                "color",
+                "border-color",
+                "border-width",
+                "border-radius",
+                "opacity",
+                "font-family",
+                "font-weight",
+                "font-size",
+                "line-height",
+                "text-align",
+                "text-wrap",
+                "text-overflow",
+                "cursor",
+            ] {
+                assert!(
+                    names.iter().any(|name| name == expected),
+                    "{expected}: {names:?}"
+                );
+            }
+        }
+
+        #[test]
+        fn capabilities_are_named_and_queryable() {
+            let capabilities = Capabilities::of(&[Capability::Shadow, Capability::Inspection])
+                .with(Capability::VirtualList);
+
+            assert!(capabilities.has(Capability::Shadow));
+            assert!(capabilities.has(Capability::Inspection));
+            assert!(capabilities.has(Capability::VirtualList));
+            assert!(!capabilities.has(Capability::DragDrop));
+            assert_eq!(Capability::TextInput.name(), "text-input");
+        }
+    }
 }
 
 #[cfg(feature = "portable-macros")]
 pub use rake_macros::component;
 
-pub use portable::{Backend, ButtonSpec, ContainerSpec, Direction, Setup};
+pub use portable::{
+    Align, Backend, ButtonSpec, Capabilities, Capability, ClickEvent, Color, ContainerSpec, Cursor,
+    Direction, Display, Edges, ElementKind, EventHandlers, FlexWrap, InputEvent,
+    InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, Length, Modifiers, Overflow, Point,
+    PointerButton, Setup, SourceLocation, Style, StyleItem, StyleProperty, TextAlign,
+    UnsupportedOperation, UtilityUse, Visibility, warn_unsupported,
+};

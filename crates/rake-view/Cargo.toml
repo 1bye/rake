@@ -16,4 +16,6 @@ portable-macros = ["dep:rake-macros"]
 
 [dependencies]
 rake-reactive = { version = "=0.1.0-alpha.7", path = "../rake-reactive" }
+rake-view-values = { version = "=0.1.0-alpha.7", path = "../rake-view-values" }
+tracing = "0.1"
 rake-macros = { version = "=0.1.0-alpha.7", path = "../rake-macros", optional = true, features = ["portable"] }
