@@ -731,3 +731,158 @@ Remaining Phase 2 gaps:
 - zgx inspection metadata is not yet exposed (`Capability::Inspection` is GPUI-only).
 - General `match` markup lowering, text inputs/textareas, neutral themes,
   widgets, and the separate conformance crate remain explicitly later phases.
+
+## Phase 3 status (t3/unified-view-compiler, draft)
+
+Implemented:
+
+- `rake::view!` now has explicit backend-selection syntax in the macro input:
+  `gpui cx =>` selects concrete GPUI construction, `portable cx =>` lowers
+  through the `B: Backend` type parameter in scope, and `zgx =>` selects
+  concrete zgx construction. Unqualified invocations currently retain the
+  concrete GPUI meaning. `#[rake::component]` rewrites concrete GPUI component
+  markup with the explicit GPUI selector, while backend-generic components use
+  the portable selector and their `B` parameter.
+- The zgx macro crate is removed. zgx lowering lives in
+  `rake-view-syntax` beside the other lowering code; callers use
+  `rake::view!(zgx => ...)`; `rake_zgx::view!` and `rake-zgx-macros` have no
+  in-repo call sites or CI package references. The main `Cargo.lock` still has
+  no zgx dependency entries.
+- Portable `match` lowering, typed zgx conditional/keyed construction, and the
+  `<native>{expression}</native>` escape hatch are implemented. The escape
+  hatch stores a construction closure because `gpui::AnyElement` is not
+  `Clone`; the backend trait shape is
+  `embed_native(impl Fn() -> NativeView + 'static)`.
+- Portability diagnostics name the targeted escape hatch for typed GPUI
+  actions, retained entities, GPUI style closures, unsupported event shapes,
+  and non-portable attributes. trybuild coverage includes action, entity,
+  handler, and style diagnostics.
+- `scripts/migrate-view-phase3.py` mechanically rewrites the temporary
+  `native_view!` name back to `view!` and old `rake_zgx::view!` invocations to
+  the explicit zgx selector, and prints manual-review items for semantic
+  migration work. On the final tree it rewrote zero remaining call sites (the
+  mechanical migration had already been applied) and printed 32 manual-review
+  items, dominated by three-argument GPUI handlers, retained entity access,
+  and component-children migration.
+
+Verification performed locally on this Mac:
+
+- `cargo fmt --all --check` in the root workspace: passed.
+- `cargo fmt --manifest-path crates/rake-zgx/Cargo.toml --all --check`: passed.
+- `cargo run -p rake-app-cli --locked --bin rake -- format --check`: passed
+  after preserving explicit zgx selectors in formatter reparse checks and
+  formatting the new native-escape test.
+- `./target/debug/rake lint`: 873 Rust files checked, 0 diagnostics.
+- `bash scripts/check-core-dependencies.sh` and
+  `bash scripts/check-zgx-dependencies.sh`: passed.
+- `cargo test -p rake-app --test view_ui --locked`: passed, including the four
+  new portability escape diagnostics.
+- `cargo test -p rake-app-cli --locked --bin rake format::tests::every_repository_view_is_token_equivalent_and_idempotent`:
+  passed.
+- Nested zgx build/tests were exercised during development; the final full
+  CI-equivalent matrix is reported in the draft PR rather than claimed here
+  before completion.
+
+Performance gate:
+
+- Benchmark command on both main (`10d296b9`) and this branch:
+  `cargo bench -p rake-app --locked --features experimental-reactive,view-test-support --bench function_components -- --quick`.
+  After compilation, each benchmark binary was run twice alternately on the
+  same otherwise idle Mac; 104 matching scenario rows were compared using the
+  mean of the two runs.
+- Noise measurement: the repeat-to-repeat `p50_us` spread had mean 3.65% on
+  main and 3.64% on the branch; the largest single repeat spread was 25.6% on
+  main and 14.4% on the branch, both in small quick-mode control rows. The
+  noise threshold therefore remains ±25%, matching Phases 1-2.
+- Result: maximum mean regression +7.9% (`Cached/reorder`, 100 instances,
+  460.812 → 497.041 µs), within noise. Signals maximum +7.1%
+  (`children`, one instance, 22.834 → 24.459 µs); Plain maximum +3.1%;
+  PlainCached maximum +1.6%; Raw maximum +5.4%; Cached mean -0.2%, Plain mean
+  -1.7%, PlainCached mean -1.0%, Raw mean -0.4%, Signals mean -0.4%.
+  Allocations/sample and live-after-mount bytes were identical in all 104
+  rows.
+- `examples/view` compile time was measured by `cargo clean -p rake-view`
+  followed by `cargo build -p rake-view --locked`, twice per branch with
+  dependencies already built. Main: 9.24 s and 5.60 s (mean 7.42 s). Branch:
+  5.43 s and 4.62 s (mean 5.03 s). The first cold measurement is noisy, but
+  there is no compile-time regression. Binary size: main 31,653,256 bytes;
+  branch 31,710,936 bytes (+57,680 bytes, +0.18%).
+
+Behavior parity:
+
+- `examples/view` was built with devtools on main and on the branch and both
+  copies were launched with `RAKE_DEV_CONTROL=1`. The initial `inspect tree`
+  JSON documents were exactly equal (66 elements, 0 omitted); `snapshot` was
+  exactly equal after scrubbing only the runtime UUID; `routes list`,
+  `tabs list`, and `commands list` were exactly equal.
+- `examples/notes` was built with devtools on main and on the branch. Each
+  copy was run sequentially with `RAKE_DEV_CONTROL=1` and a private temporary
+  `RAKE_NOTES_DATA_DIR`. `notes.list` returned the same three welcome notes;
+  `notes.create` with `{"title":"Parity probe","body":"alpha beta"}` returned
+  the same `id=4`, `version=1`, `words=2` summary; the following `notes.list`
+  returned the same four-note result. Initial and final inspection trees both
+  had the same element counts (100 initial, 108 final) and were structurally
+  equal after ignoring runtime capture IDs, boundary numbering, and window
+  focus/visibility state. The remaining differences were runtime-generated
+  IDs and whether macOS had activated the sequentially launched window, not
+  markup behavior.
+- The portable counter was rerun on both backends with the Phase 1/2 command
+  sequence. Both backends returned the same committed states:
+
+  | step | GPUI result | zgx result |
+  | --- | --- | --- |
+  | initial `counter.state` | `count=0; rows=[1, 2, 3]` | `count=0; rows=[1, 2, 3]` |
+  | `counter.increment` | `count=1; rows=[1, 2, 3]` | `count=1; rows=[1, 2, 3]` |
+  | `counter.add-row` | `count=1; rows=[1, 2, 3, 4]` | `count=1; rows=[1, 2, 3, 4]` |
+  | `counter.reverse` | `count=1; rows=[4, 3, 2, 1]` | `count=1; rows=[4, 3, 2, 1]` |
+  | `counter.remove` | `count=1; rows=[4, 3, 2]` | `count=1; rows=[4, 3, 2]` |
+
+  The zgx run emitted the expected deduplicated warning:
+
+  ```text
+  WARN rake_view_core::portable {"backend": "zgx", "item": "overflow-y-scroll", "location": "examples/portable-counter/src/lib.rs:159:27", "message": "portable item unsupported by backend; item skipped"}
+  ```
+
+Decision/deviation recorded — Phase 3 is **not complete**:
+
+- Decision 4 is not yet satisfied. Although the temporary `native_view!`
+  compatibility macro is gone, unqualified and explicit-GPUI `view!`
+  invocations still expand through the pre-existing concrete GPUI code
+  generator. The portable constructor lowering is an additional selectable
+  path, not the single lowering required by the RFC.
+- The current GPUI portable backend also retains a `PortableView` tree before
+  interpreting it into GPUI elements. That was acceptable as a Phase 1/2
+  spike, but it does not satisfy the Phase 3 zero-cost/no-shadow-tree target
+  for production GPUI lowering.
+- In-repo applications were therefore not migrated to backend-generic
+  portable components. This is a deliberate stop rather than a hidden
+  whole-tree escape: real applications use dense GPUI-only surfaces. For
+  example `examples/notes/src/view.rs` combines GPUI style closures,
+  `key-context`, focus handles, entity-backed editors, and three-argument
+  event handlers in one tree; wrapping enough of that tree in `<native>` to
+  compile it portably would be the forbidden whole-tree compatibility path
+  under another spelling.
+- The correct next implementation step is to make the unified compiler lower
+  the portable subset directly to backend trait construction while handling
+  concrete-GPUI-only attributes through narrow backend extension hooks or
+  explicit per-node native embeds, then migrate applications incrementally
+  from leaves inward. Until that exists, the large application migration is
+  blocked by compiler capability rather than by call-site count.
+
+Final call-site counts in Rust sources on this branch:
+
+- `native_view!`: 0
+- `rake_zgx::view!`: 0
+- `view!` total: 417
+- explicit `view!(portable ...)`: 6
+- explicit `view!(zgx ...)`: 13
+- explicit `view!(gpui ...)`: 0
+
+Remaining gaps after Phase 3:
+
+- Exactly one production lowering and direct zero-cost GPUI instantiation.
+- Migration of in-repo GPUI applications to backend-generic components.
+- Explicit GPUI selector use at concrete call sites; unqualified invocations
+  still mean GPUI.
+- Full workspace clippy/test, spacing/deep-lint, and zgx matrix completion
+  after the spacing fixes.
