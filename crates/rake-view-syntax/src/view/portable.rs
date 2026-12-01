@@ -101,6 +101,7 @@ fn style_tokens(element: &Element, rake: &TokenStream) -> syn::Result<TokenStrea
     };
 
     let location = location(span, rake);
+
     let utilities = classes.split_whitespace().map(|class| {
         let class = LitStr::new(class, Span::call_site());
 
@@ -176,6 +177,7 @@ fn spec_tokens(element: &Element, rake: &TokenStream) -> syn::Result<TokenStream
     let style = style_tokens(element, rake)?;
     let direction = direction(element, rake);
     let kind = kind_tokens(element, rake)?;
+
     let aria = attribute(element, "aria-label").and_then(literal_string).map_or_else(
         || quote!(aria_label: ::core::option::Option::None,),
         |label| {
@@ -184,6 +186,7 @@ fn spec_tokens(element: &Element, rake: &TokenStream) -> syn::Result<TokenStream
             quote!(aria_label: ::core::option::Option::Some(::std::string::String::from(#literal)),)
         },
     );
+
     let location = location(element.tag.span(), rake);
 
     Ok(quote! {
@@ -246,10 +249,12 @@ fn events_tokens(element: &Element, cx: &Ident, rake: &TokenStream) -> syn::Resu
         || quote!(on_click: ::core::option::Option::None,),
         |handler| quote!(on_click: ::core::option::Option::Some(::std::boxed::Box::new(#handler)),),
     );
+
     let key_down = key_down.map_or_else(
         || quote!(on_key_down: ::core::option::Option::None,),
         |handler| quote!(on_key_down: ::core::option::Option::Some(::std::boxed::Box::new(#handler)),),
     );
+
     let key_up = key_up.map_or_else(
         || quote!(on_key_up: ::core::option::Option::None,),
         |handler| quote!(on_key_up: ::core::option::Option::Some(::std::boxed::Box::new(#handler)),),
@@ -374,6 +379,7 @@ fn expand_button(
             quote!(class: ::core::option::Option::Some(::std::string::String::from(#literal)),)
         },
     );
+
     let style = style_tokens(element, rake)?;
     let location = location(element.tag.span(), rake);
     let label = LitStr::new(&label, proc_macro2::Span::call_site());
@@ -428,17 +434,21 @@ fn expand_group(
     }
 
     let children = expand_children(nodes, rake, param, cx, counter)?;
+
     let bindings: Vec<_> = children
         .iter()
         .map(|_| {
             let index = *counter;
+
             *counter += 1;
+
             Ident::new(
                 &format!("__rake_child_{index}"),
                 proc_macro2::Span::mixed_site(),
             )
         })
         .collect();
+
     let location = location(Span::call_site(), rake);
 
     Ok(quote! {{

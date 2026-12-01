@@ -17,6 +17,7 @@ use gpui::{
 };
 
 use rake_reactive::{BackendHooks, Cx, LocalBoxFuture, Owner, Runtime, TaskCancellation};
+
 use rake_view_core::portable::{
     Align, Backend, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Cursor,
     Direction, Display, ElementKind, EventHandlers, FlexWrap, InspectionMetadata, Justify,
@@ -158,6 +159,7 @@ struct RowKey {
 impl RowKey {
     fn new<K: Eq + Hash + Clone + 'static>(key: K) -> Self {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
+
         key.hash(&mut hasher);
 
         Self {
@@ -171,6 +173,7 @@ impl RowKey {
         }
     }
 }
+
 impl Clone for RowKey {
     fn clone(&self) -> Self {
         Self {
@@ -186,7 +189,9 @@ impl PartialEq for RowKey {
         (self.equals)(&*self.value, &*other.value)
     }
 }
+
 impl Eq for RowKey {}
+
 impl Hash for RowKey {
     fn hash<H: Hasher>(&self, state: &mut H) {
         state.write_u64(self.hash);
@@ -293,6 +298,7 @@ impl Backend for GpuiBackend {
 
             for value in values {
                 let key = RowKey::new(key(&value));
+
                 if keys.contains(&key) {
                     panic!("duplicate portable key");
                 }
@@ -302,6 +308,7 @@ impl Backend for GpuiBackend {
                     let owner = child_cx.owner();
                     let mut setup = Setup::<GpuiBackend>::new(child_cx.clone());
                     let view = row(value, &mut setup);
+
                     entries.insert(
                         key.clone(),
                         RowEntry {
@@ -363,6 +370,7 @@ impl Backend for GpuiBackend {
             let owner = child_cx.owner();
             let mut setup = Setup::<GpuiBackend>::new(child_cx.clone());
             let view = branch(selected.clone(), &mut setup);
+
             current = Some((selected, owner, child_cx, view.clone()));
 
             view
@@ -402,12 +410,14 @@ fn color(color: rake_view_core::portable::Color) -> gpui::Hsla {
 
 fn unsupported(item: &StyleProperty, style_item: &rake_view_core::portable::StyleItem) {
     let name = style_item.utility.clone().unwrap_or_else(|| item.name());
+
     warn_unsupported("gpui", &name, &style_item.location);
 }
 
 fn apply_edges(mut element: Div, edges: rake_view_core::portable::Edges, margin: bool) -> Div {
     let apply = |element: Div, length: Length, top: bool, right: bool, bottom: bool, left: bool| {
         let length = gpui_definite(length);
+
         match (margin, top, right, bottom, left) {
             (false, true, false, false, false) => element.pt(length),
             (false, false, true, false, false) => element.pr(length),
@@ -424,12 +434,15 @@ fn apply_edges(mut element: Div, edges: rake_view_core::portable::Edges, margin:
     if let Some(length) = edges.top {
         element = apply(element, length, true, false, false, false);
     }
+
     if let Some(length) = edges.right {
         element = apply(element, length, false, true, false, false);
     }
+
     if let Some(length) = edges.bottom {
         element = apply(element, length, false, false, true, false);
     }
+
     if let Some(length) = edges.left {
         element = apply(element, length, false, false, false, true);
     }
@@ -443,16 +456,19 @@ fn apply_border(mut element: Div, edges: rake_view_core::portable::Edges) -> Div
     {
         element = element.border_t(gpui::px(value));
     }
+
     if let Some(length) = edges.right
         && let Some(value) = length.logical_px(16.)
     {
         element = element.border_r(gpui::px(value));
     }
+
     if let Some(length) = edges.bottom
         && let Some(value) = length.logical_px(16.)
     {
         element = element.border_b(gpui::px(value));
     }
+
     if let Some(length) = edges.left
         && let Some(value) = length.logical_px(16.)
     {
@@ -505,12 +521,14 @@ fn apply_style(mut element: Div, style: &Style) -> Div {
             StyleProperty::Justify(Justify::Around) => element.justify_around(),
             StyleProperty::Gap(length) => {
                 let length = gpui_definite(*length);
+
                 element.gap_x(length).gap_y(length)
             }
             StyleProperty::GapX(length) => element.gap_x(gpui_definite(*length)),
             StyleProperty::GapY(length) => element.gap_y(gpui_definite(*length)),
             StyleProperty::Size(length) => {
                 let length = gpui_length(*length);
+
                 element.w(length).h(length)
             }
             StyleProperty::Width(length) => element.w(gpui_length(*length)),
@@ -527,14 +545,17 @@ fn apply_style(mut element: Div, style: &Style) -> Div {
             StyleProperty::Overflow(Overflow::Scroll) => {
                 element.style().overflow.x = Some(gpui::Overflow::Scroll);
                 element.style().overflow.y = Some(gpui::Overflow::Scroll);
+
                 element
             }
             StyleProperty::OverflowX(Overflow::Scroll) => {
                 element.style().overflow.x = Some(gpui::Overflow::Scroll);
+
                 element
             }
             StyleProperty::OverflowY(Overflow::Scroll) => {
                 element.style().overflow.y = Some(gpui::Overflow::Scroll);
+
                 element
             }
             StyleProperty::Overflow(_)
@@ -550,6 +571,7 @@ fn apply_style(mut element: Div, style: &Style) -> Div {
                 Some(value) => element.rounded(gpui::px(value)),
                 None => {
                     unsupported(&item.property, item);
+
                     element
                 }
             },
@@ -563,6 +585,7 @@ fn apply_style(mut element: Div, style: &Style) -> Div {
                 Length::Rem(value) => element.text_size(gpui::rems(*value)),
                 _ => {
                     unsupported(&item.property, item);
+
                     element
                 }
             },
@@ -581,6 +604,7 @@ fn apply_style(mut element: Div, style: &Style) -> Div {
             | StyleProperty::Shadow
             | StyleProperty::Unsupported(_) => {
                 unsupported(&item.property, item);
+
                 element
             }
         };
@@ -634,6 +658,7 @@ fn portable_key(kind: KeyEventKind, keystroke: &gpui::Keystroke, repeat: bool) -
         }
         value => rake_view_core::portable::Key::Other(value.to_owned()),
     };
+
     let modifiers = keystroke.modifiers;
 
     KeyEvent {
@@ -667,6 +692,7 @@ fn attach_events(
 ) -> AnyElement {
     let has_events = {
         let events = events.borrow();
+
         events.click.is_some() || events.key_down.is_some() || events.key_up.is_some()
     };
 
@@ -678,6 +704,7 @@ fn attach_events(
 
     let (click, down, up) = {
         let events = events.borrow();
+
         (
             events.click.clone(),
             events.key_down.clone(),
@@ -687,6 +714,7 @@ fn attach_events(
 
     if let Some(handler) = click {
         let root = root.clone();
+
         element = element.on_click(move |event, _window, app| {
             let runtime = root.read(&*app).runtime.clone();
             let mut ncx = runtime.root_cx();
@@ -699,6 +727,7 @@ fn attach_events(
 
     if let Some(handler) = down {
         let root = root.clone();
+
         element = element.on_key_down(move |event, _window, app| {
             run_key(
                 &handler,
@@ -711,6 +740,7 @@ fn attach_events(
 
     if let Some(handler) = up {
         let root = root.clone();
+
         element = element.on_key_up(move |event, _window, app| {
             run_key(
                 &handler,
@@ -761,6 +791,7 @@ fn render_node(
             if spec.kind == Some(ElementKind::Strong) {
                 element = element.font_weight(gpui::FontWeight::BOLD);
             }
+
             if spec.kind == Some(ElementKind::Emphasis) {
                 element = element.italic();
             }
@@ -772,6 +803,7 @@ fn render_node(
             }
 
             let fallback = spec.id.clone().unwrap_or_else(|| spec.location.display());
+
             attach_events(element, events, root, &fallback)
         }
         PortableView::Text(text) => div().child(text.clone()).into_any_element(),
@@ -788,6 +820,7 @@ fn render_node(
             let mut element = div().child(spec.label.clone()).cursor_pointer();
 
             element = apply_style(element, &spec.style);
+
             element
                 .id(gpui::ElementId::Name(id.into()))
                 .on_click(move |event, _window, app| {
@@ -843,6 +876,7 @@ impl PortableRoot {
     /// Returns portable inspection metadata for this constructor tree.
     pub fn inspection_metadata(&self) -> InspectionMetadata {
         let mut unsupported = Vec::new();
+
         collect_unsupported(&self.view, &mut unsupported);
 
         InspectionMetadata {
@@ -870,6 +904,7 @@ fn collect_unsupported(view: &PortableView, output: &mut Vec<UnsupportedOperatio
                     });
                 }
             }
+
             for child in children {
                 collect_unsupported(child, output);
             }
@@ -934,9 +969,11 @@ mod tests {
                 GpuiBackend::text(setup, &row.to_string())
             },
         );
+
         let PortableView::Keyed(evaluate) = view else {
             panic!("expected keyed view");
         };
+
         let mut cx = root.clone();
 
         assert_eq!((evaluate.borrow_mut())(&mut cx).len(), 3);
@@ -982,22 +1019,27 @@ mod tests {
                 GpuiBackend::text(setup, if selected { "shown" } else { "hidden" })
             },
         );
+
         let PortableView::Conditional(evaluate) = view else {
             panic!("expected conditional view");
         };
+
         let mut cx = root.clone();
 
         let _ = (evaluate.borrow_mut())(&mut cx);
         let _ = (evaluate.borrow_mut())(&mut cx);
+
         assert_eq!(constructed.get(), 1);
 
         shown.set(&cx, false);
         let _ = (evaluate.borrow_mut())(&mut cx);
+
         assert_eq!(constructed.get(), 2);
         assert_eq!(disposed.get(), 1);
 
         shown.set(&cx, true);
         let _ = (evaluate.borrow_mut())(&mut cx);
+
         assert_eq!(constructed.get(), 3);
         assert_eq!(disposed.get(), 2);
     }

@@ -601,6 +601,7 @@ pub mod portable {
         for prefix in prefixes {
             if let Some(raw) = unsigned.strip_prefix(&format!("{prefix}-")) {
                 let mut length = parse_scaled(raw, fraction_allowed, pixels)?;
+
                 if negative {
                     length = match length {
                         Length::Px(value) => Length::Px(-value),
@@ -1373,6 +1374,7 @@ pub mod portable {
                     .map(|class| UtilityUse::new(class, location(1)))
                     .collect::<Vec<_>>()
             };
+
             let style = Style::from_utilities(&uses(
                 "flex-row flex-wrap grow shrink-0 basis-1/2 items-center self-end justify-between \
                  gap-x-2 gap-y-4 w-1/2 h-[20px] min-w-0 max-w-[40rem] p-2 mx-1 overflow-x-hidden \
