@@ -616,3 +616,118 @@ Remaining gaps after Phase 1:
   unified compiler are Phase 2+.
 - Browser/WebGPUI backend selection, zgx upstream headless conformance,
   continuous host visibility, and reload quiescence remain open.
+
+## Phase 2 status (t3/portable-primitives, draft)
+
+Implemented:
+
+- `rake-view-core` now exposes a typed backend-neutral vocabulary for the
+  initial portable subset: semantic containers and inline text elements,
+  headings/paragraphs, lists/list items, buttons, keyed lists, and
+  conditional/match regions. Element specs carry authored `SourceLocation`s.
+- The RFC style subset is represented as typed `StyleProperty` values. Class
+  utilities are still validated by the existing shared utility grammar in
+  `rake-view-syntax`; the new `rake-view-values` crate holds the backend-neutral
+  finite-length, fraction, opacity, and color value parsing shared by macro
+  validation and portable interpretation. Unknown or malformed utilities remain
+  compile errors in markup. Programmatically constructed unknown utility names
+  are preserved as unsupported portable items rather than silently accepted.
+- Named capabilities and static `B::supports(Capability)` queries are
+  implemented. Text input and textarea are named capabilities rather than
+  baseline constructors: GPUI text editing is entity/focus-manager based while
+  zgx editing has a different composition/ime contract, so a honest common
+  constructor needs more design rather than a least-common-denominator wrapper.
+- Skip-and-warn is implemented in core. One warning is emitted per
+  `(backend, item, authored file:line:column)` through `tracing::warn!`;
+  repeated renders or reconciliations at that location are deduplicated. Core
+  tests cover capability naming/querying, utility interpretation, and warning
+  deduplication.
+- The experimental portable macro lowering now emits the wider element/style
+  vocabulary, source locations, container click/key events, and `if` regions
+  through the existing `experimental-portable` path. General `match` lowering is
+  still deferred to the Phase 3 unified compiler; `Backend::conditional` is the
+  Phase 2 primitive for explicit selector-driven regions. The existing GPUI
+  `view!` lowering and snapshots are unchanged.
+- Both backends use static dispatch. GPUI interprets the portable style subset
+  into GPUI style refinement and exposes inspection metadata from portable
+  roots. zgx interprets the same typed subset into zgx styles and warns/skips
+  items outside its current honest surface (notably overflow scrolling in the
+  proof example).
+- Keyed/conditional ownership is specified on `Backend`: identity is
+  `(parent path, key or selector, component type)`, never position. GPUI now
+  retains keyed row owners and conditional branch owners across reorder/equal
+  selectors, disposes removed owners exactly once, and constructs fresh owners
+  on reinsertion. zgx keeps zgx keyed-region retention and now also retains the
+  corresponding neutral owners by key/selector. Unit tests for these semantics
+  were added on both adapters.
+- GPUI portable roots can be registered with the foreground-driven runtime
+  handle. A signal flush scheduled outside an input event now notifies live
+  portable roots after neutral effects flush, fixing the Phase 1 async-driven
+  invalidation gap. The GPUI proof leaf registers its root.
+- The shared counter source now exercises semantic containers, heading,
+  article, list/list items, inline span/strong/em/br, sizing/spacing/color/
+  border/radius/opacity/font utilities, a `B::supports(Capability::Inspection)`
+  branch, keyed rows, and a deliberate `overflow-y-scroll` style. GPUI maps the
+  scroll overflow; zgx skips it and emits the deduplicated warning.
+
+Verification performed locally on macOS:
+
+- `cargo fmt --all` in the root workspace and in the nested zgx workspace.
+- `cargo test -p rake-view-core -p rake-reactive --lib`: 4 tests passed.
+- `cargo clippy -p rake-view-core -p rake-view-syntax -p portable-counter --all-targets -- -D warnings`: passed.
+- `bash scripts/check-core-dependencies.sh`: passed.
+- `bash scripts/check-zgx-dependencies.sh`: passed.
+- `cargo check -p rake-view-core --target wasm32-unknown-unknown`: passed.
+- `cargo check -p portable-counter`: passed.
+- `cargo check -p portable-counter-gpui` with `CARGO_PROFILE_DEV_DEBUG=0`: passed.
+- `cargo check -p portable-counter-zgx` in the nested zgx workspace: passed.
+
+Follow-up verification on macOS after freeing disk space (debug info off):
+
+- `cargo test -p rake-gpui --features experimental-portable --lib portable`:
+  both GPUI keyed-row and conditional-branch ownership tests pass.
+- `cargo test --manifest-path crates/rake-zgx/Cargo.toml -p rake-zgx-macros -p rake-zgx --locked`:
+  passes, including all five zgx portable tests (owner cancellation, bound-text
+  subscription disposal, keyed-row and conditional-branch owner retention, keyed
+  region subscription disposal).
+- `cargo test -p rake-view-core -p rake-reactive`: 25 tests pass.
+- clippy `-D warnings --all-targets` for the zgx nested workspace (the CI
+  command) and for `rake-gpui` with `experimental-portable` plus
+  `portable-counter-gpui`: pass after fixing unnecessary `&mut` arguments in
+  the new tests and factoring a complex closure type.
+- The zgx host did not install Rake diagnostics, so the skip-and-warn warning
+  was emitted into no subscriber and was invisible. `rake_zgx::App::run_with_control`
+  now installs `DiagnosticsConfig` like the GPUI host does.
+- Both proof leaves were launched with `RAKE_DEV_CONTROL=1` and driven with the
+  same `rake ctl commands run <id> --args null` sequence:
+
+  | step | GPUI result | zgx result |
+  | --- | --- | --- |
+  | initial `counter.state` | `count=0; rows=[1, 2, 3]` | `count=0; rows=[1, 2, 3]` |
+  | `counter.increment` | `count=1; rows=[1, 2, 3]` | `count=1; rows=[1, 2, 3]` |
+  | `counter.add-row` | `count=1; rows=[1, 2, 3, 4]` | `count=1; rows=[1, 2, 3, 4]` |
+  | `counter.reverse` | `count=1; rows=[4, 3, 2, 1]` | `count=1; rows=[4, 3, 2, 1]` |
+  | `counter.remove` | `count=1; rows=[4, 3, 2]` | `count=1; rows=[4, 3, 2]` |
+
+  Over the whole run, including two extra mutations, the zgx leaf logged
+  exactly one warning and GPUI logged none:
+
+  ```text
+  WARN rake_view_core::portable {"backend": "zgx", "item": "overflow-y-scroll", "location": "examples/portable-counter/src/lib.rs:159:27", "message": "portable item unsupported by backend; item skipped"}
+  ```
+
+Still not verified locally:
+
+- Workspace-wide tests and the full spacing/deep-lint matrix; CI is the gate.
+- `function_components` benchmark: not rerun because the production GPUI
+  `view!` lowering and reactive path were not changed.
+- The GPUI async-invalidation fix (roots notified after a flush outside an
+  input event) has no dedicated test yet.
+- CI does not build `rake-gpui` with `experimental-portable`, so the GPUI
+  portable tests above run only locally.
+
+Remaining Phase 2 gaps:
+
+- zgx inspection metadata is not yet exposed (`Capability::Inspection` is GPUI-only).
+- General `match` markup lowering, text inputs/textareas, neutral themes,
+  widgets, and the separate conformance crate remain explicitly later phases.

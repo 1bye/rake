@@ -112,7 +112,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         use rake::gpui::AppContext as _;
 
         let control = CounterControl::default();
-        let runtime = GpuiHooks::new(cx).runtime();
+        let (runtime, handle) = GpuiHooks::new(cx).runtime_with_handle();
         let mut ncx = runtime.root_cx();
 
         ncx.provide(control.clone());
@@ -121,7 +121,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         let view = Counter::<GpuiBackend>::new().instantiate(&mut setup);
         let _ = shared.set((runtime.clone(), control));
 
-        cx.new(|_| PortableRoot::new(runtime, view)).into()
+        let root = cx.new(|_| PortableRoot::new(runtime, view));
+
+        handle.track_root(&root);
+
+        root.into()
     })
     .run()?;
 
