@@ -1,12 +1,13 @@
 //! Backend-generic lowering for the experimental portable subset.
 //!
-//! This lowering is intentionally narrow: containers, static text, mixed
-//! signal-bound text, buttons with `on:click`, and keyed `for` loops. It is
-//! the Phase 1 spike from `docs/rfcs/renderer-agnostic-views.md`; anything
-//! outside the subset is a compile error rather than a silent GPUI fallback.
+//! This lowering covers the Phase 2 primitive vocabulary: semantic containers,
+//! text elements, buttons, keyed lists, and conditional regions. It deliberately
+//! remains an experimental constructor-call lowering; the unified compiler and
+//! production cutover are Phase 3 scope.
 
-use proc_macro2::TokenStream;
+use proc_macro2::{Span, TokenStream};
 use quote::quote;
+use syn::spanned::Spanned;
 use syn::{Expr, Ident, LitStr};
 
 use super::{AttributeValue, Element, ElementKind, Node, View};
@@ -19,7 +20,7 @@ impl View {
     /// both construction and reactive closures.
     ///
     /// # Errors
-    /// Returns an error for any markup outside the Phase 1 subset.
+    /// Returns an error for markup outside the Phase 2 portable subset.
     pub fn expand_portable(&self, rake: &TokenStream, param: &Ident) -> syn::Result<TokenStream> {
         self.validate_recovered()?;
         let root = self.root();
@@ -46,6 +47,14 @@ fn attribute<'a>(element: &'a Element, name: &str) -> Option<&'a Expr> {
         })
 }
 
+fn attribute_span(element: &Element, name: &str) -> Option<Span> {
+    element
+        .attributes
+        .iter()
+        .find(|attribute| attribute.name == name)
+        .map(|attribute| attribute.span)
+}
+
 fn literal_string(expression: &Expr) -> Option<String> {
     if let Expr::Lit(syn::ExprLit {
         lit: syn::Lit::Str(value),
@@ -58,26 +67,78 @@ fn literal_string(expression: &Expr) -> Option<String> {
     }
 }
 
-fn expand_element(
-    element: &Element,
-    rake: &TokenStream,
-    param: &Ident,
-    cx: &Ident,
-    counter: &mut u32,
-) -> syn::Result<TokenStream> {
-    match element.kind() {
-        ElementKind::Container(_) | ElementKind::List | ElementKind::ListItem => {
-            expand_container(element, rake, param, cx, counter)
+fn location(span: Span, rake: &TokenStream) -> TokenStream {
+    let start = span.start();
+    let line = start.line as u32;
+    let column = start.column as u32 + 1;
+
+    quote!(#rake::portable::SourceLocation::new(::std::file!(), #line, #column))
+}
+
+fn class_literals(element: &Element) -> syn::Result<Option<(String, Span)>> {
+    let Some(expression) = attribute(element, "class") else {
+        return Ok(None);
+    };
+
+    View::validate_class_literal(expression)?;
+
+    let Some(classes) = literal_string(expression) else {
+        return Err(syn::Error::new_spanned(
+            expression,
+            "portable class requires a literal utility string",
+        ));
+    };
+
+    Ok(Some((
+        classes,
+        attribute_span(element, "class").unwrap_or_else(Span::call_site),
+    )))
+}
+
+fn style_tokens(element: &Element, rake: &TokenStream) -> syn::Result<TokenStream> {
+    let Some((classes, span)) = class_literals(element)? else {
+        return Ok(quote!(#rake::portable::Style::default()));
+    };
+
+    let location = location(span, rake);
+    let utilities = classes.split_whitespace().map(|class| {
+        let class = LitStr::new(class, Span::call_site());
+
+        quote!(#rake::portable::UtilityUse::new(#class, #location.clone()))
+    });
+
+    Ok(quote! {
+        #rake::portable::Style::from_utilities(&[#(#utilities),*])
+    })
+}
+
+fn kind_tokens(element: &Element, rake: &TokenStream) -> syn::Result<TokenStream> {
+    let kind = match element.kind() {
+        ElementKind::Container(_) | ElementKind::Inline => match element.display_name() {
+            "section" => quote!(#rake::portable::ElementKind::Section),
+            "article" => quote!(#rake::portable::ElementKind::Article),
+            "span" => quote!(#rake::portable::ElementKind::Span),
+            "strong" => quote!(#rake::portable::ElementKind::Strong),
+            "em" => quote!(#rake::portable::ElementKind::Emphasis),
+            "br" => quote!(#rake::portable::ElementKind::LineBreak),
+            _ => quote!(#rake::portable::ElementKind::Div),
+        },
+        ElementKind::Paragraph => quote!(#rake::portable::ElementKind::Paragraph),
+        ElementKind::Heading(level) => {
+            quote!(#rake::portable::ElementKind::Heading(#level))
         }
-        ElementKind::Paragraph | ElementKind::Heading(_) => {
-            expand_text(element, rake, param, cx, counter)
+        ElementKind::List => quote!(#rake::portable::ElementKind::List),
+        ElementKind::ListItem => quote!(#rake::portable::ElementKind::ListItem),
+        ElementKind::Button => quote!(#rake::portable::ElementKind::Button),
+        other => {
+            return Err(syn::Error::new_spanned(
+                &element.tag,
+                format!("the portable subset does not support {other:?} elements yet"),
+            ));
         }
-        ElementKind::Button => expand_button(element, rake, param, cx, counter),
-        other => Err(syn::Error::new_spanned(
-            &element.tag,
-            format!("the portable subset does not support {other:?} elements yet"),
-        )),
-    }
+    };
+
+    Ok(quote!(::core::option::Option::Some(#kind)))
 }
 
 fn direction(element: &Element, rake: &TokenStream) -> TokenStream {
@@ -97,31 +158,131 @@ fn direction(element: &Element, rake: &TokenStream) -> TokenStream {
     }
 }
 
-fn spec_tokens(element: &Element, rake: &TokenStream) -> TokenStream {
+fn spec_tokens(element: &Element, rake: &TokenStream) -> syn::Result<TokenStream> {
     let id = attribute(element, "id").map_or_else(
         || quote!(id: ::core::option::Option::None,),
         |expression| quote!(id: ::core::option::Option::Some(::std::string::ToString::to_string(&(#expression))),),
     );
 
-    let class = attribute(element, "class")
-        .and_then(literal_string)
-        .map_or_else(
-            || quote!(class: ::core::option::Option::None,),
-            |classes| {
-                let literal = LitStr::new(&classes, proc_macro2::Span::call_site());
+    let class = class_literals(element)?.map_or_else(
+        || quote!(class: ::core::option::Option::None,),
+        |(classes, _)| {
+            let literal = LitStr::new(&classes, proc_macro2::Span::call_site());
 
-                quote!(class: ::core::option::Option::Some(::std::string::String::from(#literal)),)
-            },
-        );
+            quote!(class: ::core::option::Option::Some(::std::string::String::from(#literal)),)
+        },
+    );
 
+    let style = style_tokens(element, rake)?;
     let direction = direction(element, rake);
+    let kind = kind_tokens(element, rake)?;
+    let aria = attribute(element, "aria-label").and_then(literal_string).map_or_else(
+        || quote!(aria_label: ::core::option::Option::None,),
+        |label| {
+            let literal = LitStr::new(&label, proc_macro2::Span::call_site());
 
-    quote! {
+            quote!(aria_label: ::core::option::Option::Some(::std::string::String::from(#literal)),)
+        },
+    );
+    let location = location(element.tag.span(), rake);
+
+    Ok(quote! {
         #rake::portable::ContainerSpec {
+            kind: #kind,
             #id
             #class
+            style: #style,
             direction: #direction,
+            #aria
+            location: #location,
         }
+    })
+}
+
+fn closure_arity(expression: &Expr) -> Option<usize> {
+    if let Expr::Closure(closure) = expression {
+        Some(closure.inputs.len())
+    } else {
+        None
+    }
+}
+
+fn adapt_click_handler(expression: &Expr, cx: &Ident) -> TokenStream {
+    match closure_arity(expression) {
+        Some(0) => quote!(move |_event, #cx| (#expression)()),
+        Some(1) => quote!(move |_event, #cx| (#expression)(#cx)),
+        _ => quote!(#expression),
+    }
+}
+
+fn adapt_key_handler(expression: &Expr, cx: &Ident) -> TokenStream {
+    match closure_arity(expression) {
+        Some(0) => quote!(move |_event, #cx| (#expression)()),
+        Some(1) => quote!(move |_event, #cx| (#expression)(#cx)),
+        _ => quote!(#expression),
+    }
+}
+
+fn events_tokens(element: &Element, cx: &Ident, rake: &TokenStream) -> syn::Result<TokenStream> {
+    let mut click = None;
+    let mut key_down = None;
+    let mut key_up = None;
+
+    for attribute in &element.attributes {
+        let expression = match &attribute.value {
+            AttributeValue::Expression(expression) => &**expression,
+            AttributeValue::Markup(_) => continue,
+        };
+
+        match attribute.name.as_str() {
+            "on:click" => click = Some(adapt_click_handler(expression, cx)),
+            "on:key-down" => key_down = Some(adapt_key_handler(expression, cx)),
+            "on:key-up" => key_up = Some(adapt_key_handler(expression, cx)),
+            _ => {}
+        }
+    }
+
+    let click = click.map_or_else(
+        || quote!(on_click: ::core::option::Option::None,),
+        |handler| quote!(on_click: ::core::option::Option::Some(::std::boxed::Box::new(#handler)),),
+    );
+    let key_down = key_down.map_or_else(
+        || quote!(on_key_down: ::core::option::Option::None,),
+        |handler| quote!(on_key_down: ::core::option::Option::Some(::std::boxed::Box::new(#handler)),),
+    );
+    let key_up = key_up.map_or_else(
+        || quote!(on_key_up: ::core::option::Option::None,),
+        |handler| quote!(on_key_up: ::core::option::Option::Some(::std::boxed::Box::new(#handler)),),
+    );
+
+    Ok(quote! {
+        #rake::portable::EventHandlers {
+            #click
+            #key_down
+            #key_up
+        }
+    })
+}
+
+fn expand_element(
+    element: &Element,
+    rake: &TokenStream,
+    param: &Ident,
+    cx: &Ident,
+    counter: &mut u32,
+) -> syn::Result<TokenStream> {
+    match element.kind() {
+        ElementKind::Container(_)
+        | ElementKind::List
+        | ElementKind::ListItem
+        | ElementKind::Paragraph
+        | ElementKind::Heading(_)
+        | ElementKind::Inline => expand_container(element, rake, param, cx, counter),
+        ElementKind::Button => expand_button(element, rake, param, cx, counter),
+        other => Err(syn::Error::new_spanned(
+            &element.tag,
+            format!("the portable subset does not support {other:?} elements yet"),
+        )),
     }
 }
 
@@ -132,12 +293,9 @@ fn expand_container(
     cx: &Ident,
     counter: &mut u32,
 ) -> syn::Result<TokenStream> {
-    let spec = spec_tokens(element, rake);
-    let mut children = Vec::new();
-
-    for node in &element.children {
-        children.push(expand_node(node, rake, param, cx, counter)?);
-    }
+    let spec = spec_tokens(element, rake)?;
+    let events = events_tokens(element, cx, rake)?;
+    let children = expand_children(&element.children, rake, param, cx, counter)?;
 
     let bindings: Vec<_> = children
         .iter()
@@ -155,54 +313,8 @@ fn expand_container(
 
     Ok(quote! {{
         #(let #bindings = #children;)*
-        <#param as #rake::portable::Backend>::container(&mut *#cx, #spec, ::std::vec![#(#bindings),*])
+        <#param as #rake::portable::Backend>::container(&mut *#cx, #spec, ::std::vec![#(#bindings),*], #events)
     }})
-}
-
-fn expand_text(
-    element: &Element,
-    rake: &TokenStream,
-    param: &Ident,
-    cx: &Ident,
-    _counter: &mut u32,
-) -> syn::Result<TokenStream> {
-    let mut literal = String::new();
-    let mut arguments: Vec<&Expr> = Vec::new();
-    let mut dynamic = false;
-
-    for node in &element.children {
-        match node {
-            Node::Text(text) => {
-                literal.push_str(&text.value().replace('{', "{{").replace('}', "}}"))
-            }
-            Node::Expression(expression) => {
-                literal.push_str("{}");
-                arguments.push(expression);
-                dynamic = true;
-            }
-            _ => {
-                return Err(syn::Error::new_spanned(
-                    &element.tag,
-                    "portable text supports text and expressions only",
-                ));
-            }
-        }
-    }
-
-    let format = LitStr::new(&literal, proc_macro2::Span::call_site());
-
-    if dynamic {
-        Ok(quote! {
-            <#param as #rake::portable::Backend>::bound_text(&mut *#cx, move |#cx| {
-            let _ = &#cx;
-            ::std::format!(#format, #(#arguments),*)
-        })
-        })
-    } else {
-        Ok(quote! {
-            <#param as #rake::portable::Backend>::text(&mut *#cx, #format)
-        })
-    }
 }
 
 fn expand_button(
@@ -210,17 +322,21 @@ fn expand_button(
     rake: &TokenStream,
     param: &Ident,
     cx: &Ident,
-    _counter: &mut u32,
+    counter: &mut u32,
 ) -> syn::Result<TokenStream> {
     let mut label = String::new();
+    let mut children = Vec::new();
 
     for node in &element.children {
         match node {
             Node::Text(text) => label.push_str(&text.value()),
+            Node::Element(_) | Node::Expression(_) => {
+                children.push(expand_node(node, rake, param, cx, counter)?);
+            }
             _ => {
                 return Err(syn::Error::new_spanned(
                     &element.tag,
-                    "portable buttons support static label text only",
+                    "portable buttons support text and element children only",
                 ));
             }
         }
@@ -234,7 +350,7 @@ fn expand_button(
             syn::Error::new_spanned(&element.tag, "portable buttons require on:click")
         })?;
 
-    let handler = handler.expression()?;
+    let handler = adapt_click_handler(handler.expression()?, cx);
 
     let id = attribute(element, "id").map_or_else(
         || quote!(id: ::core::option::Option::None,),
@@ -250,19 +366,94 @@ fn expand_button(
         },
     );
 
+    let class = class_literals(element)?.map_or_else(
+        || quote!(class: ::core::option::Option::None,),
+        |(classes, _)| {
+            let literal = LitStr::new(&classes, proc_macro2::Span::call_site());
+
+            quote!(class: ::core::option::Option::Some(::std::string::String::from(#literal)),)
+        },
+    );
+    let style = style_tokens(element, rake)?;
+    let location = location(element.tag.span(), rake);
     let label = LitStr::new(&label, proc_macro2::Span::call_site());
 
-    Ok(quote! {
+    let constructed = quote! {
         <#param as #rake::portable::Backend>::button(
             #cx,
             #rake::portable::ButtonSpec {
                 #id
                 #aria
                 label: ::std::string::String::from(#label),
+                #class
+                style: #style,
+                location: #location,
             },
             #handler,
         )
-    })
+    };
+
+    if children.is_empty() {
+        Ok(constructed)
+    } else {
+        Err(syn::Error::new_spanned(
+            &element.tag,
+            "portable button children beyond static text are Phase 3 scope",
+        ))
+    }
+}
+
+fn expand_children(
+    nodes: &[Node],
+    rake: &TokenStream,
+    param: &Ident,
+    cx: &Ident,
+    counter: &mut u32,
+) -> syn::Result<Vec<TokenStream>> {
+    nodes
+        .iter()
+        .map(|node| expand_node(node, rake, param, cx, counter))
+        .collect()
+}
+
+fn expand_group(
+    nodes: &[Node],
+    rake: &TokenStream,
+    param: &Ident,
+    cx: &Ident,
+    counter: &mut u32,
+) -> syn::Result<TokenStream> {
+    if nodes.len() == 1 {
+        return expand_node(&nodes[0], rake, param, cx, counter);
+    }
+
+    let children = expand_children(nodes, rake, param, cx, counter)?;
+    let bindings: Vec<_> = children
+        .iter()
+        .map(|_| {
+            let index = *counter;
+            *counter += 1;
+            Ident::new(
+                &format!("__rake_child_{index}"),
+                proc_macro2::Span::mixed_site(),
+            )
+        })
+        .collect();
+    let location = location(Span::call_site(), rake);
+
+    Ok(quote! {{
+        #(let #bindings = #children;)*
+        <#param as #rake::portable::Backend>::container(
+            &mut *#cx,
+            #rake::portable::ContainerSpec {
+                kind: ::core::option::Option::Some(#rake::portable::ElementKind::Span),
+                location: #location,
+                ..::core::default::Default::default()
+            },
+            ::std::vec![#(#bindings),*],
+            ::core::default::Default::default(),
+        )
+    }})
 }
 
 fn expand_node(
@@ -277,14 +468,46 @@ fn expand_node(
         Node::Text(text) => Ok(quote! {
             <#param as #rake::portable::Backend>::text(&mut *#cx, #text)
         }),
+        Node::Expression(expression) => Ok(quote! {
+            <#param as #rake::portable::Backend>::bound_text(&mut *#cx, move |#cx| {
+                let _ = &#cx;
+                ::std::string::ToString::to_string(&(#expression))
+            })
+        }),
+        Node::If {
+            condition,
+            then_nodes,
+            else_nodes,
+        } => {
+            let then_view = expand_group(then_nodes, rake, param, cx, counter)?;
+            let else_view = expand_group(else_nodes, rake, param, cx, counter)?;
+
+            Ok(quote! {
+                <#param as #rake::portable::Backend>::conditional(
+                    &mut *#cx,
+                    move |#cx| {
+                        let _ = &#cx;
+                        #condition
+                    },
+                    move |__rake_branch, #cx| {
+                        let _ = &#cx;
+                        if __rake_branch {
+                            #then_view
+                        } else {
+                            #else_view
+                        }
+                    },
+                )
+            })
+        }
         Node::For {
             pattern,
             iterator,
             children,
         } => expand_for(pattern, iterator, children, rake, param, cx, counter),
-        _ => Err(syn::Error::new_spanned(
+        Node::Match { .. } => Err(syn::Error::new_spanned(
             cx.clone(),
-            "the portable subset does not support this control-flow child yet",
+            "portable match lowering is Phase 3 scope; use Backend::conditional with an explicit selector in Phase 2",
         )),
     }
 }
@@ -324,12 +547,16 @@ fn expand_for(
     Ok(quote! {
         <#param as #rake::portable::Backend>::keyed(
             &mut *#cx,
-            move |#cx| (#iterator),
+            move |#cx| {
+                let _ = &#cx;
+                #iterator
+            },
             move |__rake_item| {
                 let #pattern = ::core::clone::Clone::clone(__rake_item);
                 #key
             },
             move |__rake_item, #cx| {
+                let _ = &#cx;
                 let #pattern = __rake_item;
                 #row
             },
