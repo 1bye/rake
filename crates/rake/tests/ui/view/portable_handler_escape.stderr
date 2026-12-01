@@ -1,4 +1,4 @@
-error: three-argument GPUI handlers are not portable; use a portable `(event, cx)` handler or the per-node native embed escape hatch (`<view entity=...>` in a concrete GPUI context)
+error: three-argument GPUI handlers are not portable; use a portable `(event, cx)` handler or the per-node native embed escape hatch (the `<native>` element in a concrete backend context)
  --> tests/ui/view/portable_handler_escape.rs:5:45
   |
 5 |         <button aria-label="Save" on:click={|_, _, _| {}}>"Save"</button>
