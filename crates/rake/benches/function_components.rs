@@ -29,7 +29,15 @@ const RENDERER: &str = if cfg!(feature = "gpui-fast") {
     "gpui-pre 0.3.11"
 };
 
-const SCENARIOS: [&str; 6] = ["mount", "parent", "leaf", "all", "reorder", "cycle"];
+const SCENARIOS: [&str; 7] = [
+    "mount",
+    "parent",
+    "leaf",
+    "all",
+    "bulk-redraw",
+    "reorder",
+    "cycle",
+];
 
 struct CountingAllocator;
 
@@ -74,6 +82,7 @@ enum Variant {
     Plain,
     PlainCached,
     Signals,
+    Retained,
     Cached,
     Raw,
 }
@@ -112,6 +121,7 @@ impl Writer {
 struct Probe {
     writer: RefCell<Writer>,
     rendered: Cell<i32>,
+    retained: RefCell<Option<gpui::AnyWeakView>>,
 }
 
 impl PartialEq for Probe {
@@ -144,6 +154,16 @@ impl Render for Plain {
 
 #[rake::component(cached = false)]
 fn SignalRow(signals: usize, probe: Rc<Probe>, cx: &mut Setup) -> impl IntoElement {
+    let values = create_signals(cx, signals, &probe);
+
+    row(&probe, values.iter().map(|value| value.get(cx)).sum())
+}
+
+#[rake::component(cached = false)]
+fn RetainedRow(signals: usize, probe: Rc<Probe>, cx: &mut Setup) -> impl IntoElement {
+    probe
+        .retained
+        .replace(Some(gpui::AnyView::from(cx.entity()).downgrade()));
     let values = create_signals(cx, signals, &probe);
 
     row(&probe, values.iter().map(|value| value.get(cx)).sum())
@@ -199,6 +219,7 @@ struct Row {
     id: usize,
     probe: Rc<Probe>,
     plain: Option<gpui::Entity<Plain>>,
+    retained: Option<gpui::AnyView>,
 }
 
 struct Host {
@@ -225,6 +246,7 @@ impl Host {
             id: self.next,
             probe: Rc::new(Probe::default()),
             plain: None,
+            retained: None,
         });
         self.next += 1;
     }
@@ -254,7 +276,7 @@ impl Host {
 fn change_values(scenario: &str, probes: &[Rc<Probe>], cx: &mut gpui::App) -> bool {
     let count = match scenario {
         "leaf" => 1,
-        "all" => probes.len(),
+        "all" | "bulk-redraw" => probes.len(),
         _ => return false,
     };
 
@@ -299,6 +321,26 @@ impl Render for Host {
                     signals: self.signals,
                     probe: item.probe.clone(),
                 }),
+                Variant::Retained => {
+                    if item.retained.is_none() {
+                        item.retained = item
+                            .probe
+                            .retained
+                            .borrow()
+                            .as_ref()
+                            .and_then(|view| view.upgrade());
+                    }
+
+                    if let Some(view) = item.retained.clone() {
+                        parent.child(view)
+                    } else {
+                        parent.child(RetainedRow {
+                            id: ("row", item.id).into(),
+                            signals: self.signals,
+                            probe: item.probe.clone(),
+                        })
+                    }
+                }
                 Variant::Cached => parent.child(CachedRow {
                     id: ("row", item.id).into(),
                     signals: self.signals,
@@ -330,6 +372,39 @@ fn percentiles(times: &mut [f64]) -> (f64, f64) {
     (times[times.len() / 2], times[times.len() * 95 / 100])
 }
 
+#[cfg(unix)]
+fn process_cpu_micros() -> Option<u64> {
+    // Safety: `usage` is a valid out pointer for `getrusage`, and the returned
+    // C struct is read only after successful initialization.
+    unsafe {
+        let mut usage: libc::rusage = std::mem::zeroed();
+
+        if libc::getrusage(libc::RUSAGE_SELF, &mut usage) != 0 {
+            return None;
+        }
+
+        let user = usage.ru_utime.tv_sec as u64 * 1_000_000 + usage.ru_utime.tv_usec as u64;
+        let system = usage.ru_stime.tv_sec as u64 * 1_000_000 + usage.ru_stime.tv_usec as u64;
+
+        Some(user + system)
+    }
+}
+
+#[cfg(not(unix))]
+fn process_cpu_micros() -> Option<u64> {
+    None
+}
+
+fn elapsed_micros(started: Instant, cpu_started: Option<u64>) -> f64 {
+    if let Some(started) = cpu_started
+        && let Some(finished) = process_cpu_micros()
+    {
+        return (finished - started) as f64;
+    }
+
+    started.elapsed().as_secs_f64() * 1e6
+}
+
 fn measure(variant: Variant, count: usize, signals: usize, scenario: &str, samples: usize) {
     let mut cx = gpui::TestAppContext::single();
     let window = cx.add_window(|_, _| Host::new(variant, signals));
@@ -353,27 +428,34 @@ fn measure(variant: Variant, count: usize, signals: usize, scenario: &str, sampl
             )
         })
         .unwrap();
-    let updated_rows = match scenario {
+    let paired = scenario == "bulk-redraw";
+    let update_scenario = if paired { "all" } else { scenario };
+    let updated_rows = match update_scenario {
         "leaf" => &probes[..1],
         "all" => &probes[..],
         _ => &[],
     };
 
     let mut times = Vec::with_capacity(samples);
+    let mut redraw_times = Vec::with_capacity(samples);
     let mut allocations = 0;
+    let mut redraw_allocations = 0;
 
     for iteration in 0..samples + 5 {
         let before = ALLOCATIONS.load(Ordering::Relaxed);
-        let start = Instant::now();
+        let cpu_started = process_cpu_micros();
+        let started = Instant::now();
 
         // TestAppContext draws invalidated windows when the update flushes.
-        if !cx.update(|cx| change_values(scenario, &probes, cx)) {
+        if !cx.update(|cx| change_values(update_scenario, &probes, cx)) {
             window
-                .update(&mut cx, |host, _, cx| host.change(scenario, count, cx))
+                .update(&mut cx, |host, _, cx| {
+                    host.change(update_scenario, count, cx)
+                })
                 .unwrap();
         }
 
-        let elapsed = start.elapsed().as_secs_f64() * 1e6;
+        let elapsed = elapsed_micros(started, cpu_started);
         let allocated = ALLOCATIONS.load(Ordering::Relaxed) - before;
         let current_renders = window.read_with(&cx, |host, _| host.renders).unwrap();
 
@@ -388,11 +470,40 @@ fn measure(variant: Variant, count: usize, signals: usize, scenario: &str, sampl
             );
         }
 
+        let mut redraw_elapsed = None;
+        let mut redraw_allocated = 0;
+
+        if paired {
+            let before = ALLOCATIONS.load(Ordering::Relaxed);
+            let cpu_started = process_cpu_micros();
+            let started = Instant::now();
+
+            window
+                .update(&mut cx, |host, _, cx| host.change("parent", count, cx))
+                .unwrap();
+
+            redraw_elapsed = Some(elapsed_micros(started, cpu_started));
+            redraw_allocated = ALLOCATIONS.load(Ordering::Relaxed) - before;
+            let current_renders = window.read_with(&cx, |host, _| host.renders).unwrap();
+
+            assert_eq!(
+                current_renders,
+                renders + 1,
+                "expected one draw per parent redraw"
+            );
+            renders = current_renders;
+        }
+
         cx.run_until_parked();
 
         if iteration >= 5 {
             times.push(elapsed);
             allocations += allocated;
+
+            if let Some(elapsed) = redraw_elapsed {
+                redraw_times.push(elapsed);
+                redraw_allocations += redraw_allocated;
+            }
         }
     }
 
@@ -417,14 +528,21 @@ fn measure(variant: Variant, count: usize, signals: usize, scenario: &str, sampl
 
     assert_eq!(runtime_stats, rake::reactive::RuntimeStats::default());
     let (p50, p95) = percentiles(&mut times);
+    let redraw_percentiles = (!redraw_times.is_empty()).then(|| percentiles(&mut redraw_times));
 
     println!(
         "{}",
         json!({
             "renderer": RENDERER, "backend": "TestAppContext", "variant": format!("{variant:?}"), "scenario": scenario,
             "instances": count, "signals": signals, "samples": samples,
+            "time_source": if cfg!(unix) { "process-cpu" } else { "wall" },
             "p50_us": p50, "p95_us": p95,
+            "bulk_p50_us": p50, "bulk_p95_us": p95,
             "allocations_per_sample": allocations as f64 / samples as f64,
+            "bulk_allocations_per_update": allocations as f64 / samples as f64,
+            "redraw_p50_us": redraw_percentiles.map(|values| values.0),
+            "redraw_p95_us": redraw_percentiles.map(|values| values.1),
+            "redraw_allocations_per_update": paired.then_some(redraw_allocations as f64 / samples as f64),
             "live_after_mount_bytes": after_mount, "retained_after_unmount_bytes": retained,
             "initial_handles_disposed": disposed, "runtime_after_unmount": runtime_stats
         })
@@ -507,9 +625,12 @@ fn main() {
             Some("plain") => Variant::Plain,
             Some("plain-cached") => Variant::PlainCached,
             Some("signals") => Variant::Signals,
+            Some("retained") => Variant::Retained,
             Some("cached") => Variant::Cached,
             Some("raw") => Variant::Raw,
-            _ => panic!("a benchmark case requires plain, plain-cached, signals, cached, or raw"),
+            _ => panic!(
+                "a benchmark case requires plain, plain-cached, signals, retained, cached, or raw"
+            ),
         };
 
         let requested = args.get(index + 2).map(String::as_str).unwrap_or("all");
@@ -579,6 +700,7 @@ fn main() {
         Variant::Plain,
         Variant::PlainCached,
         Variant::Signals,
+        Variant::Retained,
         Variant::Cached,
         Variant::Raw,
     ] {
@@ -592,7 +714,10 @@ fn main() {
             measure(variant, 100, signals, "signals", samples);
         }
 
-        if !matches!(variant, Variant::Cached | Variant::PlainCached) {
+        if !matches!(
+            variant,
+            Variant::Cached | Variant::PlainCached | Variant::Retained
+        ) {
             async_work::measure(variant, false, samples);
             async_work::measure(variant, true, samples);
         }
