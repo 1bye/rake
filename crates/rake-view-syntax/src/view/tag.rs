@@ -18,6 +18,7 @@ pub(super) enum Tag {
     Svg,
     Rule,
     Entity,
+    Native,
     Component,
     Inline,
     Unsupported,
@@ -71,6 +72,7 @@ impl Tag {
             "svg" => Self::Svg,
             "hr" => Self::Rule,
             "view" => Self::Entity,
+            "native" => Self::Native,
             "strong" | "em" | "br" => Self::Inline,
             _ => Self::Unsupported,
         }

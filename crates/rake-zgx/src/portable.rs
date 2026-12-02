@@ -314,6 +314,11 @@ pub struct ZgxBackend;
 
 impl Backend for ZgxBackend {
     type View = View;
+    type NativeView = View;
+
+    fn embed_native(native: impl Fn() -> Self::NativeView + 'static) -> Self::View {
+        compose::component(move |_cx| native())
+    }
 
     fn capabilities() -> Capabilities {
         Capabilities::EMPTY

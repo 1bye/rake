@@ -1,30 +1,32 @@
 //! Backend lowering from the shared view tree to zgx compose views.
 
+use super::{Attribute, AttributeValue, Element, ElementKind, MatchArm, Node, View};
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
-use rake_view_syntax::{Attribute, AttributeValue, Element, ElementKind, Node, View};
 use syn::{Expr, Lit, LitStr, Pat, spanned::Spanned};
 
-/// Lowers one parsed view to a zgx compose view expression.
-///
-/// # Errors
-/// Returns a compile error for unsupported zgx constructs or invalid shared syntax.
-pub fn expand(view: &View, rake: &TokenStream) -> syn::Result<TokenStream> {
-    view.validate_recovered()?;
+impl View {
+    /// Lowers one parsed view to a concrete zgx compose view expression.
+    ///
+    /// # Errors
+    /// Returns a compile error for unsupported zgx constructs or invalid shared syntax.
+    pub fn expand_zgx(&self, zgx: &TokenStream) -> syn::Result<TokenStream> {
+        self.validate_recovered()?;
 
-    if view.has_context_prefix() {
-        return Err(syn::Error::new(
-            Span::call_site(),
-            "zgx view! does not support the GPUI `cx =>` reactive-context prefix; clone zgx signals before the macro and use reactive expressions directly",
-        ));
+        if self.has_context_prefix() {
+            return Err(syn::Error::new(
+                Span::call_site(),
+                "zgx view lowering does not support a reactive-context prefix; clone zgx signals before the macro and use reactive expressions directly",
+            ));
+        }
+
+        let root = lower_element(self.root(), zgx)?;
+
+        Ok(quote!({
+            use #zgx::zgx::style::Styled as _;
+            #root
+        }))
     }
-
-    let root = lower_element(view.root(), rake)?;
-
-    Ok(quote!({
-        use #rake::zgx::style::Styled as _;
-        #root
-    }))
 }
 
 fn lower_element(element: &Element, rake: &TokenStream) -> syn::Result<TokenStream> {
@@ -36,6 +38,27 @@ fn lower_element_with_key(
     rake: &TokenStream,
     key_override: Option<&syn::Ident>,
 ) -> syn::Result<TokenStream> {
+    if element.kind() == ElementKind::Native {
+        if !element.attributes.is_empty() {
+            return Err(syn::Error::new(
+                element.tag.span(),
+                "native accepts no attributes; place zgx-specific construction in its expression",
+            ));
+        }
+
+        return match element.children.as_slice() {
+            [Node::Expression(expression)] => Ok(quote!(#expression)),
+            [] => Err(syn::Error::new(
+                element.tag.span(),
+                "native requires one expression evaluating to a zgx view",
+            )),
+            _ => Err(syn::Error::new(
+                element.tag.span(),
+                "native requires exactly one expression child",
+            )),
+        };
+    }
+
     if matches!(element.kind(), ElementKind::Component) {
         return component(element, rake, key_override);
     }
@@ -43,6 +66,7 @@ fn lower_element_with_key(
     let mut view = match element.kind() {
         ElementKind::Container(role) => {
             let base = quote!(#rake::zgx::compose::div());
+
             match role {
                 None => base,
                 Some("Article") => quote!(#base.role(#rake::zgx::semantics::Role::Article)),
@@ -58,12 +82,15 @@ fn lower_element_with_key(
         }
         ElementKind::Paragraph => {
             let text = text_element(element, rake)?;
+
             return attributes(element, text, rake, true, key_override);
         }
         ElementKind::Heading(level) => {
             let mut text = text_element(element, rake)?;
             let level = level as usize;
+
             text.extend(quote!(.heading(#level)));
+
             return attributes(element, text, rake, true, key_override);
         }
         ElementKind::List => {
@@ -73,11 +100,15 @@ fn lower_element_with_key(
             quote!(#rake::zgx::compose::div().role(#rake::zgx::semantics::Role::ListItem))
         }
         ElementKind::Button => quote!(#rake::zgx::compose::button()),
-        ElementKind::Entity | ElementKind::Image | ElementKind::Svg | ElementKind::Rule => {
+        ElementKind::Entity
+        | ElementKind::Native
+        | ElementKind::Image
+        | ElementKind::Svg
+        | ElementKind::Rule => {
             return Err(syn::Error::new(
                 element.tag.span(),
                 format!(
-                    "zgx view! does not support <{}> yet",
+                    "zgx lowering does not support <{}> yet",
                     element.display_name()
                 ),
             ));
@@ -88,7 +119,7 @@ fn lower_element_with_key(
         | ElementKind::Component => {
             return Err(syn::Error::new(
                 element.tag.span(),
-                format!("zgx view! does not support <{}>", element.display_name()),
+                format!("zgx lowering does not support <{}>", element.display_name()),
             ));
         }
     };
@@ -101,6 +132,7 @@ fn lower_element_with_key(
             .iter()
             .map(|child| node(child, rake))
             .collect::<syn::Result<Vec<_>>>()?;
+
         view.extend(quote!(#(.child(#children))*));
     }
 
@@ -118,6 +150,7 @@ fn text_element(element: &Element, rake: &TokenStream) -> syn::Result<TokenStrea
                 if all_static {
                     static_text.push_str(&text.value());
                 }
+
                 dynamic.push(quote!(#text));
             }
             Node::Expression(expression) => {
@@ -128,6 +161,7 @@ fn text_element(element: &Element, rake: &TokenStream) -> syn::Result<TokenStrea
                 if all_static {
                     static_text.push('\n');
                 }
+
                 dynamic.push(quote!("\n"));
             }
             _ => {
@@ -141,9 +175,11 @@ fn text_element(element: &Element, rake: &TokenStream) -> syn::Result<TokenStrea
 
     let text = if all_static {
         let text = LitStr::new(&static_text, element.tag.span());
+
         quote!(#rake::zgx::compose::text(#text))
     } else {
         let placeholders = "{}".repeat(dynamic.len());
+
         quote!(#rake::zgx::compose::text_signal(move || format!(#placeholders, #(#dynamic),*)))
     };
 
@@ -161,17 +197,19 @@ fn attributes(
         if attribute.action().is_some() {
             return Err(syn::Error::new(
                 attribute.span,
-                "zgx view! does not support typed GPUI actions; use on:event and match InputEvent::Action",
+                "zgx lowering does not support typed GPUI actions; use on:event and match InputEvent::Action",
             ));
         }
 
         if attribute.name.starts_with("on:") || is_legacy_event(&attribute.name) {
             let method = event(attribute, rake)?;
+
             view.extend(quote_spanned!(attribute.span=> #method));
             continue;
         }
 
         let value = attribute.expression()?;
+
         let method = match attribute.name.as_str() {
             "id" => key_override.map_or_else(
                 || quote!(.id(format!("{}", #value))),
@@ -211,7 +249,7 @@ fn attributes(
                 return Err(syn::Error::new(
                     attribute.span,
                     format!(
-                        "unsupported zgx view attribute `{}` on <{}>",
+                        "unsupported zgx lowering attribute `{}` on <{}>",
                         attribute.name,
                         element.display_name()
                     ),
@@ -298,7 +336,7 @@ fn conditional(
 
 fn match_node(
     expression: &Expr,
-    arms: &[rake_view_syntax::MatchArm],
+    arms: &[MatchArm],
     rake: &TokenStream,
 ) -> syn::Result<TokenStream> {
     let mut bodies = TokenStream::new();
@@ -313,6 +351,7 @@ fn match_node(
 
         let pattern = &arm.pattern;
         let body = node(one(&arm.children, "match")?, rake)?;
+
         bodies.extend(quote!(#pattern => #body,));
     }
 
@@ -344,6 +383,7 @@ fn keyed(
 
     if children.len() != 1 {
         let span = children.first().map_or_else(|| pattern.span(), node_span);
+
         return Err(syn::Error::new(
             span,
             "zgx keyed for loops require exactly one element child per row",
@@ -363,6 +403,7 @@ fn keyed(
             "zgx keyed for rows require an explicit stable id expression derived from row data",
         ));
     };
+
     let key = id.expression()?;
     let item = &identifier.ident;
     let key_identifier = format_ident!("__rake_zgx_key");
@@ -424,6 +465,7 @@ fn component(
                 "component properties must be Rust field names",
             )
         })?;
+
         name.set_span(attribute.span);
 
         let value = if attribute.name == "id"
@@ -435,6 +477,7 @@ fn component(
                 AttributeValue::Expression(value) => quote!(#value),
                 AttributeValue::Markup(markup) => {
                     let markup = lower_element(markup, rake)?;
+
                     quote!(#markup)
                 }
             }
@@ -449,6 +492,7 @@ fn component(
             .iter()
             .map(|child| node(child, rake))
             .collect::<syn::Result<Vec<_>>>()?;
+
         fields.extend(quote!(children: vec![#(#children),*],));
     }
 
@@ -469,6 +513,7 @@ fn is_legacy_event(name: &str) -> bool {
 fn event(attribute: &Attribute, rake: &TokenStream) -> syn::Result<TokenStream> {
     let value = attribute.expression()?;
     let zero = matches!(value, Expr::Closure(closure) if closure.inputs.is_empty());
+
     let canonical = match attribute.name.as_str() {
         "onclick" => "click",
         "onkeydown" => "key-down",
@@ -577,6 +622,7 @@ fn event(attribute: &Attribute, rake: &TokenStream) -> syn::Result<TokenStream> 
 
 fn class(attribute: &Attribute, rake: &TokenStream) -> syn::Result<TokenStream> {
     let value = attribute.expression()?;
+
     View::validate_class_literal(value)?;
 
     let Expr::Lit(syn::ExprLit {
@@ -586,11 +632,12 @@ fn class(attribute: &Attribute, rake: &TokenStream) -> syn::Result<TokenStream> 
     else {
         return Err(syn::Error::new_spanned(
             value,
-            "zgx view! supports only literal class strings in this phase",
+            "zgx lowering supports only literal class strings in this phase",
         ));
     };
 
     let mut output = TokenStream::new();
+
     for class in classes.value().split_whitespace() {
         if class.contains(':') {
             return Err(syn::Error::new(
@@ -600,6 +647,7 @@ fn class(attribute: &Attribute, rake: &TokenStream) -> syn::Result<TokenStream> 
                 ),
             ));
         }
+
         output.extend(utility(class, classes.span(), rake)?);
     }
 
@@ -620,17 +668,21 @@ fn length(raw: &str) -> Option<LengthValue> {
         if let Some(px) = raw.strip_suffix("px").and_then(number) {
             return Some(LengthValue::Px(px));
         }
+
         if let Some(rem) = raw.strip_suffix("rem").and_then(number) {
             return Some(LengthValue::Px(rem * 16.));
         }
+
         if let Some(percent) = raw.strip_suffix('%').and_then(number) {
             return Some(LengthValue::Percent(percent / 100.));
         }
+
         return None;
     }
 
     if raw.contains('/') {
         let (numerator, denominator) = raw.split_once('/')?;
+
         return Some(LengthValue::Percent(
             numerator.parse::<f32>().ok()? / denominator.parse::<f32>().ok()?,
         ));
@@ -653,8 +705,10 @@ fn length_method(method: &str, length: LengthValue, percent: bool) -> Option<Tok
         (LengthValue::Percent(value), false) if method == "h" => ("h_percent".to_owned(), value),
         (LengthValue::Percent(_), false) => return None,
     };
+
     let method = format_ident!("{method}");
     let value = proc_macro2::Literal::f32_suffixed(value);
+
     Some(quote!(.#method(#value)))
 }
 
@@ -733,6 +787,7 @@ fn utility(class: &str, span: Span, rake: &TokenStream) -> syn::Result<TokenStre
         let raw = weight
             .strip_prefix('[')
             .and_then(|raw| raw.strip_suffix(']'));
+
         let value = if let Some(raw) = raw {
             number(raw)
         } else {
@@ -742,10 +797,13 @@ fn utility(class: &str, span: Span, rake: &TokenStream) -> syn::Result<TokenStre
                 .filter(|n| *n <= 100 && *n % 5 == 0)
                 .map(|n| f32::from(n) / 100.)
         };
+
         if let Some(value) = value.filter(|value| (0.0..=1.0).contains(value)) {
             let value = proc_macro2::Literal::f32_suffixed(value);
+
             return Ok(quote!(.opacity(#value)));
         }
+
         return Err(unsupported());
     }
 
@@ -760,6 +818,7 @@ fn utility(class: &str, span: Span, rake: &TokenStream) -> syn::Result<TokenStre
             .filter(|raw| raw.starts_with('#'))
         {
             let digits = hex.strip_prefix('#').expect("filtered hex prefix");
+
             if digits.bytes().all(|byte| byte.is_ascii_hexdigit())
                 && matches!(digits.len(), 3 | 6 | 8)
             {
@@ -768,10 +827,14 @@ fn utility(class: &str, span: Span, rake: &TokenStream) -> syn::Result<TokenStre
                 } else {
                     digits.to_owned()
                 };
+
                 let value = u32::from_str_radix(&expanded, 16).map_err(|_| unsupported())?;
+
                 let constructor =
                     format_ident!("{}", if digits.len() == 8 { "rgba" } else { "rgb" });
+
                 let method = format_ident!("{method}");
+
                 return Ok(quote!(.#method(#rake::zgx::style::#constructor(#value))));
             }
         }
@@ -783,11 +846,13 @@ fn utility(class: &str, span: Span, rake: &TokenStream) -> syn::Result<TokenStre
         && !font.is_empty()
     {
         let font = font.replace('_', " ");
+
         return Ok(quote!(.font_family(#font)));
     }
 
     let negative = class.starts_with('-');
     let unsigned = class.strip_prefix('-').unwrap_or(class);
+
     let percent_capable = matches!(
         unsigned.split_once('-').map(|(prefix, _)| prefix),
         Some(
@@ -815,15 +880,18 @@ fn utility(class: &str, span: Span, rake: &TokenStream) -> syn::Result<TokenStre
         let Some(raw) = unsigned.strip_prefix(&format!("{prefix}-")) else {
             continue;
         };
+
         let Some(mut value) = length(raw) else {
             return Err(unsupported());
         };
+
         if negative {
             match value {
                 LengthValue::Px(ref mut n) => *n = -*n,
                 LengthValue::Percent(ref mut n) => *n = -*n,
             }
         }
+
         let method = match prefix {
             "min-w" => "min_w",
             "max-w" => "max_w",
@@ -835,19 +903,24 @@ fn utility(class: &str, span: Span, rake: &TokenStream) -> syn::Result<TokenStre
                 let Some(length) = length_method("w", value, false) else {
                     return Err(unsupported());
                 };
+
                 let mut both = length;
+
                 if let Some(height) = length_method("h", value, false) {
                     both.extend(height);
                 }
+
                 return Ok(both);
             }
             "basis" => "flex_basis",
             "text" => "text_size",
             _ => prefix,
         };
+
         let Some(tokens) = length_method(method, value, percent_capable) else {
             return Err(unsupported());
         };
+
         return Ok(tokens);
     }
 
@@ -862,7 +935,8 @@ mod tests {
 
     fn expansion(source: &str) -> String {
         let view: View = syn::parse_str(source).expect("valid view");
-        expand(&view, &quote!(::rake_zgx))
+
+        view.expand_zgx(&quote!(::rake_zgx))
             .expect("lowering succeeds")
             .to_string()
     }
@@ -878,11 +952,13 @@ mod tests {
     #[test]
     fn control_flow_and_keyed_loops_expand_to_retained_regions() {
         let conditional = expansion(r#"<div>if ready { <p>"Ready"</p> }</div>"#);
+
         assert!(conditional.contains("child_when"));
         assert!(conditional.contains("contents"));
 
         let keyed =
             expansion(r#"<div>for row in rows.get() { <div id={row.id}>{row.name}</div> }</div>"#);
+
         assert!(keyed.contains("keyed"));
         assert!(keyed.contains("HashMap"));
         assert!(keyed.contains("clear ()"));
@@ -892,11 +968,19 @@ mod tests {
     #[test]
     fn unsupported_constructs_are_compile_errors() {
         let entity: View = syn::parse_str(r#"<view entity={&state}/>"#).expect("valid view");
-        let error = expand(&entity, &quote!(::rake_zgx)).expect_err("entity unsupported");
+
+        let error = entity
+            .expand_zgx(&quote!(::rake_zgx))
+            .expect_err("entity unsupported");
+
         assert!(error.to_string().contains("does not support <view>"));
 
         let image: View = syn::parse_str(r#"<img src={path} alt="Preview"/>"#).expect("valid view");
-        let error = expand(&image, &quote!(::rake_zgx)).expect_err("image unsupported");
+
+        let error = image
+            .expand_zgx(&quote!(::rake_zgx))
+            .expect_err("image unsupported");
+
         assert!(error.to_string().contains("does not support <img>"));
     }
 }

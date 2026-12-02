@@ -1,5 +1,5 @@
 error: zgx match lowering does not support guards because zgx switches on Clone + PartialEq selector values
- --> tests/ui/view/match_guard.rs:2:48
+ --> tests/ui/view/match_guard.rs:2:51
   |
-2 |     let _ = rake_zgx::view!(<div>match value { x if x > 0 => { <p>"positive"</p> } _ => { <p>"other"</p> } }</div>);
-  |                                                ^
+2 |     let _ = rake::view!(zgx => <div>match value { x if x > 0 => { <p>"positive"</p> } _ => { <p>"other"</p> } }</div>);
+  |                                                   ^

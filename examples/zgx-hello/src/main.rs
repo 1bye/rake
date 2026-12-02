@@ -12,7 +12,7 @@ use rake_core::storage::{MemoryBackend, Store};
 use rake_core::tasks::{TaskError, TaskState};
 use rake_core::{Command, Route, data};
 use rake_zgx::zgx::compose::component;
-use rake_zgx::{App, ZgxMountContext, ZgxRouteMount, view};
+use rake_zgx::{App, ZgxMountContext, ZgxRouteMount};
 
 const APPLICATION_ID: &str = "example.zgx-hello";
 const ENDPOINT: &str = "https://example.com/";
@@ -139,7 +139,7 @@ impl ZgxRouteMount<Destination> for StatusMount {
             let shown = status.clone();
             let fetching = busy.clone();
 
-            view!(
+            rake::view!(zgx =>
                 <div class="p-6 gap-3">
                     {route.get()}
                     "https://example.com/"

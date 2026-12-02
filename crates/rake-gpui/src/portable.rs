@@ -16,13 +16,13 @@ use gpui::{
     AnyElement, App, Context, Div, Entity, IntoElement, Render, Styled, Window, div, prelude::*,
 };
 
-use rake_reactive::{BackendHooks, Cx, LocalBoxFuture, Owner, Runtime, TaskCancellation};
-
-use rake_view_core::portable::{
-    Align, Backend, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Cursor,
-    Direction, Display, ElementKind, EventHandlers, FlexWrap, InspectionMetadata, Justify,
-    KeyEvent, KeyEventKind, Length, Overflow, Setup, Style, StyleProperty, TextAlign,
-    UnsupportedOperation, Visibility, warn_unsupported,
+pub use rake_view_core::portable::{
+    Align, Backend, BackendHooks, ButtonSpec, Capabilities, Capability, ClickEvent, Color,
+    ContainerSpec, Cursor, Cx, Direction, Display, Edges, ElementKind, EventHandlers, FlexWrap,
+    InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, Length, LocalBoxFuture,
+    Memo, Modifiers, Overflow, Owner, Point, PointerButton, Resource, ResourceStatus, Runtime,
+    Setup, Signal, SourceLocation, Style, StyleItem, StyleProperty, TaskCancellation, TextAlign,
+    UnsupportedOperation, UtilityUse, Visibility, warn_unsupported,
 };
 
 pub use rake_view_core::portable;
@@ -231,6 +231,8 @@ pub enum PortableView {
     Keyed(KeyedEvaluate),
     /// A conditional/match region retaining branch owners by selector.
     Conditional(ConditionalEvaluate),
+    /// An explicitly embedded GPUI-native element.
+    Native(Rc<dyn Fn() -> AnyElement>),
 }
 
 /// The GPUI backend type for portable components.
@@ -238,6 +240,11 @@ pub struct GpuiBackend;
 
 impl Backend for GpuiBackend {
     type View = PortableView;
+    type NativeView = AnyElement;
+
+    fn embed_native(native: impl Fn() -> Self::NativeView + 'static) -> Self::View {
+        PortableView::Native(Rc::new(native))
+    }
 
     fn capabilities() -> Capabilities {
         Capabilities::of(&[Capability::Inspection])
@@ -850,6 +857,7 @@ fn render_node(
 
             render_node(&child, ncx, root, _cx)
         }
+        PortableView::Native(native) => native(),
     }
 }
 

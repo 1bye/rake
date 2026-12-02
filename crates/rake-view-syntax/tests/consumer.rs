@@ -17,7 +17,7 @@ fn consumers_can_inspect_the_tree_and_lower_the_same_view() {
         AttributeValue::Expression(_)
     ));
     assert!(matches!(&root.children[0], Node::Text(text) if text.value() == "Save"));
-    let output = view.expand_resilient(&quote::quote!(::renamed)).unwrap();
+    let output = view.expand_unified(&quote::quote!(::renamed)).unwrap();
 
     syn::parse2::<syn::Expr>(output).expect("lowered view remains one Rust expression");
 }

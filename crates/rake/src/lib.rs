@@ -6,6 +6,8 @@ pub use rake_core::*;
 pub use rake_gpui::*;
 #[cfg(not(feature = "gpui"))]
 pub use rake_macros::app;
+#[cfg(not(feature = "gpui"))]
+pub use rake_macros::{component, view};
 
 #[cfg(all(not(feature = "gpui"), not(feature = "devtools")))]
 #[doc(hidden)]

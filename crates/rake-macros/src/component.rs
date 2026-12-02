@@ -54,7 +54,6 @@ pub(super) fn expand(args: TokenStream, mut function: ItemFn) -> syn::Result<Tok
         ));
     }
 
-    #[cfg(feature = "portable")]
     if let Some(param) = portable_backend_param(&function) {
         return expand_portable(function, &param);
     }
@@ -272,7 +271,7 @@ pub(super) fn expand(args: TokenStream, mut function: ItemFn) -> syn::Result<Tok
                     .unwrap_or_else(|| syn::Ident::new("cx", name.span()));
 
                 view.use_reactive_context(&context);
-                tail = syn::parse2(view.expand_resilient(&rake)?)?;
+                tail = syn::parse2(view.expand_unified(&rake)?)?;
             }
         }
 
@@ -521,7 +520,7 @@ impl VisitMut for RenderContext<'_> {
             let context = self.0;
             let markup = &invocation.tokens;
 
-            invocation.tokens = quote!(#context => #markup);
+            invocation.tokens = quote!(gpui #context => #markup);
         }
     }
 
@@ -548,10 +547,9 @@ fn forward_rest(
     view.use_reactive_context(context);
     view.forward_rest(rest)?;
 
-    syn::parse2(view.expand_resilient(rake)?)
+    syn::parse2(view.expand_unified(rake)?)
 }
 
-#[cfg(feature = "portable")]
 fn portable_backend_param(function: &ItemFn) -> Option<syn::Ident> {
     let param = function.sig.generics.type_params().find(|param| {
         param.bounds.iter().any(|bound| {
@@ -583,7 +581,6 @@ fn portable_backend_param(function: &ItemFn) -> Option<syn::Ident> {
     None
 }
 
-#[cfg(feature = "portable")]
 fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<TokenStream> {
     if function.sig.generics.params.len() != 1 {
         return Err(syn::Error::new_spanned(

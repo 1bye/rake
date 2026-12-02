@@ -886,8 +886,8 @@ fn every_style_fix_lowers_to_the_identical_ordered_method_chain() {
         syn::parse_str("<div class=\"p-4 px-2 p-0 flex\"/>").unwrap();
 
     let rake: proc_macro2::TokenStream = "::rake".parse().unwrap();
-    let original = original_view.expand_resilient(&rake).unwrap().to_string();
-    let fixed = fixed_view.expand_resilient(&rake).unwrap().to_string();
+    let original = original_view.expand_unified(&rake).unwrap().to_string();
+    let fixed = fixed_view.expand_unified(&rake).unwrap().to_string();
 
     assert!(original.contains(". map (| s | s . p_4 () . px_2 () . p_0 () . flex ())"));
     assert!(fixed.contains(". p_4 () . px_2 () . p_0 () . flex ()"));

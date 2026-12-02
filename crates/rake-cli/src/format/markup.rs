@@ -74,7 +74,7 @@ fn format_once(source: &str, rustfmt: &mut Rustfmt) -> Result<(String, Vec<Probl
         let root = renderer.render(layout, indent)?;
         let range = renderer.range(layout);
 
-        let before = if view.has_context_prefix() {
+        let before = if view.has_context_prefix() || view.has_explicit_zgx_backend() {
             source[start..range.start].to_owned()
         } else {
             renderer.gap(

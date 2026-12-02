@@ -13,9 +13,17 @@ use self::classes::{class_methods, expression_plan, utility_plan};
 use self::style_plan::StylePlan;
 use self::tag::{Tag, display_name};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BackendSelection {
+    Default,
+    Gpui,
+    Portable,
+    Zgx,
+}
+
 #[derive(Clone)]
 /// Parsed root of one `view!` invocation, retaining the source token spans.
-pub struct View(Element);
+pub struct View(Element, BackendSelection);
 
 pub use layout::{Layout, LayoutKind};
 
@@ -44,6 +52,8 @@ pub enum ElementKind {
     Rule,
     /// A retained backend view entity.
     Entity,
+    /// An explicit backend-native embedded view.
+    Native,
     /// A typed Rust component.
     Component,
     /// An inline text-formatting tag.
@@ -329,6 +339,16 @@ impl View {
         self.0.reactive_context.is_some()
     }
 
+    /// Whether the invocation explicitly selects backend-generic portable construction.
+    pub fn has_explicit_portable_backend(&self) -> bool {
+        self.1 == BackendSelection::Portable
+    }
+
+    /// Whether the invocation explicitly selects concrete zgx construction.
+    pub fn has_explicit_zgx_backend(&self) -> bool {
+        self.1 == BackendSelection::Zgx
+    }
+
     /// Borrows the parsed root without applying compiler recovery or lowering.
     pub fn root(&self) -> &Element {
         &self.0
@@ -498,6 +518,38 @@ impl Diagnostics {
 
 impl Parse for View {
     fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let zgx = if input.peek(Ident) && input.peek2(Token![=>]) {
+            let fork = input.fork();
+            let selector = fork.parse::<Ident>()?;
+
+            if selector == "zgx" {
+                input.parse::<Ident>()?;
+                input.parse::<Token![=>]>()?;
+
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+
+        let backend = if !zgx && input.peek(Ident) && input.peek2(Ident) && input.peek3(Token![=>])
+        {
+            let backend = input.parse::<Ident>()?;
+
+            if backend != "gpui" && backend != "portable" {
+                return Err(syn::Error::new_spanned(
+                    backend,
+                    "explicit view backends are `gpui` for concrete GPUI construction or `portable` for backend-generic construction",
+                ));
+            }
+
+            Some(backend)
+        } else {
+            None
+        };
+
         let context = if input.peek(Ident) && input.peek2(Token![=>]) {
             let context = input.parse::<Ident>()?;
 
@@ -518,7 +570,19 @@ impl Parse for View {
             return Err(input.error("view! requires exactly one root element"));
         }
 
-        Ok(Self(root))
+        let backend = if zgx {
+            BackendSelection::Zgx
+        } else {
+            backend.map_or(BackendSelection::Default, |backend| {
+                if backend == "portable" {
+                    BackendSelection::Portable
+                } else {
+                    BackendSelection::Gpui
+                }
+            })
+        };
+
+        Ok(Self(root, backend))
     }
 }
 
@@ -1198,6 +1262,7 @@ impl Element {
             Tag::Svg => ElementKind::Svg,
             Tag::Rule => ElementKind::Rule,
             Tag::Entity => ElementKind::Entity,
+            Tag::Native => ElementKind::Native,
             Tag::Component => ElementKind::Component,
             Tag::Inline => ElementKind::Inline,
             Tag::Unsupported => ElementKind::Unsupported,
@@ -1385,6 +1450,27 @@ impl Element {
                 |__rake_entity| #rake::__private::view_inspect_component(__rake_entity, #definition,
                 |entity| Some(#rake::gpui::ElementId::View(entity.entity_id())))
             )));
+        }
+
+        if self.resolved == Tag::Native {
+            if !self.attributes.is_empty() {
+                return Err(syn::Error::new(
+                    self.tag.span(),
+                    "native accepts no attributes; place backend-specific construction in its expression",
+                ));
+            }
+
+            return match self.children.as_slice() {
+                [Node::Expression(expression)] => Ok(quote!(#expression)),
+                [] => Err(syn::Error::new(
+                    self.tag.span(),
+                    "native requires one expression evaluating to the backend-native view",
+                )),
+                [_node, ..] => Err(syn::Error::new(
+                    self.tag.span(),
+                    "native requires exactly one expression child",
+                )),
+            };
         }
 
         if self.is_component() {
@@ -2103,6 +2189,7 @@ mod portable;
 mod style_plan;
 mod tag;
 mod text;
+mod zgx;
 
 #[cfg(test)]
 mod tests;

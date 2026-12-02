@@ -11,5 +11,5 @@ description = "GPUI leaf for the portable counter proof"
 workspace = true
 
 [dependencies]
-rake = { workspace = true, features = ["experimental-portable"] }
+rake = { workspace = true }
 portable-counter = { path = "../portable-counter" }

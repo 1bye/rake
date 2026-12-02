@@ -86,21 +86,22 @@ No GPUI behavior or public GPUI API changed.
 
 ## `view!` lowering
 
-Phase 2 adds a zgx lowering without changing the meaning of `rake::view!` for
-GPUI applications. Both macros parse the same `rake-view-syntax` tree. The tree
-exposes backend-neutral element kinds, attributes, control-flow nodes, source
-spans and layout ranges; the existing GPUI lowering remains the only lowering
-used by `rake::view!`. Literal utility syntax is validated by the shared class
-validator, after which each backend lowers the utilities it supports.
+Phase 3 moves the zgx lowering into the unified `rake::view!` compiler. All
+backends parse the same `rake-view-syntax` tree. The tree exposes
+backend-neutral element kinds, attributes, control-flow nodes, source spans
+and layout ranges; literal utility syntax is validated by the shared class
+validator, after which each backend lowering emits the utilities it supports.
 
-Backend selection is lexical, not feature-based: zgx applications call
-`rake_zgx::view!`. That macro is owned by the zgx workspace and expands only to
+Backend selection is explicit source syntax, not feature-based: concrete zgx
+applications write `rake::view!(zgx => ...)`. That invocation expands only to
 `zgx::compose::View` construction. Enabling or depending on `rake-zgx` never
-changes `rake::view!`, and no feature unification can flip a GPUI application
-to zgx output.
+changes an unqualified GPUI `rake::view!`, and no feature unification can flip
+a GPUI application to zgx output. Backend-generic portable components instead
+use `rake::view!(portable cx => ...)` or `#[rake::component]` with a
+`<B: Backend>` parameter.
 
-`rake_zgx::view!` evaluates element construction once when the Rust expression
-runs; zgx mounts and retains the described nodes later. The following inputs
+The concrete zgx lowering evaluates element construction once when the Rust
+expression runs; zgx mounts and retains the described nodes later. The following inputs
 are captured once in authored order: element kinds, literal text, static class
 and `style` transformations, ids and roles, component properties, and event
 handler values. Positions whose zgx API is reactive follow the signals they
@@ -112,8 +113,8 @@ read:
 - keyed list iterators are re-evaluated by the list's zgx effect.
 
 Those reactive closures must own `'static` data, normally by cloning zgx
-signals before the `view!` invocation. zgx does not clone arbitrary application
-values for the macro.
+signals before the invocation. zgx does not clone arbitrary application values for the
+lowering.
 
 Event handlers are retained with the zgx node and are dropped when the node or
 its owning conditional/keyed scope is removed. `on:click` accepts a zero-argument

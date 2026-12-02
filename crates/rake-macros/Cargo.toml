@@ -18,7 +18,6 @@ workspace = true
 view = ["dep:rake-view-syntax"]
 components = ["dep:rake-view-syntax"]
 reactive = ["components", "rake-view-syntax?/reactive"]
-portable = ["components"]
 
 [dependencies]
 proc-macro2 = { version = "1", features = ["span-locations"] }
