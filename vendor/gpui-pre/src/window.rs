@@ -1274,7 +1274,6 @@ pub struct Window {
         SingleSubscriberSet<Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
-    pub(crate) presentation_active: Rc<Cell<bool>>,
     pub(crate) presentation_layers: crate::presentation::PresentationLayers,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
@@ -1718,7 +1717,6 @@ impl Window {
         profiler::journal::record_window_visibility(handle.window_id(), visibility);
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
-        let presentation_active = Rc::new(Cell::new(false));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
 
@@ -1884,7 +1882,6 @@ impl Window {
             let invalidator = invalidator.clone();
             let active = active.clone();
             let needs_present = needs_present.clone();
-            let presentation_active = presentation_active.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
             let mut deferred_force_render = false;
@@ -1949,7 +1946,6 @@ impl Window {
                     || has_next_frame_callbacks
                     || request_frame_options.require_presentation
                     || needs_present.get()
-                    || presentation_active.get()
                     || high_rate_input;
 
                 let should_throttle = !request_frame_options.require_presentation;
@@ -2024,25 +2020,9 @@ impl Window {
                         .log_err();
                 }
 
-                let presenting_motion = presentation_active.get();
-                if presenting_motion {
-                    handle
-                        .update(&mut cx, |_, window, _| {
-                            window.advance_presentation_layers(now);
-                        })
-                        .with_context(|| {
-                            format!(
-                                "advancing presentation layers for window {:?}",
-                                handle.window_id()
-                            )
-                        })
-                        .log_err();
-                }
-
                 let should_draw = invalidator.is_dirty() || force_render;
                 let needs_present = request_frame_options.require_presentation
                     || needs_present.get()
-                    || presenting_motion
                     || high_rate_input;
                 if should_draw {
                     measure("frame duration", || {
@@ -2082,7 +2062,6 @@ impl Window {
                     .update(&mut cx, |_, window, _| {
                         if window.invalidator.is_dirty()
                             || !window.next_frame_callbacks.borrow().is_empty()
-                            || window.presentation_active.get()
                         {
                             window.platform_window.schedule_frame();
                         }
@@ -2100,10 +2079,7 @@ impl Window {
                 // after this frame (the window was re-invalidated mid-draw, or
                 // animations scheduled next-frame callbacks), re-arm the frame
                 // source explicitly.
-                if invalidator.is_dirty()
-                    || !next_frame_callbacks.borrow().is_empty()
-                    || presentation_active.get()
-                {
+                if invalidator.is_dirty() || !next_frame_callbacks.borrow().is_empty() {
                     invalidator.wake_platform();
                 }
                 #[cfg(feature = "profiler")]
@@ -2421,7 +2397,6 @@ impl Window {
             visibility_observers: SingleSubscriberSet::new(),
             hovered,
             needs_present,
-            presentation_active,
             presentation_layers: Default::default(),
             input_rate_tracker,
             #[cfg(feature = "profiler")]

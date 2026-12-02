@@ -2,14 +2,12 @@
 
 use gpui::{
     AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, ContentMask, Context, DevicePixels,
-    ElementId, IntoElement, MonochromeSprite, PresentationTarget, PresentationTransform, Quad,
-    Render, RequestFrameOptions, ScaledPixels, Scene, SpringConfig, Styled, TestAppContext, TileId,
-    TransformationMatrix, VisualTestContext, Window, black, div, point, presentation_layer, px,
-    size,
+    ElementId, IntoElement, MonochromeSprite, PresentationTransform, Quad, Render,
+    RequestFrameOptions, ScaledPixels, Scene, ScenePresentationTransform, Styled, TestAppContext,
+    TileId, TransformationMatrix, VisualTestContext, Window, black, div, point, presentation_layer,
+    px, size,
 };
 use std::{cell::Cell, rc::Rc};
-
-const SPRING: SpringConfig = SpringConfig::new(300.0, 30.0, 1.0);
 
 fn scaled_bounds(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
     Bounds {
@@ -27,15 +25,15 @@ fn quad(bounds: Bounds<ScaledPixels>, mask: Bounds<ScaledPixels>) -> Quad {
     }
 }
 
-fn transform(x: f32, y: f32, opacity: f32) -> PresentationTransform {
-    PresentationTransform {
+fn transform(x: f32, y: f32, opacity: f32) -> ScenePresentationTransform {
+    ScenePresentationTransform {
         offset: point(ScaledPixels(x), ScaledPixels(y)),
         opacity,
     }
 }
 
-fn moved(x: f32, opacity: f32) -> PresentationTarget {
-    PresentationTarget {
+fn moved(x: f32, opacity: f32) -> PresentationTransform {
+    PresentationTransform {
         offset: point(px(x), px(0.0)),
         opacity,
     }
@@ -179,28 +177,11 @@ fn counting_window(cx: &mut TestAppContext) -> (Rc<Cell<usize>>, &mut VisualTest
 }
 
 #[gpui::test]
-fn motion_frames_present_without_rendering_views(cx: &mut TestAppContext) {
-    let (renders, cx) = counting_window(cx);
-    let renders_before = renders.get();
-
-    cx.update(|window, cx| {
-        window.animate_presentation_layer("card", moved(120.0, 0.5), SPRING, cx);
-    });
-
-    for _ in 0..4 {
-        cx.simulate_frame_request(RequestFrameOptions::default());
-    }
-
-    assert_eq!(renders.get(), renders_before);
-    assert!(cx.update(|window, _| window.is_presentation_layer_animating("card")));
-}
-
-#[gpui::test]
 fn presenting_uses_the_composed_scene(cx: &mut TestAppContext) {
     let (renders, cx) = counting_window(cx);
     let renders_before = renders.get();
 
-    cx.update(|window, _| window.set_presentation_layer("card", moved(12.0, 0.5)));
+    cx.update(|window, _| window.set_presentation_transform("card", moved(12.0, 0.5)));
     cx.simulate_frame_request(RequestFrameOptions::default());
 
     cx.update(|window, _| {
@@ -221,73 +202,75 @@ fn presenting_uses_the_composed_scene(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn retargeting_preserves_momentum(cx: &mut TestAppContext) {
-    let (_, cx) = counting_window(cx);
+fn next_frame_updates_present_without_rendering_views(cx: &mut TestAppContext) {
+    let (renders, cx) = counting_window(cx);
+    let renders_before = renders.get();
+    let frames = Rc::new(Cell::new(0));
 
-    cx.update(|window, cx| {
-        window.animate_presentation_layer("card", moved(100.0, 1.0), SPRING, cx);
-        window.advance_presentation_layers_for_test(0.05);
+    fn step(frames: Rc<Cell<usize>>, window: &mut Window) {
+        let frame = frames.get() + 1;
 
-        let before = window.presentation_layer_value("card").offset.x;
+        frames.set(frame);
+        window.set_presentation_transform("card", moved(frame as f32 * 10.0, 1.0));
 
-        window.animate_presentation_layer("card", PresentationTarget::default(), SPRING, cx);
-        window.advance_presentation_layers_for_test(0.001);
+        if frame < 4 {
+            window.on_next_frame(move |window, _| step(frames, window));
+        }
+    }
 
-        assert!(window.presentation_layer_value("card").offset.x > before);
+    let first = frames.clone();
+    cx.update(|window, _| window.on_next_frame(move |window, _| step(first, window)));
+
+    // Inactive test windows are throttled, so request frames the display must present.
+    for _ in 0..6 {
+        cx.simulate_frame_request(RequestFrameOptions {
+            require_presentation: true,
+            ..RequestFrameOptions::default()
+        });
+    }
+
+    assert_eq!(frames.get(), 4);
+    assert_eq!(renders.get(), renders_before);
+    cx.update(|window, _| {
+        assert_eq!(window.presentation_transform("card"), moved(40.0, 1.0));
     });
 }
 
 #[gpui::test]
-fn settled_layers_return_to_the_painted_scene(cx: &mut TestAppContext) {
+fn identity_returns_the_painted_scene(cx: &mut TestAppContext) {
     let (_, cx) = counting_window(cx);
 
-    cx.update(|window, cx| {
-        window.set_presentation_layer("card", moved(40.0, 1.0));
-        window.animate_presentation_layer("card", PresentationTarget::default(), SPRING, cx);
-        window.advance_presentation_layers_for_test(5.0);
+    cx.update(|window, _| window.set_presentation_transform("card", moved(40.0, 0.5)));
+    cx.simulate_frame_request(RequestFrameOptions::default());
+    cx.update(|window, _| {
+        window.set_presentation_transform("card", PresentationTransform::IDENTITY);
+    });
+    cx.simulate_frame_request(RequestFrameOptions::default());
 
-        assert!(!window.is_presentation_layer_animating("card"));
+    cx.update(|window, _| {
         assert_eq!(
-            window.presentation_layer_value("card"),
-            PresentationTarget::default()
+            window.presentation_transform("card"),
+            PresentationTransform::IDENTITY
         );
     });
 }
 
 #[gpui::test]
-fn invalid_targets_and_springs_do_not_animate(cx: &mut TestAppContext) {
+fn invalid_transforms_are_sanitized(cx: &mut TestAppContext) {
     let (_, cx) = counting_window(cx);
-    let invalid_target = PresentationTarget {
-        offset: point(px(f32::NAN), px(4.0)),
-        opacity: 8.0,
-    };
 
-    cx.update(|window, cx| {
-        window.animate_presentation_layer(
+    cx.update(|window, _| {
+        window.set_presentation_transform(
             "card",
-            invalid_target,
-            SpringConfig::new(0.0, 1.0, 1.0),
-            cx,
+            PresentationTransform {
+                offset: point(px(f32::NAN), px(4.0)),
+                opacity: 8.0,
+            },
         );
 
-        assert!(!window.is_presentation_layer_animating("card"));
         assert_eq!(
-            window.presentation_layer_value("card"),
-            PresentationTarget::default()
+            window.presentation_transform("card"),
+            PresentationTransform::IDENTITY
         );
-    });
-}
-
-#[gpui::test]
-fn reduced_motion_jumps_to_the_target(cx: &mut TestAppContext) {
-    let (_, cx) = counting_window(cx);
-    let target = moved(30.0, 1.0);
-
-    cx.update(|window, cx| {
-        cx.set_reduce_motion(true);
-        window.animate_presentation_layer("card", target, SPRING, cx);
-
-        assert!(!window.is_presentation_layer_animating("card"));
-        assert_eq!(window.presentation_layer_value("card"), target);
     });
 }

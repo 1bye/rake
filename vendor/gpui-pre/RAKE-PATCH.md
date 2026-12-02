@@ -5,15 +5,18 @@ Examples and benches are omitted from the vendored copy.
 
 The local changes are:
 
-- `src/presentation.rs`: spring tracks, `presentation_layer`, and the `Window` API.
+- `src/presentation.rs`: the `presentation_layer` element and
+  `Window::{set_presentation_transform, presentation_transform}`.
 - `src/scene.rs`: presentation markers in paint operations and scene composition.
-- `src/window.rs`: frame-loop scheduling and presenting the composed scene.
+- `src/window.rs`: storing the transforms and presenting the composed scene.
 - `src/app/test_context.rs`: a frame-request helper for tests.
 - `tests/presentation.rs`: behavior coverage.
 
-Presentation frames skip render, layout, prepaint and paint. Hit testing stays at the laid-out
-position, and opacity applies per primitive rather than to a flattened group. Surfaces move but do
-not fade.
+Changing a transform presents the last painted scene again and skips render, layout, prepaint and
+paint. GPUI holds no animation state: Rake's `motion` module steps its springs from
+`Window::on_next_frame`, which requests frames without dirtying the window. Offsets snap to whole
+device pixels. Hit testing stays at the laid-out position, and opacity applies per primitive rather
+than to a flattened group. Surfaces move but do not fade.
 
 Run the coverage from this directory with
 `cargo test --features test-support --test presentation`.

@@ -158,7 +158,7 @@ impl Scene {
     pub fn compose_presentation(
         &mut self,
         source: &Scene,
-        transform_for: &dyn Fn(&ElementId) -> PresentationTransform,
+        transform_for: &dyn Fn(&ElementId) -> ScenePresentationTransform,
     ) {
         self.clear();
 
@@ -207,7 +207,7 @@ impl Scene {
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
                 PaintOperation::StartPresentation(id, content_mask) => {
-                    self.push_presentation_layer(id.clone(), content_mask.clone());
+                    self.push_presentation_layer(id.clone(), *content_mask);
                 }
                 PaintOperation::EndPresentation => self.pop_presentation_layer(),
             }
@@ -288,7 +288,7 @@ pub(crate) enum PaintOperation {
 /// The device-space change a presentation layer applies to its painted primitives.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[doc(hidden)]
-pub struct PresentationTransform {
+pub struct ScenePresentationTransform {
     pub offset: Point<ScaledPixels>,
     pub opacity: f32,
 }
@@ -303,7 +303,7 @@ struct PresentedLayer {
 impl PresentedLayer {
     fn new(
         parent: Option<Self>,
-        transform: PresentationTransform,
+        transform: ScenePresentationTransform,
         content_mask: Bounds<ScaledPixels>,
     ) -> Self {
         let parent_offset = parent.map_or_else(Point::default, |parent| parent.offset);

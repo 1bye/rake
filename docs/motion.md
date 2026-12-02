@@ -36,7 +36,7 @@ fn panel() -> impl IntoElement {
     motion::layer("panel", gpui::div().size(gpui::px(120.)))
 }
 
-fn slide_away(window: &mut gpui::Window, cx: &gpui::App) {
+fn slide_away(window: &mut gpui::Window, cx: &mut gpui::App) {
     let target = Target::offset(gpui::px(240.), gpui::px(0.)).with_opacity(0.0);
 
     motion::animate("panel", target, Spring::SMOOTH, window, cx);
@@ -46,6 +46,8 @@ fn slide_away(window: &mut gpui::Window, cx: &gpui::App) {
 Offsets are relative to the laid-out position, and `Target::REST` returns a layer to it. Calling
 `animate` during a running spring retargets it and keeps its velocity. `jump` moves a layer
 immediately. When the application has reduced motion enabled, `animate` behaves like `jump`.
+`value(id, window)` returns what a layer shows now, and `is_animating(id, window, cx)` reports
+whether its spring is still moving.
 
 | Spring | Use |
 | --- | --- |
@@ -61,3 +63,4 @@ immediately. When the application has reduced motion enabled, `animate` behaves 
 - Opacity applies to each painted item, so overlapping children show through each other.
 - Native GPU surfaces move but do not fade.
 - A layer ID must be unique within its window.
+- Inactive windows run at GPUI's throttled frame rate, so motion there is less smooth.
