@@ -1,6 +1,6 @@
 [package]
 name = "rake-view-syntax"
-version = "0.1.0-alpha.4"
+version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -11,7 +11,11 @@ description = "Internal view syntax for matching Rake versions; no external stab
 [lints]
 workspace = true
 
+[features]
+reactive = []
+
 [dependencies]
 proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 syn = { version = "2", features = ["full"] }
+rake-view-values = { version = "=0.1.0-alpha.7", path = "../rake-view-values" }

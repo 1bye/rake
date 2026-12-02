@@ -1,0 +1,5 @@
+error: zgx lowering does not support <view> yet
+ --> tests/ui/view/entity.rs:3:33
+  |
+3 |     let _ = rake::view!(zgx => <view entity={&state}/>);
+  |                                 ^^^^

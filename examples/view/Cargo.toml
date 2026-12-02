@@ -1,6 +1,6 @@
 [package]
 name = "rake-view"
-version.workspace = true
+version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -17,6 +17,9 @@ path = "src/main.rs"
 workspace = true
 
 [features]
+i18n = ["rake/locale"]
+i18n-icu = ["i18n", "rake/locale-icu"]
+kit = ["i18n", "rake/kit"]
 devtools = ["rake/devtools"]
 view-test-support = ["rake/view-test-support"]
 

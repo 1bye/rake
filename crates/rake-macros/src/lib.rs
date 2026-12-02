@@ -8,14 +8,41 @@ use syn::parse::{Parse, ParseStream};
 use syn::{DeriveInput, ItemFn, Token, parenthesized, parse_macro_input};
 
 mod command;
+#[cfg(feature = "components")]
+mod component;
+mod props;
 mod route;
+#[cfg(feature = "components")]
+mod setup_reads;
+
+#[doc = "Generates a type-state builder for a component props struct."]
+#[proc_macro_derive(Props, attributes(prop, event, rest, props))]
+pub fn props(input: TokenStream) -> TokenStream {
+    props::expand(parse_macro_input!(input as DeriveInput))
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
+
+#[doc = "Generates an experimental stateful function component and its typed props."]
+#[cfg(feature = "components")]
+#[proc_macro_attribute]
+pub fn component(args: TokenStream, input: TokenStream) -> TokenStream {
+    let function = parse_macro_input!(input as ItemFn);
+
+    component::expand(args.into(), function)
+        .unwrap_or_else(|error| error.to_compile_error())
+        .into()
+}
 
 #[cfg(feature = "view")]
 use rake_view_syntax as view;
 
-/// Builds a GPUI element tree from HTML-like markup.
+/// Builds a backend element tree from HTML-like markup.
 ///
-/// Exposed as `rake::view!` with Rake's default `gpui` feature. Supports
+/// Exposed as `rake::view!`. Unqualified invocations and `gpui cx =>` select
+/// concrete GPUI construction, `portable cx =>` lowers through the backend
+/// type parameter `B` in scope, and `zgx =>` selects concrete zgx construction.
+/// Supports
 /// unquoted/quoted text, `{expression}` children, `if`/`else`, `for`, and guarded `match`
 /// children with braced arm bodies. Untaken branches are not evaluated.
 /// `class` accepts checked GPUI utilities; `class:utility={bool}` applies one
@@ -54,6 +81,7 @@ use rake_view_syntax as view;
 /// `(payload, constructor)` tuple; drop callbacks need a typed first parameter.
 /// Repeated element roots require explicit, stable `id` attributes.
 /// `<view entity={&self.editor}/>` mounts a retained entity by borrowing its handle.
+/// `<native>{expression}</native>` embeds one explicitly backend-native view factory.
 /// `focus` and `scroll` borrow stored GPUI handles; inline constructors are rejected.
 /// `on:Action` registers a typed GPUI action handler; `key-context` scopes keymaps.
 /// `tab-navigation={true}` enables unconsumed Tab/Shift+Tab navigation.
@@ -89,7 +117,18 @@ use rake_view_syntax as view;
 #[cfg(feature = "view")]
 pub fn view(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as view::View);
-    let expanded = facade().and_then(|rake| input.expand_resilient(&rake));
+
+    let expanded = facade().and_then(|rake| {
+        if input.has_explicit_portable_backend() {
+            let backend = syn::Ident::new("B", proc_macro2::Span::call_site());
+
+            input.expand_portable(&rake, &backend)
+        } else if input.has_explicit_zgx_backend() {
+            zgx_facade().and_then(|zgx| input.expand_zgx(&zgx))
+        } else {
+            input.expand_unified(&rake)
+        }
+    });
 
     expanded
         .unwrap_or_else(|error| error.to_compile_error())
@@ -114,11 +153,46 @@ pub fn command(input: TokenStream) -> TokenStream {
         .into()
 }
 
-fn facade() -> syn::Result<Tokens> {
-    match crate_name("rake-app").or_else(|_| crate_name("rak")) {
-        // Without a dependency rename, Cargo uses the facade library target name.
-        Ok(FoundCrate::Itself) => Ok(quote!(::rake)),
+#[cfg(feature = "view")]
+fn zgx_facade() -> syn::Result<Tokens> {
+    match crate_name("rake-zgx") {
+        Ok(FoundCrate::Itself) => Ok(quote!(crate)),
         Ok(FoundCrate::Name(name)) => {
+            let name = format_ident!("{name}");
+
+            Ok(quote!(::#name))
+        }
+        Err(error) => Err(syn::Error::new(
+            proc_macro2::Span::call_site(),
+            format!("a rake-zgx dependency is required for zgx view lowering: {error}"),
+        )),
+    }
+}
+
+fn facade() -> syn::Result<Tokens> {
+    let (package, found) = [
+        "rake-app",
+        "rak",
+        "rake-gpui",
+        "rake-core",
+        "rake-view-core",
+    ]
+    .into_iter()
+    .find_map(|package| crate_name(package).ok().map(|found| (package, found)))
+    .ok_or_else(|| {
+        syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "a rake-app, rake-gpui, rake-view-core or rake-core dependency is required",
+        )
+    })?;
+
+    match (package, found) {
+        // Without a dependency rename, Cargo uses the facade library target name.
+        ("rake-core", FoundCrate::Itself) => Ok(quote!(::rake_core)),
+        ("rake-view-core", FoundCrate::Itself) => Ok(quote!(::rake_view_core)),
+        ("rake-gpui", FoundCrate::Itself) => Ok(quote!(::rake_gpui)),
+        (_, FoundCrate::Itself) => Ok(quote!(::rake)),
+        (_, FoundCrate::Name(name)) => {
             let name = match name.as_str() {
                 "rake_app" | "rak" => "rake",
                 _ => &name,
@@ -128,7 +202,6 @@ fn facade() -> syn::Result<Tokens> {
 
             Ok(quote!(::#name))
         }
-        Err(error) => Err(syn::Error::new(proc_macro2::Span::call_site(), error)),
     }
 }
 

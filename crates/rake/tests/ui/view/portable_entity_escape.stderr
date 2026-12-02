@@ -1,0 +1,5 @@
+error: Entity elements are outside the portable vocabulary; use the per-node native embed escape hatch (the `<native>` element in a concrete backend context)
+ --> tests/ui/view/portable_entity_escape.rs:7:10
+  |
+7 |         <view entity={&state}/>
+  |          ^^^^

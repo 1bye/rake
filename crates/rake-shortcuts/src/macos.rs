@@ -136,7 +136,7 @@ pub(super) async fn register(
 
     static NEXT: AtomicU32 = AtomicU32::new(1);
     let id = NEXT
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |id| id.checked_add(1))
         .map_err(|_| Error::Native("shortcut IDs exhausted".into()))?;
 
     let mut delivery = Box::new(Delivery {

@@ -17,7 +17,7 @@ fn consumers_can_inspect_the_tree_and_lower_the_same_view() {
         AttributeValue::Expression(_)
     ));
     assert!(matches!(&root.children[0], Node::Text(text) if text.value() == "Save"));
-    let output = view.expand_resilient(&quote::quote!(::renamed)).unwrap();
+    let output = view.expand_unified(&quote::quote!(::renamed)).unwrap();
 
     syn::parse2::<syn::Expr>(output).expect("lowered view remains one Rust expression");
 }
@@ -42,4 +42,12 @@ fn source_layout_retains_delimiters_and_rejects_recovered_syntax_errors() {
     let recovered: View = syn::parse_str("<div id=123/>").unwrap();
 
     assert!(recovered.layout().is_err());
+}
+
+#[test]
+fn recovered_validation_includes_markup_valued_properties() {
+    let view: View = syn::parse_str(r#"<Card header={<div id="a" id="b"/>}/>"#).unwrap();
+    let error = view.validate_recovered().expect_err("duplicate nested id");
+
+    assert!(error.to_string().contains("duplicate attribute `id`"));
 }

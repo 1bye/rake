@@ -655,6 +655,10 @@ impl Dom {
 
         if let Some(view) = &element.view {
             result.push(json!({"name":"rakeStyleSources","value":{"type":"string","value":serde_json::to_string_pretty(&view.style_sources).unwrap_or_default()},"configurable":false,"enumerable":true}));
+
+            if !view.signals.is_empty() {
+                result.push(json!({"name":"rakeSignals","value":{"type":"string","value":serde_json::to_string_pretty(&view.signals).unwrap_or_default()},"configurable":false,"enumerable":true}));
+            }
         }
 
         if let Some(a11y) = &element.accessibility {
@@ -1475,6 +1479,7 @@ mod tests {
                 label: Some("Save".into()),
                 name: None,
                 name_source: None,
+                message_key: Some("save".into()),
                 states: Default::default(),
                 description: None,
                 disabled: false,
@@ -1508,6 +1513,7 @@ mod tests {
 
         assert_eq!(node["role"]["value"], "button");
         assert_eq!(node["name"]["value"], "Save");
+        assert_eq!(node["messageKey"], "save");
         assert_eq!(node["ignored"], false);
         let root = dom
             .accessibility("Accessibility.getRootAXNode", &json!({}))
@@ -2066,6 +2072,43 @@ mod tests {
             dom.source(&json!({"nodeId":id,"target":{"kind":"boundary","file":"/secret.rs"}}))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn function_component_signals_are_available_as_cdp_properties() {
+        let mut snapshot = capture("signals");
+
+        snapshot.elements[0].view = Some(
+            serde_json::from_value(json!({
+                "tag": "Counter", "style_sources": [],
+                "signals": [{"name": "count", "kind": "signal", "value_type": "i32", "value": 7}]
+            }))
+            .unwrap(),
+        );
+        let mut dom = Dom::default();
+
+        dom.update(snapshot).unwrap();
+        let document = dom.document(&json!({"depth": -1})).unwrap();
+
+        let object = dom
+            .resolve_node(&json!({"nodeId": document["children"][0]["nodeId"]}))
+            .unwrap();
+
+        let properties = dom
+            .node_properties(object["object"]["objectId"].as_str().unwrap())
+            .unwrap();
+
+        let property = properties["result"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|property| property["name"] == "rakeSignals")
+            .unwrap();
+
+        let signals: Value =
+            serde_json::from_str(property["value"]["value"].as_str().unwrap()).unwrap();
+
+        assert_eq!(signals[0]["value"], 7);
     }
 
     #[test]

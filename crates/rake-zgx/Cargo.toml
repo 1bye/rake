@@ -1,0 +1,28 @@
+[package]
+name = "rake-zgx"
+version = "0.1.0-alpha.7"
+edition = "2024"
+rust-version = "1.98"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/1bye/rake"
+publish = false
+description = "Experimental zgx desktop backend for the Rake application framework"
+readme = "README.md"
+
+[dependencies]
+rake-core = { version = "=0.1.0-alpha.7", path = "../rake-core" }
+rake-reactive = { version = "=0.1.0-alpha.7", path = "../rake-reactive" }
+rake-view-core = { version = "=0.1.0-alpha.7", path = "../rake-view" }
+zgx = "=0.1.3"
+zgx-desktop = "=0.1.3"
+futures = "0.3"
+event-listener = "5.4"
+thiserror = "2"
+tracing = "0.1"
+
+[workspace]
+members = ["../../examples/zgx-hello", "../../examples/portable-counter-zgx"]
+
+[dev-dependencies]
+rake-app = { version = "=0.1.0-alpha.7", path = "../rake", default-features = false }
+trybuild = "1"

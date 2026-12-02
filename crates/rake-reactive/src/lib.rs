@@ -1,0 +1,1561 @@
+//! Renderer-neutral reactive ownership and dependency semantics.
+//!
+//! The crate is intentionally independent of GPUI, zgx, a windowing system, and
+//! a particular async executor. Backends install [`BackendHooks`] for flushing
+//! and local task submission; tests can drive [`Runtime::flush`] manually.
+
+use std::any::{Any, TypeId};
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeSet, HashMap};
+use std::error::Error;
+use std::future::Future;
+use std::hash::Hash;
+use std::marker::PhantomData;
+use std::pin::Pin;
+use std::rc::Rc;
+
+/// A local future submitted to a backend executor.
+pub type LocalBoxFuture = Pin<Box<dyn Future<Output = ()> + 'static>>;
+
+/// Cancellation ownership for a backend task.
+///
+/// Dropping the value must cancel or detach ownership according to the backend's
+/// contract. zgx and GPUI both use cancel-on-drop task tokens for the subset
+/// needed here.
+pub trait TaskCancellation {}
+
+impl TaskCancellation for () {}
+
+/// Backend-provided scheduling and task primitives.
+pub trait BackendHooks {
+    /// Requests one reactive flush. Repeated requests may be coalesced.
+    fn schedule_flush(&self);
+
+    /// Submits local work and returns its cancellation ownership.
+    fn spawn_local(&self, future: LocalBoxFuture) -> Box<dyn TaskCancellation>;
+}
+
+struct NoHooks;
+
+impl BackendHooks for NoHooks {
+    fn schedule_flush(&self) {}
+
+    fn spawn_local(&self, _future: LocalBoxFuture) -> Box<dyn TaskCancellation> {
+        Box::new(())
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct NodeKey {
+    runtime: u64,
+    slot: u32,
+    generation: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+struct OwnerKey {
+    runtime: u64,
+    slot: u32,
+    generation: u32,
+}
+
+struct NodeSlot {
+    generation: u32,
+    type_id: TypeId,
+    value: Option<Box<dyn Any>>,
+    observers: Vec<u64>,
+}
+
+struct OwnerSlot {
+    generation: u32,
+    parent: Option<OwnerKey>,
+    children: Vec<OwnerKey>,
+    nodes: Vec<NodeKey>,
+    observers: Vec<u64>,
+    tasks: Vec<Box<dyn TaskCancellation>>,
+    cleanups: Vec<Box<dyn FnOnce()>>,
+    context: HashMap<TypeId, Rc<dyn Any>>,
+    active: bool,
+}
+
+type ObserverCallback = Rc<RefCell<dyn FnMut(&mut Runtime) -> Vec<NodeKey>>>;
+
+struct ObserverRecord {
+    owner: OwnerKey,
+    callback: ObserverCallback,
+    dependencies: RefCell<Vec<NodeKey>>,
+    active: Cell<bool>,
+    dirty: Cell<bool>,
+}
+
+type CleanupStack = Vec<Box<dyn FnOnce()>>;
+
+struct RuntimeInner {
+    identity: u64,
+    nodes: RefCell<Vec<Option<NodeSlot>>>,
+    owners: RefCell<Vec<Option<OwnerSlot>>>,
+    observers: RefCell<HashMap<u64, Rc<ObserverRecord>>>,
+    next_observer: Cell<u64>,
+    dirty: RefCell<BTreeSet<u64>>,
+    tracking: RefCell<Vec<Vec<NodeKey>>>,
+    cleanups: RefCell<Vec<CleanupStack>>,
+    flushing: Cell<bool>,
+    batch_depth: Cell<usize>,
+    hooks: Rc<dyn BackendHooks>,
+}
+
+fn next_identity() -> u64 {
+    thread_local! {
+        static NEXT: Cell<u64> = const { Cell::new(1) };
+    }
+
+    NEXT.with(|next| {
+        let identity = next.get();
+
+        next.set(identity.wrapping_add(1).max(1));
+
+        identity
+    })
+}
+
+/// A single-threaded reactive runtime.
+///
+/// The runtime is deliberately `!Send` and `!Sync`. Backend executors supply
+/// their local thread affinity through [`BackendHooks`].
+pub struct Runtime {
+    inner: Rc<RuntimeInner>,
+}
+
+impl Clone for Runtime {
+    fn clone(&self) -> Self {
+        Self {
+            inner: Rc::clone(&self.inner),
+        }
+    }
+}
+
+impl Default for Runtime {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Runtime {
+    /// Creates a runtime with no asynchronous or scheduling backend.
+    /// Signal writes mark observers dirty; call [`Runtime::flush`] explicitly.
+    pub fn new() -> Self {
+        Self::with_hooks(NoHooks)
+    }
+
+    /// Creates a runtime using backend scheduling and task primitives.
+    pub fn with_hooks(hooks: impl BackendHooks + 'static) -> Self {
+        let identity = next_identity();
+
+        let runtime = Self {
+            inner: Rc::new(RuntimeInner {
+                identity,
+                nodes: RefCell::new(Vec::new()),
+                owners: RefCell::new(Vec::new()),
+                observers: RefCell::new(HashMap::new()),
+                next_observer: Cell::new(1),
+                dirty: RefCell::new(BTreeSet::new()),
+                tracking: RefCell::new(Vec::new()),
+                cleanups: RefCell::new(Vec::new()),
+                flushing: Cell::new(false),
+                batch_depth: Cell::new(0),
+                hooks: Rc::new(hooks),
+            }),
+        };
+
+        runtime.inner.owners.borrow_mut().push(Some(OwnerSlot {
+            generation: 0,
+            parent: None,
+            children: Vec::new(),
+            nodes: Vec::new(),
+            observers: Vec::new(),
+            tasks: Vec::new(),
+            cleanups: Vec::new(),
+            context: HashMap::new(),
+            active: true,
+        }));
+
+        runtime
+    }
+
+    /// Returns the application-root owner.
+    pub fn root_owner(&self) -> Owner {
+        Owner {
+            key: OwnerKey {
+                runtime: self.inner.identity,
+                slot: 0,
+                generation: 0,
+            },
+            not_send: PhantomData,
+        }
+    }
+
+    /// Returns a context rooted at the application owner.
+    pub fn root_cx(&self) -> Cx {
+        Cx {
+            runtime: self.clone(),
+            owner: self.root_owner(),
+        }
+    }
+
+    /// Defers observer notification until the outermost batch completes.
+    pub fn batch<R>(&self, run: impl FnOnce() -> R) -> R {
+        self.inner.batch_depth.set(self.inner.batch_depth.get() + 1);
+
+        struct Guard<'a>(&'a Runtime);
+
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                let inner = &self.0.inner;
+
+                inner.batch_depth.set(inner.batch_depth.get() - 1);
+
+                if inner.batch_depth.get() == 0 {
+                    inner.hooks.schedule_flush();
+                }
+            }
+        }
+
+        let _guard = Guard(self);
+
+        run()
+    }
+
+    /// Runs dirty memos, resource inputs, and effects in creation order until
+    /// the runtime is clean. Writes made by observers join the same flush.
+    pub fn flush(&self) {
+        if self.inner.batch_depth.get() != 0 || self.inner.flushing.replace(true) {
+            return;
+        }
+
+        struct Guard<'a>(&'a RuntimeInner);
+
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) {
+                self.0.tracking.borrow_mut().clear();
+                self.0.cleanups.borrow_mut().clear();
+                self.0.flushing.set(false);
+            }
+        }
+
+        let _guard = Guard(&self.inner);
+
+        loop {
+            let id = {
+                let mut dirty = self.inner.dirty.borrow_mut();
+
+                dirty.pop_first()
+            };
+
+            let Some(id) = id else {
+                break;
+            };
+
+            let Some(record) = self.inner.observers.borrow().get(&id).cloned() else {
+                continue;
+            };
+
+            if !record.active.get() || !record.dirty.replace(false) {
+                continue;
+            }
+
+            let dependencies = (record.callback.borrow_mut())(&mut self.clone());
+
+            let active = record.active.get()
+                && self.owner_alive(record.owner)
+                && self
+                    .inner
+                    .observers
+                    .borrow()
+                    .get(&id)
+                    .is_some_and(|current| Rc::ptr_eq(current, &record));
+
+            if active {
+                self.replace_dependencies(id, &record, dependencies);
+            }
+        }
+    }
+
+    fn owner_alive(&self, owner: OwnerKey) -> bool {
+        owner.runtime == self.inner.identity
+            && self
+                .inner
+                .owners
+                .borrow()
+                .get(owner.slot as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|slot| slot.active && slot.generation == owner.generation)
+    }
+
+    fn owner_slot_mut<R>(
+        &self,
+        owner: OwnerKey,
+        update: impl FnOnce(&mut OwnerSlot) -> R,
+    ) -> Option<R> {
+        if owner.runtime != self.inner.identity {
+            return None;
+        }
+
+        self.inner
+            .owners
+            .borrow_mut()
+            .get_mut(owner.slot as usize)
+            .and_then(Option::as_mut)
+            .filter(|slot| slot.active && slot.generation == owner.generation)
+            .map(update)
+    }
+
+    fn create_owner(&self, parent: OwnerKey) -> Owner {
+        let key = {
+            let mut owners = self.inner.owners.borrow_mut();
+            let slot = owners.len() as u32;
+
+            owners.push(Some(OwnerSlot {
+                generation: 0,
+                parent: Some(parent),
+                children: Vec::new(),
+                nodes: Vec::new(),
+                observers: Vec::new(),
+                tasks: Vec::new(),
+                cleanups: Vec::new(),
+                context: HashMap::new(),
+                active: true,
+            }));
+
+            OwnerKey {
+                runtime: self.inner.identity,
+                slot,
+                generation: 0,
+            }
+        };
+
+        let _ = self.owner_slot_mut(parent, |parent| parent.children.push(key));
+
+        Owner {
+            key,
+            not_send: PhantomData,
+        }
+    }
+
+    /// Disposes an owner subtree. Handles into it become inert for writes and
+    /// diagnose reads; tasks are cancelled and cleanups run exactly once.
+    pub fn dispose_owner(&self, owner: Owner) {
+        let (children, nodes, observers, tasks, cleanups) = {
+            let mut owners = self.inner.owners.borrow_mut();
+            let key = owner.key;
+
+            let Some(slot) = owners
+                .get_mut(key.slot as usize)
+                .and_then(Option::as_mut)
+                .filter(|slot| slot.active && slot.generation == key.generation)
+            else {
+                return;
+            };
+
+            slot.active = false;
+            slot.generation = slot.generation.wrapping_add(1);
+
+            (
+                std::mem::take(&mut slot.children),
+                std::mem::take(&mut slot.nodes),
+                std::mem::take(&mut slot.observers),
+                std::mem::take(&mut slot.tasks),
+                std::mem::take(&mut slot.cleanups),
+            )
+        };
+
+        drop(tasks);
+
+        for cleanup in cleanups.into_iter().rev() {
+            cleanup();
+        }
+
+        for observer in observers {
+            self.remove_observer(observer);
+        }
+
+        for node in nodes {
+            self.dispose_node(node);
+        }
+
+        for child in children {
+            self.dispose_owner(Owner {
+                key: child,
+                not_send: PhantomData,
+            });
+        }
+    }
+
+    fn dispose_node(&self, key: NodeKey) {
+        if key.runtime != self.inner.identity {
+            return;
+        }
+
+        if let Some(slot) = self
+            .inner
+            .nodes
+            .borrow_mut()
+            .get_mut(key.slot as usize)
+            .and_then(Option::as_mut)
+            .filter(|slot| slot.generation == key.generation)
+        {
+            slot.value = None;
+            slot.observers.clear();
+            slot.generation = slot.generation.wrapping_add(1);
+        }
+    }
+
+    fn insert_node<T: 'static>(&self, owner: OwnerKey, value: T) -> Option<NodeKey> {
+        if !self.owner_alive(owner) {
+            return None;
+        }
+
+        let key = {
+            let mut nodes = self.inner.nodes.borrow_mut();
+            let slot = nodes.len() as u32;
+
+            nodes.push(Some(NodeSlot {
+                generation: 0,
+                type_id: TypeId::of::<T>(),
+                value: Some(Box::new(value)),
+                observers: Vec::new(),
+            }));
+
+            NodeKey {
+                runtime: self.inner.identity,
+                slot,
+                generation: 0,
+            }
+        };
+
+        let _ = self.owner_slot_mut(owner, |owner| owner.nodes.push(key));
+
+        Some(key)
+    }
+
+    fn node_alive(&self, key: NodeKey, type_id: TypeId) -> bool {
+        key.runtime == self.inner.identity
+            && self
+                .inner
+                .nodes
+                .borrow()
+                .get(key.slot as usize)
+                .and_then(Option::as_ref)
+                .is_some_and(|slot| {
+                    slot.generation == key.generation
+                        && slot.type_id == type_id
+                        && slot.value.is_some()
+                })
+    }
+
+    fn record(&self, key: NodeKey) {
+        if let Some(dependencies) = self.inner.tracking.borrow_mut().last_mut()
+            && !dependencies.contains(&key)
+        {
+            dependencies.push(key);
+        }
+    }
+
+    fn read_node<T: 'static, R>(&self, key: NodeKey, read: impl FnOnce(&T) -> R) -> R {
+        assert!(
+            self.node_alive(key, TypeId::of::<T>()),
+            "reactive value of type {} has been disposed or belongs to another runtime",
+            std::any::type_name::<T>()
+        );
+        self.record(key);
+
+        let nodes = self.inner.nodes.borrow();
+
+        let value = nodes[key.slot as usize]
+            .as_ref()
+            .and_then(|slot| slot.value.as_ref())
+            .expect("liveness was checked immediately before reading")
+            .downcast_ref::<T>()
+            .expect("generational reactive key type mismatch");
+
+        read(value)
+    }
+
+    fn write_node<T: 'static, R>(
+        &self,
+        key: NodeKey,
+        notify: bool,
+        write: impl FnOnce(&mut T) -> R,
+    ) -> Option<R> {
+        if !self.node_alive(key, TypeId::of::<T>()) {
+            return None;
+        }
+
+        let result = {
+            let mut nodes = self.inner.nodes.borrow_mut();
+            let slot = nodes[key.slot as usize].as_mut()?;
+
+            let value = slot
+                .value
+                .as_mut()
+                .and_then(|value| value.downcast_mut::<T>())?;
+
+            Some(write(value))
+        }?;
+
+        if notify {
+            self.notify_node(key);
+        }
+
+        Some(result)
+    }
+
+    fn notify_node(&self, key: NodeKey) {
+        let observers = {
+            let nodes = self.inner.nodes.borrow();
+
+            let Some(slot) = nodes.get(key.slot as usize).and_then(Option::as_ref) else {
+                return;
+            };
+
+            slot.observers.clone()
+        };
+
+        let mut marked = false;
+
+        for observer in observers {
+            let valid = self
+                .inner
+                .observers
+                .borrow()
+                .get(&observer)
+                .is_some_and(|record| {
+                    let valid = record.active.get()
+                        && record.dependencies.borrow().contains(&key)
+                        && self.owner_alive(record.owner);
+
+                    if valid && !record.dirty.replace(true) {
+                        self.inner.dirty.borrow_mut().insert(observer);
+                    }
+
+                    valid
+                });
+
+            marked |= valid;
+        }
+
+        if marked && self.inner.batch_depth.get() == 0 && !self.inner.flushing.get() {
+            self.inner.hooks.schedule_flush();
+        }
+    }
+
+    fn collect<R>(&self, run: impl FnOnce(&mut Cx) -> R, cx: &mut Cx) -> (R, Vec<NodeKey>) {
+        self.inner.tracking.borrow_mut().push(Vec::new());
+        let value = run(cx);
+        let dependencies = self.inner.tracking.borrow_mut().pop().unwrap_or_default();
+
+        (value, dependencies)
+    }
+
+    fn register_observer(
+        &self,
+        owner: OwnerKey,
+        callback: ObserverCallback,
+        dependencies: Vec<NodeKey>,
+        dirty: bool,
+    ) -> Option<u64> {
+        if !self.owner_alive(owner) {
+            return None;
+        }
+
+        let id = self.inner.next_observer.get();
+
+        self.inner.next_observer.set(id.wrapping_add(1).max(1));
+        let record = Rc::new(ObserverRecord {
+            owner,
+            callback,
+            dependencies: RefCell::new(Vec::new()),
+            active: Cell::new(true),
+            dirty: Cell::new(dirty),
+        });
+
+        self.inner.observers.borrow_mut().insert(id, record.clone());
+        self.replace_dependencies(id, &record, dependencies);
+        let _ = self.owner_slot_mut(owner, |owner| owner.observers.push(id));
+
+        if dirty {
+            self.inner.dirty.borrow_mut().insert(id);
+            self.inner.hooks.schedule_flush();
+        }
+
+        Some(id)
+    }
+
+    fn replace_dependencies(
+        &self,
+        observer: u64,
+        record: &Rc<ObserverRecord>,
+        mut dependencies: Vec<NodeKey>,
+    ) {
+        dependencies.dedup();
+        dependencies.sort_unstable();
+        dependencies.dedup();
+        let old = std::mem::replace(&mut *record.dependencies.borrow_mut(), dependencies.clone());
+
+        for key in old.iter().filter(|key| !dependencies.contains(key)) {
+            if let Some(slot) = self
+                .inner
+                .nodes
+                .borrow_mut()
+                .get_mut(key.slot as usize)
+                .and_then(Option::as_mut)
+            {
+                slot.observers.retain(|candidate| *candidate != observer);
+            }
+        }
+
+        for key in dependencies
+            .iter()
+            .filter(|key| !old.contains(key) && key.runtime == self.inner.identity)
+        {
+            if let Some(slot) = self
+                .inner
+                .nodes
+                .borrow_mut()
+                .get_mut(key.slot as usize)
+                .and_then(Option::as_mut)
+                && !slot.observers.contains(&observer)
+            {
+                slot.observers.push(observer);
+            }
+        }
+    }
+
+    fn remove_observer(&self, id: u64) {
+        let Some(record) = self.inner.observers.borrow_mut().remove(&id) else {
+            return;
+        };
+
+        record.active.set(false);
+        record.dirty.set(false);
+        self.inner.dirty.borrow_mut().remove(&id);
+
+        for key in record.dependencies.borrow().iter() {
+            if let Some(slot) = self
+                .inner
+                .nodes
+                .borrow_mut()
+                .get_mut(key.slot as usize)
+                .and_then(Option::as_mut)
+            {
+                slot.observers.retain(|candidate| *candidate != id);
+            }
+        }
+    }
+
+    fn spawn_task(&self, future: LocalBoxFuture) -> Box<dyn TaskCancellation> {
+        self.inner.hooks.spawn_local(future)
+    }
+}
+
+/// A copyable owner handle in one reactive runtime.
+pub struct Owner {
+    key: OwnerKey,
+    not_send: PhantomData<Rc<()>>,
+}
+
+impl Copy for Owner {}
+
+impl Clone for Owner {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl Owner {
+    /// Whether this owner has not been disposed in `cx`'s runtime.
+    pub fn is_alive(self, cx: &Cx) -> bool {
+        cx.runtime.owner_alive(self.key)
+    }
+
+    /// Disposes this owner and its descendants.
+    pub fn dispose(self, cx: &Cx) {
+        cx.runtime.dispose_owner(self);
+    }
+}
+
+/// Owner-scoped reactive operations.
+pub struct Cx {
+    runtime: Runtime,
+    owner: Owner,
+}
+
+impl Clone for Cx {
+    fn clone(&self) -> Self {
+        Self {
+            runtime: self.runtime.clone(),
+            owner: self.owner,
+        }
+    }
+}
+
+impl Cx {
+    /// Creates a context from explicit parts.
+    pub fn new(runtime: Runtime, owner: Owner) -> Self {
+        Self { runtime, owner }
+    }
+
+    /// Returns the runtime backing this context.
+    pub fn runtime(&self) -> Runtime {
+        self.runtime.clone()
+    }
+
+    /// Returns this context's owner.
+    pub fn owner(&self) -> Owner {
+        self.owner
+    }
+
+    /// Creates a child owner context.
+    pub fn child(&self) -> Self {
+        Self {
+            runtime: self.runtime.clone(),
+            owner: self.runtime.create_owner(self.owner.key),
+        }
+    }
+
+    /// Creates a signal disposed with this owner.
+    pub fn signal<T: 'static>(&mut self, value: T) -> Signal<T> {
+        let key = self
+            .runtime
+            .insert_node(self.owner.key, value)
+            .expect("cannot create a signal on a disposed owner");
+
+        Signal {
+            key,
+            value: PhantomData,
+            not_send: PhantomData,
+        }
+    }
+
+    /// Creates an equality-checked derived value.
+    pub fn memo<T, F>(&mut self, compute: F) -> Memo<T>
+    where
+        T: PartialEq + 'static,
+        F: FnMut(&mut Cx) -> T + 'static,
+    {
+        self.memo_impl(compute, true)
+    }
+
+    /// Creates a derived value whose observers are notified even when equal.
+    pub fn memo_unchecked<T, F>(&mut self, compute: F) -> Memo<T>
+    where
+        T: PartialEq + 'static,
+        F: FnMut(&mut Cx) -> T + 'static,
+    {
+        self.memo_impl(compute, false)
+    }
+
+    fn memo_impl<T, F>(&mut self, mut compute: F, suppress_equal: bool) -> Memo<T>
+    where
+        T: PartialEq + 'static,
+        F: FnMut(&mut Cx) -> T + 'static,
+    {
+        let mut cx = self.clone();
+        let (initial, dependencies) = self.runtime.collect(|cx| compute(cx), &mut cx);
+        let output = self.signal(initial);
+        let owner = self.owner.key;
+        let observer_cx = self.clone();
+
+        let callback = Rc::new(RefCell::new(move |runtime: &mut Runtime| {
+            let _ = runtime;
+
+            let (value, dependencies) = observer_cx
+                .runtime
+                .collect(|cx| compute(cx), &mut observer_cx.clone());
+
+            let _ = output.update_internal(&observer_cx, value, suppress_equal);
+
+            dependencies
+        }));
+
+        self.runtime
+            .register_observer(owner, callback, dependencies, false);
+
+        Memo { signal: output }
+    }
+
+    /// Registers an effect. Its first run is queued for the backend flush.
+    pub fn effect<F>(&mut self, mut callback: F)
+    where
+        F: FnMut(&mut Cx) + 'static,
+    {
+        let owner = self.owner.key;
+        let effect_cx = self.clone();
+        let cleanups = Rc::new(RefCell::new(Vec::<Box<dyn FnOnce()>>::new()));
+        let effect_cleanups = Rc::clone(&cleanups);
+
+        let callback = Rc::new(RefCell::new(move |runtime: &mut Runtime| {
+            let _ = runtime;
+
+            for cleanup in cleanups.borrow_mut().drain(..).rev() {
+                cleanup();
+            }
+
+            effect_cx
+                .runtime
+                .inner
+                .cleanups
+                .borrow_mut()
+                .push(Vec::new());
+            let ((), dependencies) = effect_cx
+                .runtime
+                .collect(|cx| callback(cx), &mut effect_cx.clone());
+
+            let registered = effect_cx
+                .runtime
+                .inner
+                .cleanups
+                .borrow_mut()
+                .pop()
+                .unwrap_or_default();
+
+            *cleanups.borrow_mut() = registered;
+
+            dependencies
+        }));
+
+        let _ = self
+            .runtime
+            .register_observer(owner, callback, Vec::new(), true);
+
+        // Disposal runs whatever cleanups the latest effect run registered,
+        // exactly once; re-runs drain the same slot before re-executing.
+        self.on_cleanup(move || {
+            for cleanup in effect_cleanups.borrow_mut().drain(..).rev() {
+                cleanup();
+            }
+        });
+    }
+
+    /// Starts an owner-scoped resource and refetches when its synchronous inputs change.
+    pub fn resource<T, E, F, Fut>(&mut self, mut factory: F) -> Resource<T, E>
+    where
+        T: 'static,
+        E: Error + 'static,
+        F: FnMut(&mut Cx) -> Fut + 'static,
+        Fut: Future<Output = Result<T, E>> + 'static,
+    {
+        let state = self.signal(ResourceState::new());
+        let retry = self.signal(0_u64);
+        let owner = self.owner.key;
+        let resource_cx = self.clone();
+
+        let run = Rc::new(RefCell::new(move |runtime: &mut Runtime| {
+            let _ = runtime;
+
+            let ((), dependencies) = resource_cx.runtime.collect(
+                |cx| {
+                    retry.get(cx);
+                    let future = factory(cx);
+
+                    start_resource(cx, state, future);
+                },
+                &mut resource_cx.clone(),
+            );
+
+            dependencies
+        }));
+
+        let dependencies = (run.borrow_mut())(&mut self.runtime.clone());
+
+        self.runtime
+            .register_observer(owner, run, dependencies, false);
+
+        Resource { state, retry }
+    }
+
+    /// Provides typed scoped context to descendant owners.
+    pub fn provide<T: Clone + 'static>(&mut self, value: T) {
+        let _ = self.owner_slot_write(|owner| {
+            owner.context.insert(TypeId::of::<T>(), Rc::new(value));
+        });
+    }
+
+    fn owner_slot_write(&self, write: impl FnOnce(&mut OwnerSlot) + 'static) -> Option<()> {
+        self.runtime.owner_slot_mut(self.owner.key, write)
+    }
+
+    /// Looks up the closest typed value in this owner ancestry.
+    pub fn context<T: Clone + 'static>(&self) -> Option<T> {
+        let mut owner = Some(self.owner.key);
+        let owners = self.runtime.inner.owners.borrow();
+
+        while let Some(key) = owner {
+            let slot = owners.get(key.slot as usize).and_then(Option::as_ref)?;
+
+            if let Some(value) = slot.context.get(&TypeId::of::<T>()) {
+                return value.downcast_ref::<T>().cloned();
+            }
+
+            if Some(key) == slot.parent {
+                break;
+            }
+
+            owner = slot.parent;
+        }
+
+        None
+    }
+
+    /// Runs cleanup when this owner is disposed, or before the running effect's
+    /// next execution when called inside that effect.
+    pub fn on_cleanup(&mut self, cleanup: impl FnOnce() + 'static) {
+        if let Some(effect) = self.runtime.inner.cleanups.borrow_mut().last_mut() {
+            effect.push(Box::new(cleanup));
+
+            return;
+        }
+
+        let _ = self.owner_slot_write(|owner| owner.cleanups.push(Box::new(cleanup)));
+    }
+
+    /// Spawns local asynchronous work owned by this owner.
+    pub fn spawn(&mut self, future: impl Future<Output = ()> + 'static) {
+        let token = self.runtime.spawn_task(Box::pin(future));
+
+        let _ = self.owner_slot_write(|owner| owner.tasks.push(token));
+    }
+}
+
+fn start_resource<T, E, Fut>(cx: &mut Cx, state: Signal<ResourceState<T, E>>, future: Fut)
+where
+    T: 'static,
+    E: Error + 'static,
+    Fut: Future<Output = Result<T, E>> + 'static,
+{
+    let Some(generation) = state.update(cx, |state| state.begin()) else {
+        return;
+    };
+
+    let runtime = cx.runtime();
+    let completion_runtime = runtime.clone();
+
+    let token = runtime.spawn_task(Box::pin(async move {
+        let result = future.await;
+
+        let cx = Cx {
+            runtime: completion_runtime.clone(),
+            owner: completion_runtime.root_owner(),
+        };
+
+        complete_resource(&cx, state, generation, result);
+    }));
+
+    let cx = Cx {
+        runtime: runtime.clone(),
+        owner: runtime.root_owner(),
+    };
+
+    let _ = state.update(&cx, |state| state.task = Some(token));
+}
+
+fn complete_resource<T, E>(
+    cx: &Cx,
+    state: Signal<ResourceState<T, E>>,
+    generation: u64,
+    result: Result<T, E>,
+) where
+    T: 'static,
+    E: Error + 'static,
+{
+    let _ = state.update(cx, |state| state.complete(generation, result));
+}
+
+/// Generic dependency-set reconciliation shared by backend adapters.
+///
+/// Backends that keep renderer-native subscriptions can use this small owner
+/// to compute additions and removals while retaining their renderer-specific
+/// subscription objects.
+#[derive(Debug)]
+pub struct DependencyReconciler<K> {
+    revision: u64,
+    entries: HashMap<K, u64>,
+}
+
+impl<K> Default for DependencyReconciler<K> {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            entries: HashMap::new(),
+        }
+    }
+}
+
+/// The result of replacing one dependency set.
+#[derive(Debug, Default)]
+pub struct DependencyDiff<K> {
+    /// Dependencies not present in the previous set.
+    pub added: Vec<K>,
+    /// Dependencies no longer present.
+    pub removed: Vec<K>,
+}
+
+impl<K: Clone + Eq + Hash> DependencyReconciler<K> {
+    /// Replaces the current set and reports its additions and removals.
+    pub fn replace(&mut self, dependencies: impl IntoIterator<Item = K>) -> DependencyDiff<K> {
+        self.revision = self.revision.wrapping_add(1);
+        let mut added = Vec::new();
+
+        for dependency in dependencies {
+            match self.entries.entry(dependency) {
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    *entry.get_mut() = self.revision;
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    added.push(entry.key().clone());
+                    entry.insert(self.revision);
+                }
+            }
+        }
+
+        let mut removed = Vec::new();
+        let revision = self.revision;
+
+        self.entries.retain(|key, entry_revision| {
+            let keep = *entry_revision == revision;
+
+            if !keep {
+                removed.push(key.clone());
+            }
+
+            keep
+        });
+
+        DependencyDiff { added, removed }
+    }
+}
+
+/// A renderer-independent dependency collection stack.
+///
+/// Backend adapters keep this owner in their application state. Dependency
+/// values remain backend-defined; the tracker supplies nesting, panic-safe
+/// scope pop, and pass-through of the adapter's reusable dependency buffer.
+pub struct DependencyTracker<D> {
+    stack: Rc<RefCell<Vec<Vec<D>>>>,
+}
+
+impl<D> Clone for DependencyTracker<D> {
+    fn clone(&self) -> Self {
+        Self {
+            stack: Rc::clone(&self.stack),
+        }
+    }
+}
+
+impl<D> Default for DependencyTracker<D> {
+    fn default() -> Self {
+        Self {
+            stack: Rc::new(RefCell::new(Vec::new())),
+        }
+    }
+}
+
+struct DependencyTrackingScope<D>(DependencyTracker<D>);
+
+impl<D> Drop for DependencyTrackingScope<D> {
+    fn drop(&mut self) {
+        self.0.stack.borrow_mut().pop();
+    }
+}
+
+impl<D> DependencyTracker<D> {
+    /// Runs `read` in a fresh collection scope.
+    pub fn collect<R>(&self, read: impl FnOnce() -> R) -> (R, Vec<D>) {
+        let mut dependencies = Vec::new();
+        let value = self.collect_into(&mut dependencies, read);
+
+        (value, dependencies)
+    }
+
+    /// Runs `read`, reusing the supplied vector as the collection buffer.
+    pub fn collect_into<R>(&self, dependencies: &mut Vec<D>, read: impl FnOnce() -> R) -> R {
+        self.stack.borrow_mut().push(std::mem::take(dependencies));
+        let scope = DependencyTrackingScope(self.clone());
+        let value = read();
+
+        *dependencies = std::mem::take(scope.0.stack.borrow_mut().last_mut().unwrap());
+
+        value
+    }
+
+    /// Records one backend-defined dependency in the innermost active scope.
+    /// Reads outside a tracked computation are ignored.
+    pub fn record(&self, dependency: D) {
+        if let Some(dependencies) = self.stack.borrow_mut().last_mut() {
+            dependencies.push(dependency);
+        }
+    }
+}
+
+/// Reconciles backend-native subscription ownership for changing dependencies.
+///
+/// `K` identifies a dependency, while `S` is the backend subscription token.
+/// The reconciler owns only subscription tokens for currently active keys. New
+/// subscriptions are installed before stale tokens are dropped, matching the
+/// replacement ordering required by renderer observers.
+pub struct SubscriptionReconciler<K, S> {
+    revision: u64,
+    entries: HashMap<K, SubscriptionSlot<S>>,
+}
+
+struct SubscriptionSlot<S> {
+    revision: u64,
+    _subscription: S,
+}
+
+impl<K, S> Default for SubscriptionReconciler<K, S> {
+    fn default() -> Self {
+        Self {
+            revision: 0,
+            entries: HashMap::new(),
+        }
+    }
+}
+
+impl<K: Clone + Eq + Hash, S> SubscriptionReconciler<K, S> {
+    /// Replaces the dependency set, subscribing only additions and dropping removals.
+    pub fn replace<A>(
+        &mut self,
+        dependencies: impl IntoIterator<Item = (K, A)>,
+        mut subscribe: impl FnMut(&K, &A) -> Option<S>,
+    ) {
+        self.revision = self.revision.wrapping_add(1);
+
+        for (key, data) in dependencies {
+            match self.entries.entry(key) {
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    entry.get_mut().revision = self.revision;
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    if let Some(subscription) = subscribe(entry.key(), &data) {
+                        entry.insert(SubscriptionSlot {
+                            revision: self.revision,
+                            _subscription: subscription,
+                        });
+                    }
+                }
+            }
+        }
+
+        let revision = self.revision;
+
+        self.entries.retain(|_, slot| slot.revision == revision);
+    }
+
+    /// Whether no subscription-owning dependency is active.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Number of active subscription-owning dependencies.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+}
+
+/// Hierarchical typed context storage shared by backend adapters.
+///
+/// Keys are backend-defined component or owner identities. Lookup walks from
+/// the starting key through installed parents and stops if a cycle reaches its
+/// own parent, matching mount-time provider-chain semantics.
+pub struct ScopedContext<K> {
+    entries: HashMap<K, ScopedContextEntry<K>>,
+}
+
+struct ScopedContextEntry<K> {
+    parent: K,
+    values: HashMap<TypeId, Rc<dyn Any>>,
+}
+
+impl<K> Default for ScopedContext<K> {
+    fn default() -> Self {
+        Self {
+            entries: HashMap::new(),
+        }
+    }
+}
+
+impl<K: Copy + Eq + Hash> ScopedContext<K> {
+    /// Installs or replaces a scope and its parent link.
+    pub fn install(&mut self, key: K, parent: K) {
+        self.entries.insert(
+            key,
+            ScopedContextEntry {
+                parent,
+                values: HashMap::new(),
+            },
+        );
+    }
+
+    /// Removes a scope and all values it provided.
+    pub fn remove(&mut self, key: K) {
+        self.entries.remove(&key);
+    }
+
+    /// Provides one typed value in a scope.
+    pub fn provide<T: 'static>(&mut self, key: K, value: T) {
+        if let Some(entry) = self.entries.get_mut(&key) {
+            entry.values.insert(TypeId::of::<T>(), Rc::new(value));
+        }
+    }
+
+    /// Looks up the closest typed value along the parent chain.
+    pub fn context<T: Clone + 'static>(&self, start: K) -> Option<T> {
+        let mut key = start;
+
+        while let Some(entry) = self.entries.get(&key) {
+            if let Some(value) = entry.values.get(&TypeId::of::<T>()) {
+                return value.downcast_ref::<T>().cloned();
+            }
+
+            if key == entry.parent {
+                break;
+            }
+
+            key = entry.parent;
+        }
+
+        None
+    }
+}
+
+/// Owner-scoped resource lists and backend-independent disposal ordering.
+///
+/// Backends keep their concrete cleanup, task, retained-object, and signal
+/// registration types. `dispose_with` enforces the shared ordering: cancel
+/// tasks first, run cleanups in reverse registration order, release retained
+/// objects, then dispose owned signals.
+pub struct OwnerResources<C, T, R, S> {
+    cleanups: Vec<C>,
+    tasks: Vec<T>,
+    retained: Vec<R>,
+    signals: Vec<S>,
+}
+
+impl<C, T, R, S> Default for OwnerResources<C, T, R, S> {
+    fn default() -> Self {
+        Self {
+            cleanups: Vec::new(),
+            tasks: Vec::new(),
+            retained: Vec::new(),
+            signals: Vec::new(),
+        }
+    }
+}
+
+impl<C, T, R, S> OwnerResources<C, T, R, S> {
+    /// Registers an unmount cleanup.
+    pub fn push_cleanup(&mut self, cleanup: C) {
+        self.cleanups.push(cleanup);
+    }
+
+    /// Registers a cancel-on-drop task token.
+    pub fn push_task(&mut self, task: T) {
+        self.tasks.push(task);
+    }
+
+    /// Registers a retained backend object.
+    pub fn push_retained(&mut self, retained: R) {
+        self.retained.push(retained);
+    }
+
+    /// Registers an owned signal disposal record.
+    pub fn push_signal(&mut self, signal: S) {
+        self.signals.push(signal);
+    }
+
+    /// Disposes resources in the shared owner order.
+    pub fn dispose_with<A>(&mut self, context: &mut A, mut dispose_signal: impl FnMut(S, &mut A))
+    where
+        C: FnOnce(&mut A),
+    {
+        self.tasks.clear();
+
+        for cleanup in self.cleanups.drain(..).rev() {
+            cleanup(context);
+        }
+
+        self.retained.clear();
+
+        for signal in self.signals.drain(..) {
+            dispose_signal(signal, context);
+        }
+    }
+}
+
+/// A copyable generational signal handle.
+pub struct Signal<T: 'static> {
+    key: NodeKey,
+    value: PhantomData<fn() -> T>,
+    not_send: PhantomData<Rc<()>>,
+}
+
+impl<T> Copy for Signal<T> {}
+
+impl<T> Clone for Signal<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T> PartialEq for Signal<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.key == other.key
+    }
+}
+
+impl<T> Eq for Signal<T> {}
+
+impl<T: 'static> Signal<T> {
+    /// Clones the current value and records the read in the active computation.
+    ///
+    /// # Panics
+    /// Panics when the handle is disposed or belongs to another runtime.
+    pub fn get(self, cx: &Cx) -> T
+    where
+        T: Clone,
+    {
+        self.with(cx, Clone::clone)
+    }
+
+    /// Reads the current value without cloning it.
+    ///
+    /// # Panics
+    /// Panics when the handle is disposed or belongs to another runtime.
+    pub fn with<R>(self, cx: &Cx, read: impl FnOnce(&T) -> R) -> R {
+        cx.runtime.read_node(self.key, read)
+    }
+
+    /// Replaces the value and notifies affected observers. Disposed handles are inert.
+    pub fn set(self, cx: &Cx, value: T) {
+        self.update(cx, |current| *current = value);
+    }
+
+    /// Replaces the value only when it differs. Disposed handles are inert.
+    pub fn set_if_changed(self, cx: &Cx, value: T)
+    where
+        T: PartialEq,
+    {
+        let changed = cx.runtime.write_node(self.key, false, |current| {
+            if *current == value {
+                false
+            } else {
+                *current = value;
+
+                true
+            }
+        });
+
+        if changed == Some(true) {
+            cx.runtime.notify_node(self.key);
+        }
+    }
+
+    /// Mutates the value and notifies affected observers, returning `None` after disposal.
+    pub fn update<R>(self, cx: &Cx, update: impl FnOnce(&mut T) -> R) -> Option<R> {
+        cx.runtime.write_node(self.key, true, update)
+    }
+
+    fn update_internal(self, cx: &Cx, value: T, suppress_equal: bool) -> Option<bool>
+    where
+        T: PartialEq,
+    {
+        cx.runtime
+            .write_node(self.key, false, |current| {
+                if suppress_equal && *current == value {
+                    false
+                } else {
+                    *current = value;
+
+                    true
+                }
+            })
+            .inspect(|changed| {
+                if *changed {
+                    cx.runtime.notify_node(self.key);
+                }
+            })
+    }
+
+    /// Disposes this value independent of its owner. Later writes are inert.
+    pub fn dispose(self, cx: &Cx) {
+        cx.runtime.dispose_node(self.key);
+    }
+
+    /// Whether the handle still resolves in this runtime.
+    pub fn is_alive(self, cx: &Cx) -> bool {
+        cx.runtime.node_alive(self.key, TypeId::of::<T>())
+    }
+}
+
+/// A copyable read-only derived signal.
+pub struct Memo<T: 'static> {
+    signal: Signal<T>,
+}
+
+impl<T> Copy for Memo<T> {}
+
+impl<T> Clone for Memo<T> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: 'static> Memo<T> {
+    /// Clones the current derived value.
+    pub fn get(self, cx: &Cx) -> T
+    where
+        T: Clone,
+    {
+        self.signal.get(cx)
+    }
+
+    /// Reads the current derived value without cloning it.
+    pub fn with<R>(self, cx: &Cx, read: impl FnOnce(&T) -> R) -> R {
+        self.signal.with(cx, read)
+    }
+
+    /// Whether the memo storage is still alive.
+    pub fn is_alive(self, cx: &Cx) -> bool {
+        self.signal.is_alive(cx)
+    }
+}
+
+/// Loading state for a neutral resource.
+#[derive(Debug)]
+pub enum ResourceStatus<T, E> {
+    /// A generation is in flight.
+    Loading(u64),
+    /// The latest generation completed successfully.
+    Ready(T),
+    /// The latest completed generation failed.
+    Failed(E),
+}
+
+/// Internal resource state stored in a signal.
+pub struct ResourceState<T, E> {
+    status: Option<ResourceStatus<T, E>>,
+    latest: Option<T>,
+    generation: u64,
+    task: Option<Box<dyn TaskCancellation>>,
+}
+
+impl<T, E> ResourceState<T, E> {
+    fn new() -> Self {
+        Self {
+            status: None,
+            latest: None,
+            generation: 0,
+            task: None,
+        }
+    }
+
+    fn begin(&mut self) -> u64 {
+        self.task.take();
+        self.generation = self.generation.wrapping_add(1);
+
+        if let Some(ResourceStatus::Ready(value)) = self.status.take() {
+            self.latest = Some(value);
+        }
+
+        self.status = Some(ResourceStatus::Loading(self.generation));
+
+        self.generation
+    }
+
+    fn complete(&mut self, generation: u64, result: Result<T, E>) -> bool
+    where
+        E: Error,
+    {
+        if generation != self.generation {
+            return false;
+        }
+
+        match result {
+            Ok(value) => {
+                self.latest = None;
+                self.status = Some(ResourceStatus::Ready(value));
+            }
+            Err(error) => self.status = Some(ResourceStatus::Failed(error)),
+        }
+
+        self.task.take();
+
+        true
+    }
+}
+
+/// A copyable owner-scoped asynchronous resource handle.
+pub struct Resource<T: 'static, E: Error + 'static> {
+    state: Signal<ResourceState<T, E>>,
+    retry: Signal<u64>,
+}
+
+impl<T, E: Error> Copy for Resource<T, E> {}
+
+impl<T, E: Error> Clone for Resource<T, E> {
+    fn clone(&self) -> Self {
+        *self
+    }
+}
+
+impl<T: 'static, E: Error + 'static> Resource<T, E> {
+    /// Reads the current status.
+    pub fn with_status<R>(
+        self,
+        cx: &Cx,
+        read: impl FnOnce(Option<&ResourceStatus<T, E>>) -> R,
+    ) -> R {
+        self.state.with(cx, |state| read(state.status.as_ref()))
+    }
+
+    /// Reads the latest successful value, retained while a replacement loads or fails.
+    pub fn with_latest<R>(self, cx: &Cx, read: impl FnOnce(Option<&T>) -> R) -> R {
+        self.state.with(cx, |state| {
+            read(match &state.status {
+                Some(ResourceStatus::Ready(value)) => Some(value),
+                _ => state.latest.as_ref(),
+            })
+        })
+    }
+
+    /// Whether a generation is currently in flight.
+    pub fn is_loading(self, cx: &Cx) -> bool {
+        self.with_status(cx, |status| {
+            matches!(status, Some(ResourceStatus::Loading(_)))
+        })
+    }
+
+    /// Requests another attempt. Disposed handles are inert.
+    pub fn retry(self, cx: &Cx) {
+        self.retry.update(cx, |retry| {
+            *retry = retry.wrapping_add(1);
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dependency_reconciler_reports_replacement() {
+        let mut reconciler = DependencyReconciler::default();
+        let first = reconciler.replace([1, 2, 2]);
+        let second = reconciler.replace([2, 3]);
+
+        assert_eq!(first.added, [1, 2]);
+        assert!(first.removed.is_empty());
+        assert_eq!(second.added, [3]);
+        assert_eq!(second.removed, [1]);
+    }
+}

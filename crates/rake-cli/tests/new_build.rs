@@ -43,6 +43,17 @@ fn generated_app_builds_natively_and_for_the_browser() {
         toml::from_str(&std::fs::read_to_string(project.join("Cargo.lock")).unwrap()).unwrap();
     let packages = lock["package"].as_array().unwrap();
 
+    assert!(
+        packages
+            .iter()
+            .any(|package| package["name"].as_str() == Some("gpui-base")
+                && package["version"].as_str() == Some("0.9.0")
+                && package["source"]
+                    .as_str()
+                    .is_some_and(|source| source.starts_with("registry+"))),
+        "external apps must resolve stock GPUI Base 0.9.0"
+    );
+
     for name in ["rake-blaze-live", "gpui-fast", "hdrhistogram"] {
         assert!(
             packages
@@ -60,9 +71,11 @@ fn generated_app_builds_natively_and_for_the_browser() {
     );
 
     for arguments in [
-        vec!["build", "--locked"],
+        vec!["build", "-p", "consumer-app", "--locked"],
         vec![
             "build",
+            "-p",
+            "consumer-app",
             "--lib",
             "--target",
             "wasm32-unknown-unknown",

@@ -9,7 +9,8 @@ use super::style_plan::{StylePlan, Variant};
 mod branch;
 pub(super) mod error;
 pub(crate) mod lint;
-pub(super) mod value;
+
+use rake_view_values as value;
 
 pub(super) use branch::{compile as expression_plan, compile_with as expression_plan_with};
 
@@ -310,6 +311,10 @@ pub(super) fn utility_methods(
     span: Span,
     rake: &TokenStream,
 ) -> syn::Result<TokenStream> {
+    if class == "select-text" {
+        return Ok(TokenStream::new());
+    }
+
     if let Some(name) = class.strip_prefix("group/") {
         if name.is_empty() {
             return Err(syn::Error::new(span, "group utility requires a name"));
@@ -434,7 +439,7 @@ pub(super) fn utility_plan(
     if utility.starts_with("group/")
         || matches!(
             utility,
-            "overflow-scroll" | "overflow-x-scroll" | "overflow-y-scroll"
+            "select-text" | "overflow-scroll" | "overflow-x-scroll" | "overflow-y-scroll"
         )
     {
         return Err(syn::Error::new(

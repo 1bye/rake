@@ -1,0 +1,5 @@
+error: zgx keyed for rows require an explicit stable id expression derived from row data
+ --> tests/ui/view/unkeyed_loop.rs:3:56
+  |
+3 |     let _ = rake::view!(zgx => <div>for row in rows { <div>{row}</div> }</div>);
+  |                                                        ^^^
