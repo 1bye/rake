@@ -45,7 +45,12 @@ rake new my-app --rake-path /absolute/path/to/rake/crates/rake --git
 ```
 
 The path is stored absolutely, so moving the generated app doesn't silently
-change its dependency. Its README explains where to change the application ID.
+change its dependency.
+
+Add `--motion` to enable the experimental [motion](motion.md) feature. The
+generated `Cargo.toml` then patches `gpui-pre` from the same Rake source as the
+dependency: the checkout's `vendor/gpui-pre`, the same revision, or the release
+tag. Its README explains where to change the application ID.
 For an existing crate, run `cargo add rake-app@0.1.0-alpha.7 --rename rake` and follow the [README Hello example](../README.md#quick-start).
 Use the helper versions supported by that SDK when upgrading an existing app;
 CLI, SDK and supporting-crate version numbers can differ.

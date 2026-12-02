@@ -7,10 +7,13 @@ use std::process::Command;
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-const HELP: &str = "rake new NAME [--rake-path PATH | --rake-rev REV] [--git] [--json]
+const HELP: &str = "rake new NAME [--rake-path PATH | --rake-rev REV] [--motion] [--git] [--json]
 Creates a routed desktop/browser app in NAME, an absent or empty directory.
 PATH is the local crates/rake directory. REV must be a full Git commit hash.
-Without either option, use the tested SDK release or the CLI checkout revision.";
+Without either option, use the tested SDK release or the CLI checkout revision.
+--motion enables rake::motion and patches gpui-pre from the same Rake source.";
+
+const RAKE_GIT: &str = "https://github.com/1bye/rake";
 
 const FILES: &[(&str, &str)] = &[
     ("AGENTS.md", include_str!("../templates/default/AGENTS.md")),
@@ -39,19 +42,65 @@ const FILES: &[(&str, &str)] = &[
     ("README.md", include_str!("../templates/default/README.md")),
 ];
 
-fn registry_dependency() -> Result<String> {
+/// Where the scaffold takes Rake from. The motion patch must come from the same source.
+enum Source {
+    Path(PathBuf),
+    Git(String),
+    Registry(String),
+}
+
+impl Source {
+    fn dependency(&self, motion: bool) -> Result<String> {
+        let source = match self {
+            Self::Path(path) => format!("path = {}", serde_json::to_string(path)?),
+            Self::Git(revision) => format!("git = \"{RAKE_GIT}\", rev = \"{revision}\""),
+            Self::Registry(version) => format!("version = \"{version}\""),
+        };
+        let features = if motion {
+            ", features = [\"motion\"]"
+        } else {
+            ""
+        };
+
+        Ok(format!("{{ package = \"rake-app\", {source}{features} }}"))
+    }
+
+    /// The `[patch.crates-io]` section that swaps in Rake's patched gpui-pre.
+    fn motion_patch(&self) -> Result<String> {
+        let source = match self {
+            Self::Path(path) => {
+                let vendored = path.join("../../vendor/gpui-pre").canonicalize().map_err(
+                    |_| "--motion with --rake-path needs vendor/gpui-pre in the same Rake checkout",
+                )?;
+
+                format!("path = {}", serde_json::to_string(&vendored)?)
+            }
+            Self::Git(revision) => format!("git = \"{RAKE_GIT}\", rev = \"{revision}\""),
+            Self::Registry(version) => format!(
+                "git = \"{RAKE_GIT}\", tag = \"v{}\"",
+                version.trim_start_matches('=')
+            ),
+        };
+
+        Ok(format!(
+            "\n# rake::motion needs Rake's patched gpui-pre. Cargo reads patches only from the\n\
+             # workspace root, so move this there if the app joins a workspace.\n\
+             [patch.crates-io]\n\
+             gpui-pre = {{ {source} }}\n"
+        ))
+    }
+}
+
+fn registry_version() -> Result<String> {
     let manifest: toml::Value = toml::from_str(include_str!("../Cargo.toml"))?;
 
-    let version = manifest
+    manifest
         .get("dev-dependencies")
         .and_then(|dependencies| dependencies.get("rake"))
         .and_then(|sdk| sdk.get("version"))
         .and_then(toml::Value::as_str)
-        .ok_or("CLI manifest is missing its tested SDK version")?;
-
-    Ok(format!(
-        "{{ package = \"rake-app\", version = \"{version}\" }}"
-    ))
+        .map(str::to_owned)
+        .ok_or_else(|| "CLI manifest is missing its tested SDK version".into())
 }
 
 fn validate_name(name: &str) -> Result<()> {
@@ -259,6 +308,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
     let mut revision = None;
     let mut git = false;
     let mut json = false;
+    let mut motion = false;
     let mut arguments = arguments.iter();
 
     while let Some(argument) = arguments.next() {
@@ -268,6 +318,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
             }
             "--rake-rev" if revision.is_none() => revision = Some(value(&mut arguments, argument)?),
             "--git" if !git => git = true,
+            "--motion" if !motion => motion = true,
             "--json" if !json => json = true,
             argument if !argument.starts_with('-') && name.is_none() => name = Some(argument),
             _ => return Err(format!("unexpected new argument: {argument}\n{HELP}").into()),
@@ -282,28 +333,30 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
         return Err("--rake-path and --rake-rev cannot be combined".into());
     }
 
-    let dependency = if let Some(path) = rake_path {
+    let source = if let Some(path) = rake_path {
         let path = Path::new(&path).canonicalize()?;
 
         if !path.join("Cargo.toml").is_file() {
             return Err("--rake-path must contain Rake's Cargo.toml (usually crates/rake)".into());
         }
 
-        format!(
-            "{{ package = \"rake-app\", path = {} }}",
-            serde_json::to_string(&path)?
-        )
+        Source::Path(path)
     } else if let Some(revision) = revision
         .as_deref()
         .or(option_env!("RAKE_BUILD_REV").filter(|revision| !revision.is_empty()))
     {
         validate_revision(revision)?;
 
-        format!(
-            "{{ package = \"rake-app\", git = \"https://github.com/1bye/rake\", rev = \"{revision}\" }}"
-        )
+        Source::Git(revision.to_owned())
     } else {
-        registry_dependency()?
+        Source::Registry(registry_version()?)
+    };
+
+    let dependency = source.dependency(motion)?;
+    let patch = if motion {
+        source.motion_patch()?
+    } else {
+        String::new()
     };
 
     let crate_name = name.replace('-', "_");
@@ -316,7 +369,8 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
     let parent = std::env::current_dir()?;
     let directory = parent.join(name);
 
-    let placeholders = regex::Regex::new(r"\{\{(name|crate_name|application_id|dependency)\}\}")?;
+    let placeholders =
+        regex::Regex::new(r"\{\{(name|crate_name|application_id|dependency|patch)\}\}")?;
 
     let mut files: Vec<_> = FILES
         .iter()
@@ -327,6 +381,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
                     "crate_name" => &crate_name,
                     "application_id" => &application_id,
                     "dependency" => &dependency,
+                    "patch" => &patch,
                     _ => unreachable!("only declared template placeholders match"),
                 }
                 .to_owned()
@@ -392,21 +447,75 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    //! Covers: registry SDK selection, portable names and rollback after a partial write.
+    //! Covers: registry SDK selection, motion patch sources, portable names and rollback after a
+    //! partial write.
     //! Real: name validation and filesystem. Doubles: conflicting template input.
     //! Requires: temporary directory access; no network or compiler.
     use super::*;
 
+    fn parse_dependency(source: &Source, motion: bool) -> toml::Value {
+        toml::from_str(&format!("rake = {}", source.dependency(motion).unwrap())).unwrap()
+    }
+
+    fn parse_patch(source: &Source) -> toml::Value {
+        toml::from_str(&source.motion_patch().unwrap()).unwrap()
+    }
+
     #[test]
     fn registry_scaffold_uses_the_verified_sdk_release() {
-        let dependency: toml::Value =
-            toml::from_str(&format!("rake = {}", registry_dependency().unwrap())).unwrap();
+        let dependency = parse_dependency(&Source::Registry(registry_version().unwrap()), false);
 
         assert_eq!(dependency["rake"]["package"].as_str(), Some("rake-app"));
         assert_eq!(
             dependency["rake"]["version"].as_str(),
             Some("=0.1.0-alpha.7")
         );
+        assert!(dependency["rake"].get("features").is_none());
+    }
+
+    #[test]
+    fn motion_enables_the_feature_and_patches_from_the_same_source() {
+        let registry = Source::Registry("=0.1.0-alpha.7".to_owned());
+        let dependency = parse_dependency(&registry, true);
+        let patch = parse_patch(&registry);
+        let gpui = &patch["patch"]["crates-io"]["gpui-pre"];
+
+        assert_eq!(
+            dependency["rake"]["features"].as_array().unwrap(),
+            &[toml::Value::from("motion")]
+        );
+        assert_eq!(gpui["git"].as_str(), Some(RAKE_GIT));
+        assert_eq!(gpui["tag"].as_str(), Some("v0.1.0-alpha.7"));
+
+        let revision = "0123456789abcdef0123456789abcdef01234567";
+        let patch = parse_patch(&Source::Git(revision.to_owned()));
+        let gpui = &patch["patch"]["crates-io"]["gpui-pre"];
+
+        assert_eq!(gpui["git"].as_str(), Some(RAKE_GIT));
+        assert_eq!(gpui["rev"].as_str(), Some(revision));
+    }
+
+    #[test]
+    fn motion_with_a_local_checkout_patches_its_vendored_gpui() {
+        let checkout = tempfile::tempdir().unwrap();
+        let rake = checkout.path().join("crates/rake");
+        let vendored = checkout.path().join("vendor/gpui-pre");
+
+        fs::create_dir_all(&rake).unwrap();
+        fs::create_dir_all(&vendored).unwrap();
+
+        let patch = parse_patch(&Source::Path(rake.canonicalize().unwrap()));
+
+        assert_eq!(
+            patch["patch"]["crates-io"]["gpui-pre"]["path"].as_str(),
+            vendored.canonicalize().unwrap().to_str()
+        );
+
+        let missing = tempfile::tempdir().unwrap();
+        let rake = missing.path().join("crates/rake");
+
+        fs::create_dir_all(&rake).unwrap();
+        assert!(Source::Path(rake).motion_patch().is_err());
     }
 
     #[test]

@@ -29,6 +29,8 @@ updates-velopack = ["updates", "rake-core/updates-velopack", "rake-updates/velop
 devtools = ["gpui_pre?/profiler", "gpui_fast?/profiler", "rake-core/devtools", "objc2-app-kit?/objc2-quartz-core", "dep:windows"]
 devtools-memory = ["devtools", "rake-core/devtools-memory"]
 kit = ["gpui", "rake-ui/kit"]
+# Requires an application-level patch of gpui-pre; see docs/motion.md.
+motion = ["gpui"]
 # Deprecated compatibility alias; UI is provided by gpui (enabled by default).
 experimental-view = []
 view-test-support = ["gpui", "gpui_pre/test-support", "gpui_fast?/test-support", "rake-ui/test-support", "gpui_platform/runtime_shaders", "gpui_fast_platform?/runtime_shaders"]

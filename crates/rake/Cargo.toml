@@ -33,6 +33,8 @@ updates-velopack = ["updates", "rake-core/updates-velopack", "rake-gpui?/updates
 devtools = ["rake-core/devtools", "rake-gpui?/devtools"]
 devtools-memory = ["devtools", "rake-core/devtools-memory", "rake-gpui?/devtools-memory"]
 kit = ["gpui", "rake-gpui/kit"]
+# Requires an application-level patch of gpui-pre; see docs/motion.md.
+motion = ["gpui", "rake-gpui/motion"]
 # Deprecated compatibility alias; UI is provided by gpui (enabled by default).
 experimental-view = []
 experimental-reactive = ["gpui", "rake-gpui/experimental-reactive"]

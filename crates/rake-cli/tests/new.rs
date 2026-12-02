@@ -1,4 +1,4 @@
-//! Covers: offline scaffolding, CLI validation, JSON, existing directories and opt-in Git.
+//! Covers: offline scaffolding, CLI validation, JSON, existing directories, opt-in Git and motion.
 //! Real: CLI subprocess, embedded templates and filesystem. Doubles: none.
 //! Requires: Git for the explicit --git case; no Cargo invocation or network.
 
@@ -191,6 +191,56 @@ fn supports_local_paths_explicit_revisions_and_git_without_a_commit() {
             .unwrap()
             .contains(revision)
     );
+}
+
+#[test]
+fn motion_patches_gpui_pre_from_the_dependency_source() {
+    let directory = tempfile::tempdir().unwrap();
+    let revision = "0123456789abcdef0123456789abcdef01234567";
+    let rake = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../rake")
+        .canonicalize()
+        .unwrap();
+    let manifest = |name: &str| -> toml::Value {
+        toml::from_str(&fs::read_to_string(directory.path().join(name).join("Cargo.toml")).unwrap())
+            .unwrap()
+    };
+
+    for arguments in [
+        &["pinned", "--motion", "--rake-rev", revision][..],
+        &["local", "--motion", "--rake-path", rake.to_str().unwrap()][..],
+    ] {
+        let output = new(directory.path(), arguments);
+
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    let pinned = manifest("pinned");
+
+    assert_eq!(
+        pinned["dependencies"]["rake"]["features"][0].as_str(),
+        Some("motion")
+    );
+    assert_eq!(
+        pinned["patch"]["crates-io"]["gpui-pre"]["rev"].as_str(),
+        Some(revision)
+    );
+
+    let vendored = rake.join("../../vendor/gpui-pre").canonicalize().unwrap();
+
+    assert_eq!(
+        manifest("local")["patch"]["crates-io"]["gpui-pre"]["path"].as_str(),
+        vendored.to_str()
+    );
+
+    let plain = new(directory.path(), &["plain", "--rake-rev", revision]);
+
+    assert!(plain.status.success());
+    assert!(manifest("plain").get("patch").is_none());
 }
 
 #[cfg(unix)]
