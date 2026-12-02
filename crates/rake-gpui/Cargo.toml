@@ -126,3 +126,4 @@ windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging", "W
 rake-tray = { version = "=0.1.0-alpha.7", path = "../rake-tray", features = ["test-support"] }
 futures.workspace = true
 tracing-subscriber.workspace = true
+gpui_pre = { package = "gpui-pre", version = "=0.3.11", default-features = false, features = ["test-support"] }

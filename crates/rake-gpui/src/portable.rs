@@ -858,6 +858,8 @@ pub struct PortableRoot {
     runtime: Runtime,
     ncx: Cx,
     view: PortableView,
+    #[cfg(test)]
+    render_count: usize,
 }
 
 impl PortableRoot {
@@ -865,7 +867,13 @@ impl PortableRoot {
     pub fn new(runtime: Runtime, view: PortableView) -> Self {
         let ncx = runtime.root_cx();
 
-        Self { runtime, ncx, view }
+        Self {
+            runtime,
+            ncx,
+            view,
+            #[cfg(test)]
+            render_count: 0,
+        }
     }
 
     /// The neutral runtime driving this tree.
@@ -931,6 +939,11 @@ fn collect_unsupported(view: &PortableView, output: &mut Vec<UnsupportedOperatio
 
 impl Render for PortableRoot {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(test)]
+        {
+            self.render_count += 1;
+        }
+
         let root = cx.entity();
         let ncx = self.ncx.clone();
 
@@ -942,6 +955,39 @@ impl Render for PortableRoot {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[gpui::test]
+    fn spawned_signal_write_renders_registered_root(cx: &mut gpui::TestAppContext) {
+        let (runtime, handle) = cx.update(|app| GpuiHooks::new(app).runtime_with_handle());
+        let mut ncx = runtime.root_cx();
+        let value = ncx.signal(0_u32);
+
+        ncx.effect(move |cx| {
+            let _ = value.get(cx);
+        });
+
+        let mut setup = Setup::<GpuiBackend>::new(ncx.clone());
+        let text = value;
+        let view = GpuiBackend::bound_text(&mut setup, move |cx| text.get(cx).to_string());
+        let root_runtime = runtime.clone();
+        let (root, cx) = cx.add_window_view(move |_, _| PortableRoot::new(root_runtime, view));
+
+        handle.track_root(&root);
+        cx.run_until_parked();
+
+        let before = cx.read(|cx| root.read(cx).render_count);
+        let task_cx = ncx.clone();
+
+        ncx.spawn(async move {
+            value.set(&task_cx, 1);
+        });
+        cx.run_until_parked();
+
+        assert!(
+            cx.read(|cx| root.read(cx).render_count) > before,
+            "registered portable root did not re-render after a spawned signal write"
+        );
+    }
 
     #[test]
     fn keyed_rows_retain_owners_by_key_and_dispose_removed_rows() {
