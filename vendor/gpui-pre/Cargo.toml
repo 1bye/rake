@@ -15,6 +15,8 @@ name = "gpui-pre"
 version = "0.3.11"
 authors = ["Nathan Sobo <nathan@zed.dev>"]
 build = "build.rs"
+# Rake patch: announces presentation layers to direct dependents as DEP_GPUI_PRE_PRESENTATION_*.
+links = "gpui_pre_presentation"
 publish = true
 autolib = false
 autobins = false

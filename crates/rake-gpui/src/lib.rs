@@ -6,6 +6,18 @@
 
 #![cfg(feature = "gpui")]
 
+#[cfg(rake_motion_unpatched)]
+compile_error!(concat!(
+    "Rake's `motion` feature needs Rake's patched gpui-pre, and this build uses the stock crate. ",
+    "Add this to the Cargo.toml at your workspace root:\n\n",
+    "[patch.crates-io]\n",
+    "gpui-pre = { git = \"https://github.com/1bye/rake\", tag = \"v",
+    env!("CARGO_PKG_VERSION"),
+    "\" }\n\n",
+    "Cargo applies patches only from the workspace root, so a dependency cannot add it for you. ",
+    "See docs/motion.md in the Rake repository."
+));
+
 extern crate self as rake;
 extern crate self as rake_gpui;
 
@@ -90,7 +102,11 @@ pub mod inspection;
 pub mod loading;
 #[cfg(feature = "gpui")]
 pub mod menus;
-#[cfg(all(feature = "motion", not(feature = "gpui-fast")))]
+#[cfg(all(
+    feature = "motion",
+    not(feature = "gpui-fast"),
+    not(rake_motion_unpatched)
+))]
 pub mod motion;
 pub mod platform;
 pub mod quit;

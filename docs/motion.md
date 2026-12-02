@@ -7,20 +7,32 @@ This API is experimental. It needs the `motion` feature and Rake's patched `gpui
 
 ## Setup
 
-Enable the feature:
+New apps can start with motion enabled:
+
+```sh
+rake new my-app --motion
+```
+
+For an existing app, enable the feature:
 
 ```toml
 [dependencies]
 rake = { package = "rake-app", version = "...", features = ["motion"] }
 ```
 
-Cargo does not apply a dependency's patches, so an application outside the Rake workspace must
-patch `gpui-pre` in its own workspace root. Use a checkout of Rake's `vendor/gpui-pre`:
+Motion also needs Rake's patched `gpui-pre`. Cargo applies patches only from the workspace root,
+so Rake cannot add it for you. Add it to the root `Cargo.toml`, using the release tag that matches
+your `rake-app` version:
 
 ```toml
 [patch.crates-io]
-gpui-pre = { path = "../rake/vendor/gpui-pre" }
+# Replace VERSION with your rake-app version, for example v0.1.0-alpha.8.
+gpui-pre = { git = "https://github.com/1bye/rake", tag = "vVERSION" }
 ```
+
+Use `rev = "..."` instead of `tag` for an app pinned to a Rake revision, or
+`path = "/path/to/rake/vendor/gpui-pre"` for a local checkout. Without the patch, the build stops
+with an error that shows these lines.
 
 `motion` is unavailable with the `gpui-fast` feature, because GPUI Fast has no presentation layers.
 

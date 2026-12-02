@@ -2,6 +2,8 @@
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    // Rake patch: lets `rake-gpui` reject its `motion` feature on stock gpui-pre.
+    println!("cargo::metadata=version=1");
     println!("cargo::rustc-check-cfg=cfg(gles)");
 
     // Leak detection does bookkeeping on every entity handle, so `test-support`
