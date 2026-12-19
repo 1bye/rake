@@ -55,6 +55,13 @@ pub(super) fn expand(args: TokenStream, mut function: ItemFn) -> syn::Result<Tok
     }
 
     if let Some(param) = portable_backend_param(&function) {
+        if force_view || cache.is_some() || cache_disabled {
+            return Err(syn::Error::new_spanned(
+                &function.sig,
+                "portable components do not support the view or cached options",
+            ));
+        }
+
         return expand_portable(function, &param);
     }
 
@@ -520,7 +527,7 @@ impl VisitMut for RenderContext<'_> {
             let context = self.0;
             let markup = &invocation.tokens;
 
-            invocation.tokens = quote!(gpui #context => #markup);
+            invocation.tokens = quote!(#context => #markup);
         }
     }
 
@@ -585,21 +592,7 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
     if function.sig.generics.params.len() != 1 {
         return Err(syn::Error::new_spanned(
             &function.sig.generics,
-            "the portable spike supports exactly one backend type parameter",
-        ));
-    }
-
-    let props: Vec<_> = function
-        .sig
-        .inputs
-        .iter()
-        .filter(|argument| matches!(argument, FnArg::Typed(argument) if !is_setup(&argument.ty)))
-        .collect();
-
-    if !props.is_empty() {
-        return Err(syn::Error::new_spanned(
-            props[0],
-            "the portable spike does not support component props yet",
+            "portable components support exactly one backend type parameter",
         ));
     }
 
@@ -607,23 +600,122 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
     let name = function.sig.ident.clone();
     let vis = function.vis.clone();
     let attrs = function.attrs.clone();
+    let generics = function.sig.generics.clone();
+    let param_tokens = quote!(#param);
 
-    let setup_ident = function
-        .sig
-        .inputs
-        .iter()
-        .filter_map(|argument| match argument {
-            FnArg::Typed(argument) => Some(argument),
-            _ => None,
-        })
-        .find(|argument| is_setup(&argument.ty))
-        .and_then(|argument| match &*argument.pat {
-            Pat::Ident(pattern) => Some(pattern.ident.clone()),
-            _ => None,
-        })
-        .ok_or_else(|| {
-            syn::Error::new_spanned(&function.sig.inputs, "Setup must be a named parameter")
-        })?;
+    let mut props = Vec::new();
+    let mut setup_ident = None;
+    let mut setup_ty = None;
+    let mut children_ident = None;
+
+    for (index, argument) in function.sig.inputs.iter().enumerate() {
+        let FnArg::Typed(argument) = argument else {
+            return Err(syn::Error::new_spanned(
+                argument,
+                "component methods are not supported",
+            ));
+        };
+
+        let Pat::Ident(pattern) = &*argument.pat else {
+            return Err(syn::Error::new_spanned(
+                &argument.pat,
+                "use a named component property",
+            ));
+        };
+
+        let ident = pattern.ident.clone();
+        let ty = (*argument.ty).clone();
+
+        if is_setup(&ty) {
+            if setup_ident.is_some() {
+                return Err(syn::Error::new_spanned(
+                    argument,
+                    "a component accepts one Setup parameter",
+                ));
+            }
+
+            if index + 1 != function.sig.inputs.len() {
+                return Err(syn::Error::new_spanned(
+                    argument,
+                    "Setup must be the final component parameter",
+                ));
+            }
+
+            setup_ident = Some(ident);
+            setup_ty = Some(ty);
+
+            continue;
+        }
+
+        for attr in &argument.attrs {
+            if attr.path().is_ident("rest") {
+                return Err(syn::Error::new_spanned(
+                    attr,
+                    "portable components do not support #[rest] properties",
+                ));
+            }
+
+            if attr.path().is_ident("event") {
+                return Err(syn::Error::new_spanned(
+                    attr,
+                    "portable components do not support #[event] properties; use a portable handler type",
+                ));
+            }
+
+            if attr.path().is_ident("prop") {
+                let tracked_attr = attr.meta.require_list().is_ok_and(|meta| {
+                    meta.tokens
+                        .to_string()
+                        .split(',')
+                        .any(|value| value.trim() == "track")
+                });
+
+                if !tracked_attr {
+                    return Err(syn::Error::new_spanned(
+                        attr,
+                        "portable components support only #[prop(track)]",
+                    ));
+                }
+            }
+        }
+
+        let tracked = argument.attrs.iter().any(|attr| {
+            attr.path().is_ident("prop")
+                && attr.meta.require_list().is_ok_and(|meta| {
+                    meta.tokens
+                        .to_string()
+                        .split(',')
+                        .any(|value| value.trim() == "track")
+                })
+        });
+
+        if is_children_type(&ty) {
+            if children_ident.is_some() {
+                return Err(syn::Error::new_spanned(
+                    argument,
+                    "a portable component accepts at most one Children property",
+                ));
+            }
+
+            if tracked {
+                return Err(syn::Error::new_spanned(
+                    argument,
+                    "children cannot be a tracked property",
+                ));
+            }
+
+            children_ident = Some(ident.clone());
+        }
+
+        props.push((ident, ty, tracked));
+    }
+
+    let setup_ident = setup_ident
+        .clone()
+        .unwrap_or_else(|| syn::Ident::new("cx", name.span()));
+    let setup_ty = setup_ty
+        .clone()
+        .unwrap_or_else(|| parse_quote!(&mut #rake::portable::Setup<#param>));
 
     let tail = match function.block.stmts.pop() {
         Some(Stmt::Expr(tail, None)) => tail,
@@ -641,7 +733,11 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
         }
     };
 
-    let tail = match tail {
+    let setup = &function.block.stmts;
+
+    // The view! tail is expanded against the component's backend parameter.
+    // `{children}` inside it splices the received Children<B> collection.
+    let (tail, build_param) = match tail {
         syn::Expr::Macro(expression)
             if expression
                 .mac
@@ -651,63 +747,284 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
                 .is_some_and(|segment| segment.ident == "view") =>
         {
             let view: rake_view_syntax::View = syn::parse2(expression.mac.tokens.clone())?;
-            let expanded = view.expand_portable(&rake, param)?;
 
-            syn::parse2::<syn::Expr>(expanded)?
+            if view.has_explicit_zgx_backend() || view.has_explicit_gpui_backend() {
+                return Err(syn::Error::new_spanned(
+                    &expression.mac,
+                    "backend selectors cannot be used inside a portable component; the component's backend parameter selects the backend",
+                ));
+            }
+
+            let build_param = view
+                .root()
+                .reactive_context()
+                .cloned()
+                .unwrap_or_else(|| syn::Ident::new("cx", name.span()));
+
+            let children = children_ident.as_ref();
+            let expanded = view.expand_portable_with(&rake, &param_tokens, children)?;
+
+            (syn::parse2::<syn::Expr>(expanded)?, build_param)
         }
-        other => other,
+        other => {
+            let build_param = setup_ident.clone();
+
+            (other, build_param)
+        }
     };
 
     let output = function.sig.output.clone();
 
-    let setup_ty = function
-        .sig
-        .inputs
+    // Props struct: every non-children parameter becomes a public field.
+    // Children travel separately through `new_with_children` so childless
+    // tags never name a field the component does not declare.
+    let field_props: Vec<_> = props
         .iter()
-        .filter_map(|argument| match argument {
-            FnArg::Typed(argument) => Some(argument),
-            _ => None,
-        })
-        .find(|argument| is_setup(&argument.ty))
-        .map(|argument| (*argument.ty).clone())
-        .unwrap_or_else(|| parse_quote!(&mut #rake::portable::Setup<#param>));
+        .filter(|(ident, _, _)| Some(ident) != children_ident.as_ref())
+        .collect();
+    let prop_names: Vec<_> = field_props.iter().map(|(ident, _, _)| ident).collect();
+    let prop_types: Vec<_> = field_props.iter().map(|(_, ty, _)| ty).collect();
+    let tracked_names: Vec<_> = field_props
+        .iter()
+        .filter(|(_, _, tracked)| *tracked)
+        .map(|(ident, _, _)| ident)
+        .collect();
+    let tracked_types: Vec<_> = field_props
+        .iter()
+        .filter(|(_, _, tracked)| *tracked)
+        .map(|(_, ty, _)| ty)
+        .collect();
+    let render_names: Vec<_> = field_props
+        .iter()
+        .filter(|(_, _, tracked)| !*tracked)
+        .map(|(ident, _, _)| ident)
+        .collect();
 
-    let setup = &function.block.stmts;
-    let instantiate_underscore = quote!();
+    let props_name = format_ident!("{}Props", name);
+    let instance_name = format_ident!("__{}Instance", name, span = proc_macro2::Span::mixed_site());
 
-    let generics = function.sig.generics.clone();
-    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+    let (struct_impl_generics, struct_ty_generics, struct_where_clause) = generics.split_for_impl();
+
+    let mut implementation = generics.clone();
+
+    {
+        let where_clause = implementation.make_where_clause();
+
+        for ty in &tracked_types {
+            where_clause.predicates.push(parse_quote!(#ty: PartialEq));
+        }
+
+        for (_, ty, _) in &field_props {
+            where_clause
+                .predicates
+                .push(parse_quote!(#ty: Clone + 'static));
+        }
+    }
+
+    let (impl_generics, _, where_clause) = implementation.split_for_impl();
+
+    let new_with_children = children_ident.as_ref().map(|_| {
+        quote! {
+            /// Creates the component with properties and children.
+            pub fn new_with_children(
+                props: #props_name,
+                children: #rake::portable::Children<#param>,
+            ) -> Self {
+                Self {
+                    props,
+                    children: ::core::option::Option::Some(children),
+                    __rake_backend: ::core::marker::PhantomData,
+                }
+            }
+        }
+    });
+
+    let tracked_storage: Vec<_> = tracked_names
+        .iter()
+        .map(|name| format_ident!("__rake_tracked_{name}"))
+        .collect();
+    let tracked_updaters: Vec<_> = tracked_names
+        .iter()
+        .map(|name| format_ident!("__rake_updater_{name}"))
+        .collect();
+
+    let children_prelude = children_ident
+        .as_ref()
+        .map(|ident| quote!(let #ident = __rake_children.borrow_mut().take().unwrap_or_default();));
+
+    let render_bindings = render_names
+        .iter()
+        .map(|name| quote!(let #name = ::core::clone::Clone::clone(&__rake_props.borrow().#name);));
+
+    let tracked_setup = tracked_names
+        .iter()
+        .zip(&tracked_storage)
+        .map(|(name, storage)| {
+            quote! {
+                let #storage = #setup_ident.signal(#name);
+                let #name = #setup_ident.memo(move |cx| #storage.get(cx));
+            }
+        });
+
+    let tracked_updater_defs = tracked_names
+        .iter()
+        .zip(&tracked_storage)
+        .zip(&tracked_updaters)
+        .map(|((name, storage), updater)| {
+            quote! {
+                let #updater = move |cx: &#rake::portable::Cx, props: &#props_name| {
+                    let __rake_next = ::core::clone::Clone::clone(&props.#name);
+
+                    if #storage.get(cx) != __rake_next {
+                        #storage.set(cx, __rake_next);
+                    }
+                };
+            }
+        });
+
+    let tracked_updater_values = tracked_updaters
+        .iter()
+        .map(|updater| quote!(::std::rc::Rc::new(#updater)));
 
     Ok(quote! {
         #(#attrs)*
-        #vis struct #name #ty_generics #where_clause {
+        /// Properties for a portable function component.
+        #vis struct #name #struct_impl_generics #struct_where_clause {
+            props: #props_name,
+            children: ::core::option::Option<#rake::portable::Children<#param>>,
             __rake_backend: ::core::marker::PhantomData<fn() -> #param>,
         }
 
-        impl #impl_generics #name #ty_generics #where_clause {
-            /// Creates the component value; construction happens in `instantiate`.
-            pub fn new() -> Self {
+        /// Properties for a portable function component.
+        // Authored parameters cannot carry doc comments through the macro.
+        #[allow(missing_docs)]
+        #vis struct #props_name {
+            #(pub #prop_names: #prop_types,)*
+        }
+
+        impl ::core::clone::Clone for #props_name {
+            fn clone(&self) -> Self {
                 Self {
+                    #(#prop_names: ::core::clone::Clone::clone(&self.#prop_names),)*
+                }
+            }
+        }
+
+        #[doc(hidden)]
+        struct #instance_name #struct_impl_generics #struct_where_clause {
+            props: ::std::rc::Rc<::core::cell::RefCell<#props_name>>,
+            children: ::std::rc::Rc<::core::cell::RefCell<::core::option::Option<#rake::portable::Children<#param>>>>,
+            tracked: ::std::vec::Vec<::std::rc::Rc<dyn ::core::ops::Fn(&#rake::portable::Cx, &#props_name)>>,
+            build: ::std::rc::Rc<::core::cell::RefCell<::std::boxed::Box<dyn ::core::ops::FnMut(&mut #rake::portable::Setup<#param>) -> <#param as #rake::portable::Backend>::View>>>,
+        }
+
+        impl #struct_impl_generics ::core::clone::Clone for #instance_name #struct_ty_generics #struct_where_clause {
+            fn clone(&self) -> Self {
+                Self {
+                    props: ::core::clone::Clone::clone(&self.props),
+                    children: ::core::clone::Clone::clone(&self.children),
+                    tracked: ::core::clone::Clone::clone(&self.tracked),
+                    build: ::core::clone::Clone::clone(&self.build),
+                }
+            }
+        }
+
+        impl #struct_impl_generics #instance_name #struct_ty_generics #struct_where_clause {
+            fn update(
+                &self,
+                cx: &mut #rake::portable::Cx,
+                props: #props_name,
+                children: ::core::option::Option<#rake::portable::Children<#param>>,
+            ) {
+                for update in &self.tracked {
+                    update(cx, &props);
+                }
+
+                *self.props.borrow_mut() = props;
+                *self.children.borrow_mut() = children;
+            }
+        }
+
+        impl #impl_generics #name #struct_ty_generics #where_clause {
+            /// Creates the component with its properties.
+            pub fn new(props: #props_name) -> Self {
+                Self {
+                    props,
+                    children: ::core::option::Option::None,
                     __rake_backend: ::core::marker::PhantomData,
                 }
             }
 
-            /// Runs setup once and builds the backend-native view tree.
-            pub fn instantiate(
-                self,
-                #setup_ident: #setup_ty,
-            ) #output {
+            #new_with_children
+
+            /// Runs setup once for this owner and returns the backend view.
+            #[allow(unused_variables, reason = "Setup statements and the view tail may use different properties.")]
+            pub fn instantiate(self, #setup_ident: #setup_ty) #output {
+                let #name { props, children, .. } = self;
+
+                if let ::core::option::Option::Some(__instance) =
+                    #setup_ident.cx().owner_context::<#instance_name #struct_ty_generics>()
+                {
+                    __instance.update(#setup_ident.cx(), props, children);
+
+                    return <#param as #rake::portable::Backend>::root(#setup_ident, {
+                        let __instance = ::core::clone::Clone::clone(&__instance);
+
+                        move |#build_param| {
+                            let mut __build = __instance.build.borrow_mut();
+
+                            (**__build)(#build_param)
+                        }
+                    });
+                }
+
+                let __rake_props_snapshot = ::std::rc::Rc::new(::core::cell::RefCell::new(
+                    ::core::clone::Clone::clone(&props),
+                ));
+                let __rake_children_cell = ::std::rc::Rc::new(::core::cell::RefCell::new(children));
+
+                let #props_name { #(#prop_names,)* .. } = props;
+
+                #(#tracked_setup)*
+
                 #(#setup)*
-                #tail
+
+                #(#tracked_updater_defs)*
+
+                let __instance = #instance_name {
+                    props: ::core::clone::Clone::clone(&__rake_props_snapshot),
+                    children: ::core::clone::Clone::clone(&__rake_children_cell),
+                    tracked: ::std::vec![#(#tracked_updater_values),*],
+                    build: ::std::rc::Rc::new(::core::cell::RefCell::new(::std::boxed::Box::new({
+                        let __rake_props = ::core::clone::Clone::clone(&__rake_props_snapshot);
+                        let __rake_children = ::core::clone::Clone::clone(&__rake_children_cell);
+
+                        move |#build_param: &mut #rake::portable::Setup<#param>| -> <#param as #rake::portable::Backend>::View {
+                            #(#render_bindings)*
+                            #children_prelude
+                            #tail
+                        }
+                    }))),
+                };
+
+                #setup_ident.cx().provide(::core::clone::Clone::clone(&__instance));
+
+                <#param as #rake::portable::Backend>::root(#setup_ident, {
+                    let __instance = __instance;
+
+                    move |#build_param| {
+                        let mut __build = __instance.build.borrow_mut();
+
+                        (**__build)(#build_param)
+                    }
+                })
             }
         }
-
-        impl #impl_generics ::core::default::Default for #name #ty_generics #where_clause {
-            fn default() -> Self {
-                Self::new()
-            }
-        }
-
-        #instantiate_underscore
     })
+}
+
+/// Whether the parameter type is the portable `Children<B>` collection.
+fn is_children_type(ty: &Type) -> bool {
+    matches!(ty, Type::Path(path)
+        if path.path.segments.last().is_some_and(|segment| segment.ident == "Children"))
 }

@@ -424,7 +424,13 @@ impl Backend for ZgxBackend {
         cx: &mut Setup<Self>,
         mut build: impl FnMut(&mut Setup<Self>) -> Self::View + 'static,
     ) -> Self::View {
-        build(cx)
+        // Eager backends run the deferred view construction synchronously
+        // inside `root`. `Setup::scope` hosts `instantiate` without a
+        // construction pass, so the markup pass opens its own sweeping setup
+        // here to keep scoped-child disposal working.
+        let mut setup = Setup::new(cx.cx().clone(), cx.ambient().clone());
+
+        build(&mut setup)
     }
 
     fn container(

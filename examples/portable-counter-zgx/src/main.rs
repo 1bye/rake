@@ -4,7 +4,7 @@ use std::cell::OnceCell;
 use std::error::Error;
 use std::rc::Rc;
 
-use portable_counter::{Counter, CounterControl};
+use portable_counter::{Counter, CounterControl, CounterProps};
 use rake_core::control::CommandError;
 use rake_core::router::{MountError, PreparedPage};
 use rake_core::{Command, Route, data};
@@ -85,7 +85,7 @@ impl ZgxRouteMount<Destination> for CounterMount {
         rake_theme::install(&mut ncx, rake_theme::Theme::dark());
 
         let mut setup = Setup::<ZgxBackend>::new(ncx, context.runtime.clone());
-        let view = Counter::<ZgxBackend>::new().instantiate(&mut setup);
+        let view = Counter::<ZgxBackend>::new(CounterProps {}).instantiate(&mut setup);
 
         self.shared
             .set((runtime, control))

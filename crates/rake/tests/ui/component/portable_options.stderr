@@ -1,0 +1,7 @@
+error: portable components do not support the view or cached options
+ --> tests/ui/component/portable_options.rs:2:1
+  |
+2 | / fn Invalid<B: rake::portable::Backend>(
+3 | |     cx: &mut rake::portable::Setup<B>,
+4 | | ) -> B::View {
+  | |____________^

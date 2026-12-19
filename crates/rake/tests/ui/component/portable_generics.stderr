@@ -1,0 +1,5 @@
+error: portable components support exactly one backend type parameter
+ --> tests/ui/component/portable_generics.rs:2:11
+  |
+2 | fn Invalid<B: rake::portable::Backend, T>(
+  |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -12,7 +12,7 @@ pub mod portable {
         Signal, TaskCancellation,
     };
 
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
     use std::hash::Hash;
     use std::sync::{Mutex, OnceLock};
 
@@ -28,6 +28,8 @@ pub mod portable {
         cx: Cx,
         ambient: B::Ambient,
         views: Vec<B::View>,
+        occurrences: HashMap<SourceLocation, u32>,
+        sweep: bool,
     }
 
     impl<B: Backend> Setup<B> {
@@ -39,7 +41,43 @@ pub mod portable {
                 cx,
                 ambient,
                 views: Vec::new(),
+                occurrences: HashMap::new(),
+                sweep: true,
             }
+        }
+
+        /// Creates a setup context that does not open a construction pass.
+        ///
+        /// [`Setup::scope`] uses this for the scoped child owner: on backends
+        /// whose [`Backend::root`] defers the view construction, the scoped
+        /// setup only hosts `instantiate` — prop signals, memos, and instance
+        /// context — and never evaluates markup, so ending a pass here would
+        /// dispose scoped children the deferred markup pass has not re-seen
+        /// yet. Eager backends run the markup inside [`Backend::root`] and
+        /// open their own sweeping pass there.
+        fn without_pass(cx: Cx, ambient: B::Ambient) -> Self {
+            Self {
+                cx,
+                ambient,
+                views: Vec::new(),
+                occurrences: HashMap::new(),
+                sweep: false,
+            }
+        }
+
+        /// Returns the occurrence index of `location` within this pass.
+        ///
+        /// Lowerings that need a per-pass-stable identity for a repeated
+        /// construction site (component tags) combine the returned index with
+        /// the source location. Counters reset when a new [`Setup`] begins a
+        /// pass for the same owner, keeping identities stable across rebuilds.
+        pub fn occurrence(&mut self, location: &SourceLocation) -> u32 {
+            let occurrence = self.occurrences.entry(location.clone()).or_insert(0);
+            let index = *occurrence;
+
+            *occurrence += 1;
+
+            index
         }
 
         /// Backend services shared by every setup in this tree.
@@ -80,7 +118,7 @@ pub mod portable {
         {
             let scoped = self.cx.scope_child(key);
             let ambient = self.ambient.clone();
-            let mut setup = Self::new(scoped, ambient);
+            let mut setup = Self::without_pass(scoped, ambient);
 
             build(&mut setup)
         }
@@ -103,6 +141,10 @@ pub mod portable {
 
     impl<B: Backend> Drop for Setup<B> {
         fn drop(&mut self) {
+            if !self.sweep {
+                return;
+            }
+
             let disposed = self.cx.end_pass();
 
             if !disposed.is_empty() {
@@ -1499,9 +1541,24 @@ pub mod portable {
         }
     }
 
+    impl<B: Backend> Default for Children<B> {
+        fn default() -> Self {
+            Self(Vec::new())
+        }
+    }
+
     impl<B: Backend> From<Vec<B::View>> for Children<B> {
         fn from(views: Vec<B::View>) -> Self {
             Self(views)
+        }
+    }
+
+    impl<B: Backend> IntoIterator for Children<B> {
+        type Item = B::View;
+        type IntoIter = std::vec::IntoIter<B::View>;
+
+        fn into_iter(self) -> Self::IntoIter {
+            self.0.into_iter()
         }
     }
 

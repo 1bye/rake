@@ -39,9 +39,10 @@ use rake_view_syntax as view;
 
 /// Builds a backend element tree from HTML-like markup.
 ///
-/// Exposed as `rake::view!`. Unqualified invocations and `gpui cx =>` select
-/// concrete GPUI construction, `portable cx =>` lowers through the backend
-/// type parameter `B` in scope, and `zgx =>` selects concrete zgx construction.
+/// Exposed as `rake::view!`. Unqualified invocations select concrete GPUI
+/// construction, `gpui cx =>` selects `GpuiDirectBackend` portable
+/// construction, `portable cx =>` lowers through the backend type parameter
+/// `B` in scope, and `zgx =>` selects concrete zgx construction.
 /// Supports
 /// unquoted/quoted text, `{expression}` children, `if`/`else`, `for`, and guarded `match`
 /// children with braced arm bodies. Untaken branches are not evaluated.
@@ -120,7 +121,11 @@ pub fn view(input: TokenStream) -> TokenStream {
 
     let expanded = facade().and_then(|rake| {
         if input.has_explicit_portable_backend() {
-            let backend = syn::Ident::new("B", proc_macro2::Span::call_site());
+            let backend = quote!(B);
+
+            input.expand_portable(&rake, &backend)
+        } else if input.has_explicit_gpui_backend() {
+            let backend = quote!(#rake::portable_direct::GpuiDirectBackend);
 
             input.expand_portable(&rake, &backend)
         } else if input.has_explicit_zgx_backend() {

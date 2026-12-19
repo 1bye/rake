@@ -1,0 +1,5 @@
+error: portable components do not support #[rest] properties
+ --> tests/ui/component/portable_rest.rs:3:5
+  |
+3 |     #[rest] extra: rake::portable::Children<B>,
+  |     ^^^^^^^

@@ -1110,6 +1110,23 @@ impl Cx {
         None
     }
 
+    /// Looks up a typed value provided on exactly this owner.
+    ///
+    /// Unlike [`Cx::context`], which walks the owner ancestry and returns the
+    /// closest match, this checks only this owner's own slot. Portable
+    /// component instances use it so a nested component of the same type
+    /// cannot observe an ancestor's instance before providing its own.
+    pub fn owner_context<T: Clone + 'static>(&self) -> Option<T> {
+        let owners = self.runtime.inner.owners.borrow();
+        let slot = owners
+            .get(self.owner.key.slot as usize)
+            .and_then(Option::as_ref)?;
+
+        slot.context
+            .get(&TypeId::of::<T>())
+            .and_then(|value| value.downcast_ref::<T>().cloned())
+    }
+
     /// Runs cleanup when this owner is disposed, or before the running effect's
     /// next execution when called inside that effect.
     pub fn on_cleanup(&mut self, cleanup: impl FnOnce() + 'static) {

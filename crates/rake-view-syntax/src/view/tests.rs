@@ -880,3 +880,100 @@ fn links_preserve_reactive_text_and_labels() {
         assert!(expanded.contains("resolve_into (label"));
     }
 }
+
+fn expand_portable(source: &str) -> syn::Result<proc_macro2::TokenStream> {
+    syn::parse_str::<View>(source)?.expand_portable(&quote!(::rake), &quote!(B))
+}
+
+#[test]
+fn portable_selectors_parse_and_expand() {
+    let gpui = syn::parse_str::<View>("gpui cx => <div/>").unwrap();
+
+    assert!(gpui.has_explicit_gpui_backend());
+    assert!(!gpui.has_explicit_portable_backend());
+    assert!(!gpui.has_explicit_zgx_backend());
+
+    let portable = syn::parse_str::<View>("portable cx => <div/>").unwrap();
+
+    assert!(portable.has_explicit_portable_backend());
+    assert!(!portable.has_explicit_gpui_backend());
+
+    let expanded = portable
+        .expand_portable(&quote!(::rake), &quote!(B))
+        .expect("portable markup lowers");
+
+    syn::parse2::<syn::Expr>(expanded).expect("expands to one Rust expression");
+}
+
+#[test]
+fn portable_component_tag_lowers_to_scoped_instantiation() {
+    let expanded =
+        expand_portable(r#"cx => <Card title="Hi" count={rows.len()}><p>"body"</p></Card>"#)
+            .expect("component tag lowers");
+    let text = expanded.to_string();
+
+    assert!(text.contains("CardProps"), "{text}");
+    assert!(text.contains("instantiate"), "{text}");
+    assert!(text.contains("new_with_children"), "{text}");
+    assert!(text.contains("scope"), "{text}");
+    assert!(text.contains("occurrence"), "{text}");
+
+    syn::parse2::<syn::Expr>(expanded).expect("expands to one Rust expression");
+}
+
+#[test]
+fn portable_component_tag_without_children_uses_plain_new() {
+    let expanded = expand_portable(r#"cx => <Card title="Hi"/>"#).expect("component tag lowers");
+    let text = expanded.to_string();
+
+    assert!(text.contains("instantiate"), "{text}");
+    assert!(!text.contains("new_with_children"), "{text}");
+}
+
+#[test]
+fn portable_component_tag_rejects_generic_arguments() {
+    // Tag paths cannot carry generic arguments; both spellings fail parsing
+    // before lowering, and `component` keeps a defensive check regardless.
+    assert!(syn::parse_str::<View>(r#"cx => <Card::<B> title="x"/>"#).is_err());
+    assert!(syn::parse_str::<View>(r#"cx => <Card<B> title="x"/>"#).is_err());
+}
+
+#[test]
+fn portable_component_tag_rejects_children_attr_and_markup() {
+    let error = expand_portable(r#"cx => <Card children={kids}><p>"x"</p></Card>"#)
+        .expect_err("conflicting children rejected");
+
+    assert!(
+        error
+            .to_string()
+            .contains("children attribute or nested markup"),
+        "{error}"
+    );
+}
+
+#[test]
+fn portable_component_tag_rejects_unsupported_events() {
+    let error = expand_portable(r#"cx => <Card on:custom={handler}/>"#)
+        .expect_err("unsupported event rejected");
+
+    assert!(
+        error
+            .to_string()
+            .contains("unsupported portable component event"),
+        "{error}"
+    );
+}
+
+#[test]
+fn portable_keyed_component_row_skips_id_prop() {
+    let expanded = expand_portable(
+        r#"cx => <ul>for row in rows { <Card id={row.id} title={row.name}/> }</ul>"#,
+    )
+    .expect("keyed component row lowers");
+    let text = expanded.to_string();
+
+    assert!(text.contains("keyed"), "{text}");
+    assert!(text.contains("instantiate"), "{text}");
+
+    syn::parse2::<syn::Expr>(expanded).expect("expands to one Rust expression");
+}
