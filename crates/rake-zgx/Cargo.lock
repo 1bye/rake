@@ -3120,6 +3120,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rake-theme"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "rake-reactive",
+ "rake-view-core",
+]
+
+[[package]]
 name = "rake-view-core"
 version = "0.1.0-alpha.7"
 dependencies = [
@@ -3152,6 +3160,7 @@ dependencies = [
  "rake-app",
  "rake-core",
  "rake-reactive",
+ "rake-theme",
  "rake-view-core",
  "thiserror 2.0.21",
  "tracing",

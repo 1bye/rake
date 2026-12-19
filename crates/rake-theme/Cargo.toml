@@ -1,0 +1,16 @@
+[package]
+name = "rake-theme"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Renderer-neutral theme tokens for Rake portable views"
+
+[lints]
+workspace = true
+
+[dependencies]
+rake-reactive = { version = "=0.1.0-alpha.7", path = "../rake-reactive" }
+rake-view-core = { version = "=0.1.0-alpha.7", path = "../rake-view" }

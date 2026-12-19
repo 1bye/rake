@@ -20,7 +20,7 @@ use rake_reactive::{BackendHooks, Cx, LocalBoxFuture, Owner, Runtime, TaskCancel
 use rake_view_core::portable::{
     Align, Backend, ButtonSpec, Capabilities, ClickEvent, ContainerSpec, Cursor, Direction,
     Display, ElementKind, EventHandlers, FlexWrap, Length, Overflow, Setup, Style, StyleProperty,
-    TextAlign, Visibility, warn_unsupported,
+    TextAlign, ThemeColor, ThemeRadius, ThemeText, Visibility, warn_unsupported,
 };
 
 pub use rake_view_core::portable::{Backend as PortableBackend, Setup as PortableSetup};
@@ -152,7 +152,85 @@ fn with_length(
     }
 }
 
-fn apply_zgx_style(mut view: View, style: &Style) -> View {
+#[derive(Clone, Copy)]
+enum ThemedProp {
+    Background(ThemeColor),
+    Foreground(ThemeColor),
+    BorderColor(ThemeColor),
+    Radius(ThemeRadius),
+    Text(ThemeText),
+}
+
+/// The bridged zgx-side copy of the installed neutral theme signal.
+#[derive(Clone)]
+struct ZgxThemeSignal(zgx::reactive::Signal<rake_theme::Theme>);
+
+/// Returns a zgx signal mirroring the installed neutral theme, creating the
+/// copy-out bridge on first use within this owner subtree.
+fn theme_signal(cx: &mut Cx) -> Option<ZgxThemeSignal> {
+    let neutral = rake_theme::current(cx)?;
+
+    if let Some(bridge) = cx.context::<ZgxThemeSignal>() {
+        return Some(bridge);
+    }
+
+    let signal = zgx_runtime().signal(neutral.get(cx));
+    let writer = signal.clone();
+
+    cx.provide(ZgxThemeSignal(signal.clone()));
+
+    cx.effect(move |cx| {
+        writer.set(neutral.get(cx));
+    });
+    cx.runtime().flush();
+
+    Some(ZgxThemeSignal(signal))
+}
+
+fn themed_view(view: View, theme: &rake_theme::Theme, prop: ThemedProp) -> View {
+    match prop {
+        ThemedProp::Background(role) => view.bg(zgx_color(theme.color(role))),
+        ThemedProp::Foreground(role) => view.text_color(zgx_color(theme.color(role))),
+        ThemedProp::BorderColor(role) => view.border_color(zgx_color(theme.color(role))),
+        ThemedProp::Radius(role) => view.rounded(theme.radius(role)),
+        ThemedProp::Text(role) => {
+            let text = theme.text_style(role);
+
+            view.text_size(text.size)
+                .line_height(text.line_height)
+                .font_weight(text.weight)
+        }
+    }
+}
+
+fn themed_styles(theme: &rake_theme::Theme, props: &[ThemedProp]) -> zgx::style::Styles {
+    let mut styles = zgx::style::Styles::new();
+
+    for prop in props {
+        styles = match *prop {
+            ThemedProp::Background(role) => styles.bg(zgx_color(theme.color(role))),
+            ThemedProp::Foreground(role) => styles.text_color(zgx_color(theme.color(role))),
+            ThemedProp::BorderColor(role) => {
+                styles.border_color(zgx_color(theme.color(role)))
+            }
+            ThemedProp::Radius(role) => styles.rounded(theme.radius(role)),
+            ThemedProp::Text(role) => {
+                let text = theme.text_style(role);
+
+                styles
+                    .text_size(text.size)
+                    .line_height(text.line_height)
+                    .font_weight(text.weight)
+            }
+        };
+    }
+
+    styles
+}
+
+fn apply_zgx_style(cx: &mut Cx, mut view: View, style: &Style) -> View {
+    let mut themed = Vec::new();
+
     for item in &style.items {
         view = match &item.property {
             StyleProperty::Display(Display::Flex) => view.flex(),
@@ -297,12 +375,45 @@ fn apply_zgx_style(mut view: View, style: &Style) -> View {
             StyleProperty::Cursor(Cursor::Pointer) => view.cursor(zgx::cursor::Cursor::Pointer),
             StyleProperty::Cursor(Cursor::Text) => view.cursor(zgx::cursor::Cursor::Text),
             StyleProperty::Cursor(Cursor::Default) => view.cursor(zgx::cursor::Cursor::Default),
+            StyleProperty::ThemedBackground(role) => {
+                themed.push(ThemedProp::Background(*role));
+                view
+            }
+            StyleProperty::ThemedForeground(role) => {
+                themed.push(ThemedProp::Foreground(*role));
+                view
+            }
+            StyleProperty::ThemedBorderColor(role) => {
+                themed.push(ThemedProp::BorderColor(*role));
+                view
+            }
+            StyleProperty::ThemedRadius(role) => {
+                themed.push(ThemedProp::Radius(*role));
+                view
+            }
+            StyleProperty::ThemedText(role) => {
+                themed.push(ThemedProp::Text(*role));
+                view
+            }
             StyleProperty::SelectedTextColor(_)
             | StyleProperty::Shadow
             | StyleProperty::Unsupported(_) => {
                 unsupported(&item.property, item);
                 view
             }
+        };
+    }
+
+    if !themed.is_empty() {
+        view = match theme_signal(cx) {
+            Some(ZgxThemeSignal(signal)) => {
+                let props = themed;
+
+                view.reactive_style(move || themed_styles(&signal.get(), &props))
+            }
+            None => themed
+                .iter()
+                .fold(view, |view, prop| themed_view(view, &rake_theme::resolve(cx), *prop)),
         };
     }
 
@@ -325,7 +436,7 @@ impl Backend for ZgxBackend {
     }
 
     fn container(
-        _cx: &mut Setup<Self>,
+        cx: &mut Setup<Self>,
         spec: ContainerSpec,
         children: Vec<Self::View>,
         events: EventHandlers,
@@ -351,7 +462,7 @@ impl Backend for ZgxBackend {
             return compose::text("\n");
         }
 
-        apply_zgx_style(view, &spec.style).children(children)
+        apply_zgx_style(cx.cx(), view, &spec.style).children(children)
     }
 
     fn text(_cx: &mut Setup<Self>, text: &str) -> Self::View {
@@ -399,7 +510,7 @@ impl Backend for ZgxBackend {
                 runtime.flush();
             });
 
-        view = apply_zgx_style(view, &spec.style);
+        view = apply_zgx_style(cx.cx(), view, &spec.style);
 
         if let Some(label) = spec.aria_label.or(spec.id) {
             view = view.accessible_label(label);
