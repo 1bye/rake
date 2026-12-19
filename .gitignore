@@ -1,5 +1,7 @@
 /target/
 crates/rake-zgx/target/
+vendor/gpui-pre/target/
+vendor/gpui-pre/Cargo.lock
 /dist/
 __pycache__/
 .DS_Store
