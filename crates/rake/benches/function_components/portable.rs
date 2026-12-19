@@ -38,12 +38,7 @@ impl PortableControl {
         inner.next = Some(next);
     }
 
-    fn register(
-        &self,
-        row: u32,
-        values: Vec<PortableSignal<i32>>,
-        rendered: PortableSignal<i32>,
-    ) {
+    fn register(&self, row: u32, values: Vec<PortableSignal<i32>>, rendered: PortableSignal<i32>) {
         let mut inner = self.inner.borrow_mut();
 
         inner.values.insert(row, values);
@@ -157,9 +152,7 @@ fn PortableRow<B: Backend>(
 
     control.register(row, values.clone(), rendered);
 
-    let total = cx.memo(move |cx| {
-        values.iter().map(|value| value.get(cx)).sum::<i32>()
-    });
+    let total = cx.memo(move |cx| values.iter().map(|value| value.get(cx)).sum::<i32>());
     cx.cx().on_cleanup({
         let control = control.clone();
 
@@ -191,11 +184,7 @@ fn PortableBench<B: Backend>(
     }
 }
 
-fn bump_values(
-    scenario: &str,
-    control: &PortableControl,
-    cx: &PortableCx,
-) -> Option<Vec<u32>> {
+fn bump_values(scenario: &str, control: &PortableControl, cx: &PortableCx) -> Option<Vec<u32>> {
     let rows = control.row_ids(cx);
     let count = match scenario {
         "leaf" => rows.len().min(1),
@@ -318,5 +307,8 @@ pub fn measure(scenario: &str, count: usize, signals: usize, samples: usize) {
             "initial_handles_disposed": !signals_alive
         })
     );
-    assert!(!signals_alive, "component retained row signals after unmount");
+    assert!(
+        !signals_alive,
+        "component retained row signals after unmount"
+    );
 }
