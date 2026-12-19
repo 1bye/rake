@@ -958,8 +958,26 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
             #new_with_children
 
             /// Runs setup once for this owner and returns the backend view.
+            ///
+            /// Every call scopes the instance under a child owner keyed by the
+            /// callsite and its per-pass occurrence, so direct calls outside
+            /// `view!` markup get the same owner isolation as lowered component
+            /// tags. Repeated calls from a stable call order reuse the owner;
+            /// conditional or looping call sites should use [`Setup::scope`].
+            #[track_caller]
             #[allow(unused_variables, reason = "Setup statements and the view tail may use different properties.")]
             pub fn instantiate(self, #setup_ident: #setup_ty) #output {
+                let __rake_caller = ::std::panic::Location::caller();
+                let __rake_location = #rake::portable::SourceLocation::new(
+                    __rake_caller.file(),
+                    __rake_caller.line(),
+                    __rake_caller.column(),
+                );
+                let __rake_occurrence = #setup_ident.occurrence(&__rake_location);
+
+                #setup_ident.scope(
+                    ("rake::portable::component", __rake_location, __rake_occurrence),
+                    move |#setup_ident| {
                 let #name { props, children, .. } = self;
 
                 if let ::core::option::Option::Some(__instance) =
@@ -1018,6 +1036,8 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
                         (**__build)(#build_param)
                     }
                 })
+                    },
+                )
             }
         }
     })

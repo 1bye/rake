@@ -1461,12 +1461,10 @@ mod tests {
 
         let (_root, cx) = cx.add_window_view(move |_window, _cx| {
             DirectRoot::new(root_ncx, root_ambient, move |setup| {
-                setup.scope("counter", |setup| {
-                    portable_counter::Counter::<GpuiDirectBackend>::new(
-                        portable_counter::CounterProps {},
-                    )
-                    .instantiate(setup)
-                })
+                portable_counter::Counter::<GpuiDirectBackend>::new(
+                    portable_counter::CounterProps {},
+                )
+                .instantiate(setup)
             })
         });
 

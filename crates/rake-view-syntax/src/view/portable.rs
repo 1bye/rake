@@ -939,13 +939,14 @@ impl<'a> Lower<'a> {
             }
         };
 
+        // `instantiate` scopes the instance itself (callsite + per-pass
+        // occurrence), so component tags need no explicit scope here. Props
+        // and children are still evaluated under the caller's owner.
         let instantiate = if children_attr.is_some() || !element.children.is_empty() {
-            quote!(#component_path::new_with_children(__rake_props, __rake_children).instantiate(__rake_component_cx))
+            quote!(#component_path::new_with_children(__rake_props, __rake_children).instantiate(&mut *#cx))
         } else {
-            quote!(#component_path::new(__rake_props).instantiate(__rake_component_cx))
+            quote!(#component_path::new(__rake_props).instantiate(&mut *#cx))
         };
-
-        let location = location(element.tag.span(), rake);
 
         Ok(Expanded::single(quote! {{
             #markup_lets
@@ -958,14 +959,7 @@ impl<'a> Lower<'a> {
                 }
             };
             #children_let
-            let __rake_scope = (
-                "rake::portable::component",
-                #location,
-                #cx.occurrence(&#location),
-            );
-            #cx.scope(__rake_scope, move |__rake_component_cx| {
-                #instantiate
-            })
+            #instantiate
         }}))
     }
 }

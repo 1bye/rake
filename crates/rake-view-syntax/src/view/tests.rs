@@ -906,7 +906,7 @@ fn portable_selectors_parse_and_expand() {
 }
 
 #[test]
-fn portable_component_tag_lowers_to_scoped_instantiation() {
+fn portable_component_tag_lowers_to_self_scoped_instantiation() {
     let expanded =
         expand_portable(r#"cx => <Card title="Hi" count={rows.len()}><p>"body"</p></Card>"#)
             .expect("component tag lowers");
@@ -915,8 +915,9 @@ fn portable_component_tag_lowers_to_scoped_instantiation() {
     assert!(text.contains("CardProps"), "{text}");
     assert!(text.contains("instantiate"), "{text}");
     assert!(text.contains("new_with_children"), "{text}");
-    assert!(text.contains("scope"), "{text}");
-    assert!(text.contains("occurrence"), "{text}");
+    // `instantiate` scopes the instance itself; the tag lowering stays flat.
+    assert!(!text.contains("scope"), "{text}");
+    assert!(!text.contains("occurrence"), "{text}");
 
     syn::parse2::<syn::Expr>(expanded).expect("expands to one Rust expression");
 }
