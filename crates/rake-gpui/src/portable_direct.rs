@@ -269,7 +269,7 @@ impl RenderOnce for LazyBoundText {
         #[cfg(test)]
         bump(|stats| stats.bound_text_created += 1);
 
-        // rake-lint: allow(gpui-render-new) Deferred materialization: per-slot entity created exactly once, cached in DirectShared, reused on every later render.
+        // rake-lint: allow(gpui-render-new) Deferred materialization: per-slot entity created exactly once, cached in DirectNodes, reused on every later render.
         let entity = cx.new(|_cx| BoundTextNode {
             ncx: self.ncx,
             compute: Rc::clone(&self.slot.compute),
@@ -408,7 +408,7 @@ where
         #[cfg(test)]
         bump(|stats| stats.keyed_created += 1);
 
-        // rake-lint: allow(gpui-render-new) Deferred materialization: per-slot entity created exactly once, cached in DirectShared, reused on every later render.
+        // rake-lint: allow(gpui-render-new) Deferred materialization: per-slot entity created exactly once, cached in DirectNodes, reused on every later render.
         let entity = cx.new(|_cx| KeyedRowsNode {
             ncx: self.ncx,
             keyed: Rc::clone(&self.keyed),
@@ -587,7 +587,7 @@ where
         #[cfg(test)]
         bump(|stats| stats.conditional_created += 1);
 
-        // rake-lint: allow(gpui-render-new) Deferred materialization: per-slot entity created exactly once, cached in DirectShared, reused on every later render.
+        // rake-lint: allow(gpui-render-new) Deferred materialization: per-slot entity created exactly once, cached in DirectNodes, reused on every later render.
         let entity = cx.new(|_cx| ConditionalNode {
             ncx: self.ncx,
             conditional: Rc::clone(&self.conditional),
@@ -1040,6 +1040,7 @@ struct LazyDirectRoot {
 
 impl RenderOnce for LazyDirectRoot {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        // rake-lint: allow(gpui-render-new) Deferred materialization: Backend::root has no &mut App, so the DirectRoot entity is created once here when the element materializes.
         cx.new(|_cx| DirectRoot::shared(self.ncx, self.ambient, self.build))
             .into_any_element()
     }
