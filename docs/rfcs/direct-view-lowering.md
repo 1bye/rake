@@ -191,6 +191,28 @@ but have different branch owners.
 newtype over the existing private `OwnerKey`) in `rake-reactive`. This is the
 only neutral-runtime change the design requires.
 
+### Identity when one `view!` site runs more than once per owner
+
+`(owner, location)` is not unique on its own. A helper function that contains
+`view!` and is called twice under the same parent runs the same source
+locations under the same owner, so both calls would share one registry slot
+and the second call would reuse the first call's reactive state.
+
+The registry key is therefore `(owner, location, occurrence)`. `occurrence` is
+a per-pass counter for each `(owner, location)` pair, reset at the start of
+every construction pass (`DirectRoot` render, keyed-row render, conditional
+branch render). Two calls of the same helper get occurrences 0 and 1.
+
+Occurrence numbering is stable only while the call order under an owner is
+stable. When helper calls are made conditionally or in a loop in plain Rust
+(outside `view!` control flow, which already creates child owners), the
+caller wraps each call in an explicit scope:
+`setup.scope(key, |setup| card(setup, item))`. `Setup::scope` creates or
+reuses a child owner keyed by `(owner, key)` and disposes it when the key is
+not seen during a pass. Debug builds warn when one `(owner, location)` pair
+records more than one occurrence in a pass without a scope, because that
+pattern is correct only for a fixed call order.
+
 ### Why `Ambient` instead of ambient-free constructors
 
 `bound_text`/`keyed`/`conditional` must create backend entities and schedule
@@ -223,7 +245,7 @@ pub struct GpuiAmbient {
 }
 ```
 
-`DirectNodes` is `HashMap<(OwnerId, SourceLocation), Box<dyn Any>>` holding
+`DirectNodes` is `HashMap<(OwnerId, SourceLocation, u32), Box<dyn Any>>` (the `u32` is the occurrence) holding
 per-node slots; entries are purged when their owner is disposed (keyed /
 conditional nodes purge row/branch owners explicitly; the root entity drops
 the whole map on release).
@@ -442,6 +464,16 @@ gates every GPUI-visible step — no regression beyond noise.
 9. **Delete** `expand_unified`, `expand_zgx` (fold selector into the shared
    emitter), `PortableView`, `PortableRoot`, `native_view!` residue, and the
    old `Backend` v1 signatures. `rake::reactive` stays for non-view GPUI state.
+
+## Owner decisions (2026-12-19)
+
+- **zgx emitter staging accepted.** Steps 2-8 unify the GPUI and portable
+  paths. `expand_zgx` stays as the zgx selector's emitter until a feature
+  parity audit, and is folded into the shared emitter in step 9.
+- **`gpui:` attribute prefix accepted** for GPUI-only per-node hooks.
+- **Identity includes an occurrence counter and explicit scopes** (see
+  "Identity when one `view!` site runs more than once per owner").
+- Implementation proceeds with steps 2-4.
 
 ## Risks and open questions
 
