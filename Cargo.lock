@@ -7714,6 +7714,7 @@ dependencies = [
  "objc2-user-notifications",
  "oo7",
  "pathfinder_simd",
+ "portable-counter",
  "rake-blaze-live",
  "rake-client",
  "rake-core",

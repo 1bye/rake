@@ -25,5 +25,6 @@ tracing = "0.1"
 members = ["../../examples/zgx-hello", "../../examples/portable-counter-zgx"]
 
 [dev-dependencies]
+portable-counter = { version = "=0.1.0", path = "../../examples/portable-counter" }
 rake-app = { version = "=0.1.0-alpha.7", path = "../rake", default-features = false }
 trybuild = "1"
