@@ -761,12 +761,14 @@ mod tests {
         let theme = rake_theme::install(&mut root, rake_theme::Theme::light());
         let mut setup = Setup::<ZgxBackend>::new(root.clone());
         let location = rake_view_core::portable::SourceLocation::default();
+
         let style = Style::from_utilities(&[
             rake_view_core::portable::UtilityUse::new("bg-surface", location.clone()),
             rake_view_core::portable::UtilityUse::new("text-ink", location.clone()),
             rake_view_core::portable::UtilityUse::new("rounded-control", location.clone()),
             rake_view_core::portable::UtilityUse::new("text-body", location),
         ]);
+
         let view = ZgxBackend::container(
             &mut setup,
             ContainerSpec {
@@ -776,6 +778,7 @@ mod tests {
             vec![],
             EventHandlers::default(),
         );
+
         let _handle = ui.mount(view);
 
         neutral.flush();

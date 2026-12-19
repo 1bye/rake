@@ -1008,11 +1008,13 @@ pub mod theme {
     fn apply(cx: &mut App) {
         let (signal, runtime, theme) = {
             let selection = cx.global::<Selection>();
+
             let theme =
                 Theme::for_preference(selection.preference, system_dark(selection.appearance));
 
             (selection.signal, selection.runtime.clone(), theme)
         };
+
         let ncx = runtime.root_cx();
 
         signal.set_if_changed(&ncx, theme);
@@ -1046,10 +1048,12 @@ pub mod theme {
                 }
 
                 let appearance = window.appearance();
+
                 let preference = {
                     let selection = cx.global_mut::<Selection>();
 
                     selection.appearance = appearance;
+
                     selection.preference
                 };
 
@@ -1087,6 +1091,7 @@ mod tests {
         let mut ncx = runtime.root_cx();
         let theme = rake_theme::install(&mut ncx, rake_theme::Theme::light());
         let location = SourceLocation::default();
+
         let style = Style::from_utilities(&[
             UtilityUse::new("bg-surface", location.clone()),
             UtilityUse::new("text-ink", location.clone()),
@@ -1094,7 +1099,9 @@ mod tests {
             UtilityUse::new("rounded-control", location.clone()),
             UtilityUse::new("text-body", location),
         ]);
+
         let mut setup = Setup::<GpuiBackend>::new(ncx);
+
         let view = GpuiBackend::container(
             &mut setup,
             ContainerSpec {
@@ -1104,6 +1111,7 @@ mod tests {
             vec![],
             EventHandlers::default(),
         );
+
         let root_runtime = runtime.clone();
         let (root, cx) = cx.add_window_view(move |_, _| PortableRoot::new(root_runtime, view));
 
