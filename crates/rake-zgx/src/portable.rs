@@ -24,8 +24,8 @@ use rake_view_core::portable::{
 };
 
 pub use rake_view_core::portable;
-pub use rake_view_core::portable::{Backend as PortableBackend, Setup as PortableSetup};
 pub use rake_view_core::portable::mount;
+pub use rake_view_core::portable::{Backend as PortableBackend, Setup as PortableSetup};
 use zgx::compose::{self, View};
 use zgx::input::{EventPhase, InputEvent as ZgxInputEvent, Key as ZgxKey};
 use zgx::reactive::Runtime as ZgxRuntime;
@@ -280,10 +280,7 @@ fn portable_key_text(key: &ZgxKey) -> Option<String> {
 /// Records the latest pointer position on `view` so click handlers can
 /// report where activation happened; zgx's `Activate` event carries no
 /// coordinates of its own.
-fn track_pointer_position(
-    view: View,
-    position: Rc<Cell<Option<(f32, f32)>>>,
-) -> View {
+fn track_pointer_position(view: View, position: Rc<Cell<Option<(f32, f32)>>>) -> View {
     view.on_event(move |cx| {
         if cx.phase == EventPhase::Capture {
             return;
@@ -304,12 +301,7 @@ fn track_pointer_position(
 /// activates nodes only on primary press or keyboard, and its `Activate`
 /// event has no position or button payload. Key events fire on target and
 /// bubble phases with the same key/modifier mapping `expand_zgx` documents.
-fn attach_events(
-    mut view: View,
-    events: EventHandlers,
-    owner_cx: Cx,
-    runtime: Runtime,
-) -> View {
+fn attach_events(mut view: View, events: EventHandlers, owner_cx: Cx, runtime: Runtime) -> View {
     let EventHandlers {
         on_click,
         on_key_down,
@@ -588,24 +580,9 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
                         View::mt_percent as fn(View, f32) -> View,
                         View::mt_auto as fn(View) -> View,
                     ),
-                    (
-                        edges.right,
-                        View::mr,
-                        View::mr_percent,
-                        View::mr_auto,
-                    ),
-                    (
-                        edges.bottom,
-                        View::mb,
-                        View::mb_percent,
-                        View::mb_auto,
-                    ),
-                    (
-                        edges.left,
-                        View::ml,
-                        View::ml_percent,
-                        View::ml_auto,
-                    ),
+                    (edges.right, View::mr, View::mr_percent, View::mr_auto),
+                    (edges.bottom, View::mb, View::mb_percent, View::mb_auto),
+                    (edges.left, View::ml, View::ml_percent, View::ml_auto),
                 ] {
                     view = with_margin_edge(view, edge, px, percent, auto);
                 }
@@ -632,12 +609,11 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
                 let mut widths = [0_f32; 4];
                 let mut resolved = true;
 
-                for (slot, edge) in widths.iter_mut().zip([
-                    edges.top,
-                    edges.right,
-                    edges.bottom,
-                    edges.left,
-                ]) {
+                for (slot, edge) in
+                    widths
+                        .iter_mut()
+                        .zip([edges.top, edges.right, edges.bottom, edges.left])
+                {
                     match edge {
                         None => {}
                         Some(Length::Px(value)) => *slot = value,
@@ -991,8 +967,7 @@ impl Backend for ZgxBackend {
                             cx: child_cx.clone(),
                         });
 
-                        let mut setup =
-                            Setup::<ZgxBackend>::new(child_cx, row_ambient.clone());
+                        let mut setup = Setup::<ZgxBackend>::new(child_cx, row_ambient.clone());
 
                         row(value, &mut setup)
                     }
@@ -1500,11 +1475,7 @@ mod tests {
         rows.set(&root.clone(), vec![3, 2, 1]);
         neutral.flush();
         zgx_runtime.flush();
-        assert_eq!(
-            seen.borrow().len(),
-            3,
-            "reordering rebuilt retained rows"
-        );
+        assert_eq!(seen.borrow().len(), 3, "reordering rebuilt retained rows");
 
         let row_two = signals
             .borrow()
@@ -1539,21 +1510,17 @@ mod tests {
         let mut ui = zgx::widgets::Ui::with_runtime(zgx_runtime.clone(), 200., 100.);
         let dropped = Rc::new(Cell::new(false));
         let task_dropped = dropped.clone();
-        let view = portable::mount::<ZgxBackend>(
-            &neutral,
-            zgx_runtime.clone(),
-            move |setup| {
-                let capture = Capture(task_dropped.clone());
+        let view = portable::mount::<ZgxBackend>(&neutral, zgx_runtime.clone(), move |setup| {
+            let capture = Capture(task_dropped.clone());
 
-                setup.cx().spawn(async move {
-                    let _capture = capture;
+            setup.cx().spawn(async move {
+                let _capture = capture;
 
-                    pending::<()>().await;
-                });
+                pending::<()>().await;
+            });
 
-                ZgxBackend::text(setup, "task")
-            },
-        );
+            ZgxBackend::text(setup, "task")
+        });
         let handle = ui.mount(view);
 
         assert_eq!(executor.borrow_mut().tick(), 1);
@@ -1585,36 +1552,30 @@ mod tests {
 
         for _ in 0..2 {
             let probe = dropped.clone();
-            let view = portable::mount::<ZgxBackend>(
-                &neutral,
-                zgx_runtime.clone(),
-                move |setup| {
-                    // A neutral signal owned by the root subtree: its drop
-                    // proves owner disposal reached signal state.
-                    let _probe = setup.signal(Probe(probe.clone()));
-                    let rows = setup.signal(vec![1_u32, 2]);
-                    let selected = setup.signal(true);
+            let view = portable::mount::<ZgxBackend>(&neutral, zgx_runtime.clone(), move |setup| {
+                // A neutral signal owned by the root subtree: its drop
+                // proves owner disposal reached signal state.
+                let _probe = setup.signal(Probe(probe.clone()));
+                let rows = setup.signal(vec![1_u32, 2]);
+                let selected = setup.signal(true);
 
-                    let keyed = ZgxBackend::keyed(
-                        setup,
-                        SourceLocation::new("test", 0, 0),
-                        move |cx| rows.get(cx),
-                        |row| *row,
-                        |row, setup| ZgxBackend::text(setup, &row.to_string()),
-                    );
+                let keyed = ZgxBackend::keyed(
+                    setup,
+                    SourceLocation::new("test", 0, 0),
+                    move |cx| rows.get(cx),
+                    |row| *row,
+                    |row, setup| ZgxBackend::text(setup, &row.to_string()),
+                );
 
-                    let conditional = ZgxBackend::conditional(
-                        setup,
-                        SourceLocation::new("test", 0, 0),
-                        move |cx| selected.get(cx),
-                        move |shown, setup| {
-                            ZgxBackend::text(setup, if shown { "on" } else { "off" })
-                        },
-                    );
+                let conditional = ZgxBackend::conditional(
+                    setup,
+                    SourceLocation::new("test", 0, 0),
+                    move |cx| selected.get(cx),
+                    move |shown, setup| ZgxBackend::text(setup, if shown { "on" } else { "off" }),
+                );
 
-                    compose::column().children(vec![keyed, conditional])
-                },
-            );
+                compose::column().children(vec![keyed, conditional])
+            });
             let handle = ui.mount(view);
 
             neutral.flush();

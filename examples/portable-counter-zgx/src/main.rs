@@ -91,11 +91,10 @@ impl ZgxRouteMount<Destination> for CounterMount {
 
         // portable::mount routes construction through Backend::root, whose
         // retained guard disposes the neutral owner subtree on unmount.
-        let view = rake_zgx::portable::mount::<ZgxBackend>(
-            &runtime,
-            context.runtime.clone(),
-            |setup| Counter::<ZgxBackend>::new().instantiate(setup),
-        );
+        let view =
+            rake_zgx::portable::mount::<ZgxBackend>(&runtime, context.runtime.clone(), |setup| {
+                Counter::<ZgxBackend>::new().instantiate(setup)
+            });
 
         self.shared
             .set((runtime, control))
