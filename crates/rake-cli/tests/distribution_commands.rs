@@ -164,14 +164,12 @@ else:raise AssertionError(mode)
     )
     .unwrap();
     fs::write(root.path().join("src/main.rs"),"fn main(){let resources=rake_resources::resources!().unwrap();println!(\"{}\",std::fs::read_to_string(resources.runtime(\"codec\").unwrap().join(\"info.txt\")).unwrap());}").unwrap();
-    assert!(
-        Command::new("cargo")
-            .args(["generate-lockfile", "--offline", "--manifest-path"])
-            .arg(root.path().join("Cargo.toml"))
-            .status()
-            .unwrap()
-            .success()
-    );
+    fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/offline-lockfile/extension-consumer/Cargo.lock"),
+        root.path().join("Cargo.lock"),
+    )
+    .unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_rake"))
         .args(["bundle", "--native", "--debug", "--manifest-path"])
         .arg(root.path().join("Cargo.toml"))
