@@ -3149,6 +3149,7 @@ version = "0.1.0-alpha.7"
 dependencies = [
  "event-listener",
  "futures",
+ "portable-counter",
  "rake-app",
  "rake-core",
  "rake-reactive",

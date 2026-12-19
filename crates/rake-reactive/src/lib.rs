@@ -658,6 +658,7 @@ impl Runtime {
 }
 
 /// A copyable owner handle in one reactive runtime.
+#[derive(PartialEq, Eq, Hash)]
 pub struct Owner {
     key: OwnerKey,
     not_send: PhantomData<Rc<()>>,

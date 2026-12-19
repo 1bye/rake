@@ -490,13 +490,27 @@ This branch carries a compiling proof behind tests/examples only (not wired
 into production `view!`):
 
 - `crates/rake-gpui/src/portable_direct.rs` — `GpuiDirectBackend`
-  (`View = AnyElement`) implementing the v2 contract subset used by the
-  portable vocabulary: direct `div()` construction, `BoundTextNode` /
-  `KeyedRowsNode` / `ConditionalNode` entities, lazy `RenderOnce`
-  materialization, the `(owner, location)` registry, neutral-effect
-  invalidation, and `DirectRoot` re-running construction per draw.
-- `examples/portable-counter` gains `direct_leaf`, one component source whose
-  `view!` lowers through `expand_portable` and instantiates on both backends.
-- `#[gpui::test]` coverage mounts the leaf on GPUI and asserts bound text,
-  keyed rows, and conditional branches update on signal writes; a `#[test]`
-  in `crates/rake-zgx` mounts the same leaf on `ZgxBackend` headlessly.
+  (`View = AnyElement`) implementing the portable `Backend` v1 signatures
+  directly: `div()` construction for containers/text/buttons, `BoundTextNode` /
+  `KeyedRowsNode` / `ConditionalNode` GPUI entities for reactive nodes, lazy
+  `RenderOnce` materialization, neutral-effect invalidation through
+  `install_direct_app`, and `DirectRoot` re-running construction per draw.
+- Because v1 signatures carry no `SourceLocation`, the spike keys its node
+  registry by `(owner, ordinal)` — a per-owner construction counter reset by
+  `DirectRoot`/node renders before each pass. This is the spike-only stand-in
+  for the `(owner, location)` keys the production trait grows in step 3; the
+  ordinal scheme is what the RFC's `location` parameters replace.
+- `examples/portable-counter` gains `DirectLeaf` + `direct_leaf_setup`, one
+  component source whose `view!(portable cx => ...)` lowers through
+  `expand_portable` and instantiates on both backends. The setup/view split
+  mirrors the two-phase shape step 6 gives `#[rake::component]`.
+- `#[gpui::test]` coverage in `portable_direct.rs` mounts the leaf on GPUI and
+  asserts bound text, keyed rows, and conditional branches update on signal
+  writes, and that a forced root rebuild reuses retained owners/entities
+  (no disposal churn). `crates/rake-zgx/tests/direct_lowering.rs` mounts the
+  same leaf on `ZgxBackend` headlessly and asserts scene text updates.
+- Environment note: the `rake-zgx` workspace needs `libdbus-1` for
+  `zgx-desktop`; devbox has the runtime lib but no `-dev` package, so the
+  spike verification used a user-space `dbus-1.pc` + `libdbus-1.so` symlink
+  under `~/.local` (`PKG_CONFIG_PATH=$HOME/.local/lib/pkgconfig`). CI images
+  already carry the dev package.

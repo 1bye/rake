@@ -172,3 +172,93 @@ pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
         </section>
     }
 }
+
+/// Direct-lowering proof leaf.
+///
+/// [`direct_leaf_setup`] installs the leaf's signals once; [`DirectLeaf::view`]
+/// re-runs the portable lowering on every render. This mirrors the setup/view
+/// split the RFC proposes for `#[rake::component]` under direct lowering: the
+/// production component macro will generate the same two-phase shape.
+#[derive(Clone)]
+pub struct DirectLeaf {
+    /// Incremented by the increment button.
+    pub count: Signal<u32>,
+    /// Keyed row values.
+    pub rows: Signal<Vec<u32>>,
+    /// Next row value.
+    pub next: Signal<u32>,
+}
+
+/// Installs the leaf's signals once, before the first construction pass.
+pub fn direct_leaf_setup<B: Backend>(cx: &mut Setup<B>) -> DirectLeaf {
+    DirectLeaf {
+        count: cx.signal(0_u32),
+        rows: cx.signal(vec![1_u32, 2, 3]),
+        next: cx.signal(4_u32),
+    }
+}
+
+impl DirectLeaf {
+    /// Backend-generic view lowered through `view!(portable cx => ...)`.
+    ///
+    /// Exercises containers, classes, static and bound text, buttons,
+    /// conditionals, and a keyed list — the same portable vocabulary `Counter`
+    /// uses, minus component-macro sugar.
+    pub fn view<B: Backend>(&self, cx: &mut Setup<B>) -> B::View {
+        let count = self.count;
+        let rows = self.rows;
+        let next = self.next;
+
+        rake::view! { portable cx =>
+            <section class="flex flex-col gap-2 p-3 w-full">
+                <h2 class="font-bold text-lg">"Direct lowering"</h2>
+                <p class="text-[#444444]">
+                    "Count: "
+                    {count.get(cx)}
+                    " ("
+                    {count.get(cx) * 2}
+                    ")"
+                </p>
+                <div class="flex flex-row gap-2">
+                    <button
+                        id="increment"
+                        aria-label="Increment"
+                        on:click={
+                            move |cx| {
+                                count.update(cx, |value| *value += 1);
+                            }
+                        }
+                    >
+                        "Increment"
+                    </button>
+                    <button
+                        id="add-row"
+                        aria-label="Add row"
+                        on:click={
+                            move |cx| {
+                                let value = next.get(cx);
+                                rows.update(cx, |rows| rows.push(value));
+                                next.update(cx, |next| *next += 1);
+                            }
+                        }
+                    >
+                        "Add row"
+                    </button>
+                </div>
+                if count.get(cx).is_multiple_of(2) {
+                    <p class="text-[#666666]">"even"</p>
+                } else {
+                    <p class="text-[#666666]">"odd"</p>
+                }
+                <ul class="flex flex-col gap-1">
+                    for row in rows.get(cx) {
+                        <li id={row} class="flex-row gap-1">
+                            <span>"Row "</span>
+                            <strong>{row}</strong>
+                        </li>
+                    }
+                </ul>
+            </section>
+        }
+    }
+}

@@ -485,7 +485,7 @@ fn apply_border(mut element: Div, edges: rake_view_core::portable::Edges) -> Div
     element
 }
 
-fn apply_style(mut element: Div, style: &Style) -> Div {
+pub(crate) fn apply_style(mut element: Div, style: &Style) -> Div {
     for item in &style.items {
         element = match &item.property {
             StyleProperty::Display(Display::Flex) => element.flex(),
@@ -620,7 +620,7 @@ fn apply_style(mut element: Div, style: &Style) -> Div {
     element
 }
 
-fn portable_click(event: &gpui::ClickEvent) -> ClickEvent {
+pub(crate) fn portable_click(event: &gpui::ClickEvent) -> ClickEvent {
     let modifiers = event.modifiers();
     let position = event.position();
 
@@ -643,7 +643,11 @@ fn portable_click(event: &gpui::ClickEvent) -> ClickEvent {
     }
 }
 
-fn portable_key(kind: KeyEventKind, keystroke: &gpui::Keystroke, repeat: bool) -> KeyEvent {
+pub(crate) fn portable_key(
+    kind: KeyEventKind,
+    keystroke: &gpui::Keystroke,
+    repeat: bool,
+) -> KeyEvent {
     let key = match keystroke.key.as_str() {
         "tab" => rake_view_core::portable::Key::Tab,
         "enter" => rake_view_core::portable::Key::Enter,
@@ -761,7 +765,7 @@ fn attach_events(
     element.into_any_element()
 }
 
-fn base_direction(spec: &ContainerSpec) -> Direction {
+pub(crate) fn base_direction(spec: &ContainerSpec) -> Direction {
     spec.direction.unwrap_or(match spec.kind {
         Some(ElementKind::Paragraph)
         | Some(ElementKind::Span)

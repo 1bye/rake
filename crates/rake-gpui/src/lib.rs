@@ -74,6 +74,9 @@ pub mod reactive;
 
 pub mod portable;
 
+/// Direct backend-generic lowering spike (see `docs/rfcs/direct-view-lowering.md`).
+pub mod portable_direct;
+
 pub use rake_macros::component;
 
 #[cfg(feature = "locale")]
