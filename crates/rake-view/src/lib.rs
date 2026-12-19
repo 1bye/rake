@@ -394,6 +394,129 @@ pub mod portable {
         Text,
     }
 
+    /// Theme color roles resolved through the installed neutral theme.
+    ///
+    /// Theme-token utilities such as `bg-surface` or `text-ink` produce these
+    /// roles; each backend resolves them against its current theme at apply
+    /// time.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum ThemeColor {
+        /// Page background surface.
+        Surface,
+        /// Raised overlay surface.
+        SurfaceRaised,
+        /// Primary text and icon color.
+        Ink,
+        /// Secondary text and icon color.
+        InkMuted,
+        /// Accent or brand color.
+        Accent,
+        /// Text and icons drawn on `Accent`.
+        AccentInk,
+        /// Focus ring and highlight color.
+        Focus,
+        /// Destructive or error color.
+        Danger,
+        /// Hairline border color.
+        Line,
+    }
+
+    impl ThemeColor {
+        /// Parses the hyphenated utility suffix (`surface-raised`, `ink-muted`).
+        pub fn parse(raw: &str) -> Option<Self> {
+            Some(match raw {
+                "surface" => Self::Surface,
+                "surface-raised" => Self::SurfaceRaised,
+                "ink" => Self::Ink,
+                "ink-muted" => Self::InkMuted,
+                "accent" => Self::Accent,
+                "accent-ink" => Self::AccentInk,
+                "focus" => Self::Focus,
+                "danger" => Self::Danger,
+                "line" => Self::Line,
+                _ => return None,
+            })
+        }
+
+        /// Stable token name used in diagnostics.
+        pub fn name(self) -> &'static str {
+            match self {
+                Self::Surface => "surface",
+                Self::SurfaceRaised => "surface-raised",
+                Self::Ink => "ink",
+                Self::InkMuted => "ink-muted",
+                Self::Accent => "accent",
+                Self::AccentInk => "accent-ink",
+                Self::Focus => "focus",
+                Self::Danger => "danger",
+                Self::Line => "line",
+            }
+        }
+    }
+
+    /// Theme corner-radius roles resolved through the installed neutral theme.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum ThemeRadius {
+        /// Interactive controls such as buttons and inputs.
+        Control,
+        /// Cards, panels, and other raised surfaces.
+        Card,
+    }
+
+    impl ThemeRadius {
+        /// Parses the utility suffix (`control`, `card`).
+        pub fn parse(raw: &str) -> Option<Self> {
+            Some(match raw {
+                "control" => Self::Control,
+                "card" => Self::Card,
+                _ => return None,
+            })
+        }
+
+        /// Stable token name used in diagnostics.
+        pub fn name(self) -> &'static str {
+            match self {
+                Self::Control => "control",
+                Self::Card => "card",
+            }
+        }
+    }
+
+    /// Theme text-style roles resolved through the installed neutral theme.
+    ///
+    /// A text token carries logical size, line height, and weight together;
+    /// backends apply all three when the utility is used.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum ThemeText {
+        /// Default reading text.
+        Body,
+        /// Secondary or metadata text.
+        Caption,
+        /// Emphasized heading text.
+        Heading,
+    }
+
+    impl ThemeText {
+        /// Parses the utility suffix (`body`, `caption`, `heading`).
+        pub fn parse(raw: &str) -> Option<Self> {
+            Some(match raw {
+                "body" => Self::Body,
+                "caption" => Self::Caption,
+                "heading" => Self::Heading,
+                _ => return None,
+            })
+        }
+
+        /// Stable token name used in diagnostics.
+        pub fn name(self) -> &'static str {
+            match self {
+                Self::Body => "body",
+                Self::Caption => "caption",
+                Self::Heading => "heading",
+            }
+        }
+    }
+
     /// A typed portable style property.
     #[derive(Clone, Debug, PartialEq)]
     pub enum StyleProperty {
@@ -488,6 +611,16 @@ pub mod portable {
         SelectedTextColor(Color),
         /// Box shadow. This is governed by [`Capability::Shadow`].
         Shadow,
+        /// Theme-token background color.
+        ThemedBackground(ThemeColor),
+        /// Theme-token text color.
+        ThemedForeground(ThemeColor),
+        /// Theme-token border color.
+        ThemedBorderColor(ThemeColor),
+        /// Theme-token corner radius.
+        ThemedRadius(ThemeRadius),
+        /// Theme-token text style (size, line height, weight).
+        ThemedText(ThemeText),
         /// A valid utility or portable property outside the implementing subset.
         Unsupported(String),
     }
@@ -538,6 +671,11 @@ pub mod portable {
                 Self::Cursor(_) => "cursor".into(),
                 Self::SelectedTextColor(_) => "selected-text-color".into(),
                 Self::Shadow => "box-shadow".into(),
+                Self::ThemedBackground(_) => "themed-background".into(),
+                Self::ThemedForeground(_) => "themed-foreground".into(),
+                Self::ThemedBorderColor(_) => "themed-border-color".into(),
+                Self::ThemedRadius(_) => "themed-radius".into(),
+                Self::ThemedText(_) => "themed-text".into(),
                 Self::Unsupported(name) => format!("unsupported `{name}`"),
             }
         }
@@ -916,6 +1054,34 @@ pub mod portable {
 
         if let Some((prefix, length)) = length_utility(class, BORDER, false, true) {
             return StyleProperty::BorderWidth(border_edges(&prefix, length));
+        }
+
+        if let Some(raw) = class.strip_prefix("bg-")
+            && let Some(color) = ThemeColor::parse(raw)
+        {
+            return StyleProperty::ThemedBackground(color);
+        }
+
+        if let Some(raw) = class.strip_prefix("text-") {
+            if let Some(text) = ThemeText::parse(raw) {
+                return StyleProperty::ThemedText(text);
+            }
+
+            if let Some(color) = ThemeColor::parse(raw) {
+                return StyleProperty::ThemedForeground(color);
+            }
+        }
+
+        if let Some(raw) = class.strip_prefix("border-")
+            && let Some(color) = ThemeColor::parse(raw)
+        {
+            return StyleProperty::ThemedBorderColor(color);
+        }
+
+        if let Some(raw) = class.strip_prefix("rounded-")
+            && let Some(radius) = ThemeRadius::parse(raw)
+        {
+            return StyleProperty::ThemedRadius(radius);
         }
 
         unsupported(class)
@@ -1573,6 +1739,57 @@ pub mod portable {
         }
 
         #[test]
+        fn theme_token_utilities_resolve_to_token_roles() {
+            let uses = |classes: &str| {
+                classes
+                    .split_whitespace()
+                    .map(|class| UtilityUse::new(class, location(1)))
+                    .collect::<Vec<_>>()
+            };
+
+            let style = Style::from_utilities(&uses(
+                "bg-surface bg-surface-raised text-ink text-ink-muted text-body text-caption \
+                 text-heading text-accent border-line border-accent-ink rounded-control \
+                 rounded-card",
+            ));
+
+            let themed = style
+                .items
+                .iter()
+                .map(|item| &item.property)
+                .collect::<Vec<_>>();
+
+            for expected in [
+                StyleProperty::ThemedBackground(ThemeColor::Surface),
+                StyleProperty::ThemedBackground(ThemeColor::SurfaceRaised),
+                StyleProperty::ThemedForeground(ThemeColor::Ink),
+                StyleProperty::ThemedForeground(ThemeColor::InkMuted),
+                StyleProperty::ThemedForeground(ThemeColor::Accent),
+                StyleProperty::ThemedText(ThemeText::Body),
+                StyleProperty::ThemedText(ThemeText::Caption),
+                StyleProperty::ThemedText(ThemeText::Heading),
+                StyleProperty::ThemedBorderColor(ThemeColor::Line),
+                StyleProperty::ThemedBorderColor(ThemeColor::AccentInk),
+                StyleProperty::ThemedRadius(ThemeRadius::Control),
+                StyleProperty::ThemedRadius(ThemeRadius::Card),
+            ] {
+                assert!(themed.contains(&&expected), "{expected:?}: {themed:?}");
+            }
+
+            let style = Style::from_utilities(&uses("bg-not-a-token text-2xl rounded-md"));
+
+            assert!(matches!(
+                style.items[0].property,
+                StyleProperty::Unsupported(_)
+            ));
+            assert!(matches!(
+                style.items[1].property,
+                StyleProperty::FontSize(_)
+            ));
+            assert!(matches!(style.items[2].property, StyleProperty::Radius(_)));
+        }
+
+        #[test]
         fn capabilities_are_named_and_queryable() {
             let capabilities = Capabilities::of(&[Capability::Shadow, Capability::Inspection])
                 .with(Capability::VirtualList);
@@ -1594,5 +1811,6 @@ pub use portable::{
     ContainerSpec, Cursor, Direction, Display, Edges, ElementKind, EventHandlers, FlexWrap,
     InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, Length, Modifiers,
     Overflow, Point, PointerButton, Setup, SourceLocation, Style, StyleItem, StyleProperty,
-    TextAlign, UnsupportedOperation, UtilityUse, Visibility, warn_unsupported,
+    TextAlign, ThemeColor, ThemeRadius, ThemeText, UnsupportedOperation, UtilityUse, Visibility,
+    warn_unsupported,
 };

@@ -818,7 +818,9 @@ impl Backend for GpuiDirectBackend {
             element = element.italic();
         }
 
-        element = apply_style(element, &spec.style);
+        let theme = rake_theme::resolve(cx.cx());
+
+        element = apply_style(element, &spec.style, &theme);
 
         for child in children {
             element = element.child(child);
@@ -898,7 +900,9 @@ impl Backend for GpuiDirectBackend {
 
         let mut element = div().child(spec.label).cursor_pointer();
 
-        element = apply_style(element, &spec.style);
+        let theme = rake_theme::resolve(cx.cx());
+
+        element = apply_style(element, &spec.style, &theme);
 
         element
             .id(gpui::ElementId::Name(id.into()))

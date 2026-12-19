@@ -535,7 +535,7 @@ fn apply_border(mut element: Div, edges: rake_view_core::portable::Edges) -> Div
     element
 }
 
-pub(crate) fn apply_style(mut element: Div, style: &Style) -> Div {
+pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::Theme) -> Div {
     for item in &style.items {
         element = match &item.property {
             StyleProperty::Display(Display::Flex) => element.flex(),
@@ -657,6 +657,20 @@ pub(crate) fn apply_style(mut element: Div, style: &Style) -> Div {
             StyleProperty::Cursor(Cursor::Pointer) => element.cursor_pointer(),
             StyleProperty::Cursor(Cursor::Text) => element.cursor_text(),
             StyleProperty::Cursor(Cursor::Default) => element,
+            StyleProperty::ThemedBackground(role) => element.bg(color(theme.color(*role))),
+            StyleProperty::ThemedForeground(role) => element.text_color(color(theme.color(*role))),
+            StyleProperty::ThemedBorderColor(role) => {
+                element.border_color(color(theme.color(*role)))
+            }
+            StyleProperty::ThemedRadius(role) => element.rounded(gpui::px(theme.radius(*role))),
+            StyleProperty::ThemedText(role) => {
+                let style = theme.text_style(*role);
+
+                element
+                    .text_size(gpui::px(style.size))
+                    .line_height(gpui::px(style.line_height))
+                    .font_weight(gpui::FontWeight(f32::from(style.weight)))
+            }
             StyleProperty::SelectedTextColor(_)
             | StyleProperty::Shadow
             | StyleProperty::Unsupported(_) => {
@@ -830,6 +844,7 @@ fn render_node(
     ncx: &Cx,
     root: &Entity<PortableRoot>,
     _cx: &mut Context<PortableRoot>,
+    theme: &rake_theme::Theme,
 ) -> AnyElement {
     match node {
         PortableView::Container {
@@ -857,10 +872,10 @@ fn render_node(
                 element = element.italic();
             }
 
-            element = apply_style(element, &spec.style);
+            element = apply_style(element, &spec.style, theme);
 
             for child in children {
-                element = element.child(render_node(child, ncx, root, _cx));
+                element = element.child(render_node(child, ncx, root, _cx, theme));
             }
 
             let fallback = spec.id.clone().unwrap_or_else(|| spec.location.display());
@@ -880,7 +895,7 @@ fn render_node(
             let id = spec.id.clone().unwrap_or_else(|| spec.label.clone());
             let mut element = div().child(spec.label.clone()).cursor_pointer();
 
-            element = apply_style(element, &spec.style);
+            element = apply_style(element, &spec.style, theme);
 
             element
                 .id(gpui::ElementId::Name(id.into()))
@@ -900,7 +915,7 @@ fn render_node(
             let mut element = div().flex().flex_col();
 
             for child in &rows {
-                element = element.child(render_node(child, ncx, root, _cx));
+                element = element.child(render_node(child, ncx, root, _cx, theme));
             }
 
             element.into_any_element()
@@ -909,7 +924,7 @@ fn render_node(
             let ncx = &mut ncx.clone();
             let child = (evaluate.borrow_mut())(ncx);
 
-            render_node(&child, ncx, root, _cx)
+            render_node(&child, ncx, root, _cx, theme)
         }
         PortableView::Native(native) => native(),
     }
@@ -1008,8 +1023,114 @@ impl Render for PortableRoot {
 
         let root = cx.entity();
         let ncx = self.ncx.clone();
+        let theme = rake_theme::resolve(&ncx);
 
-        render_node(&self.view, &ncx, &root, cx)
+        render_node(&self.view, &ncx, &root, cx, &theme)
+    }
+}
+
+/// GPUI adapter for the renderer-neutral `rake-theme` tokens.
+///
+/// `install` stores the resolved [`rake_theme::Theme`] as a neutral signal on
+/// the runtime root and tracks the window appearance so
+/// [`rake_theme::ModePreference::System`] follows light/dark switches. The
+/// portable renderer resolves theme-token styles from that signal on every
+/// render; replacing the signal schedules a flush that re-renders roots.
+pub mod theme {
+    use gpui::{App, Global, Window, WindowAppearance};
+
+    use super::{Runtime, Signal};
+
+    pub use rake_theme::{ModePreference, Theme};
+
+    struct Selection {
+        preference: ModePreference,
+        appearance: WindowAppearance,
+        signal: Signal<Theme>,
+        runtime: Runtime,
+    }
+
+    impl Global for Selection {}
+
+    fn system_dark(appearance: WindowAppearance) -> bool {
+        matches!(
+            appearance,
+            WindowAppearance::Dark | WindowAppearance::VibrantDark
+        )
+    }
+
+    fn apply(cx: &mut App) {
+        let (signal, runtime, theme) = {
+            let selection = cx.global::<Selection>();
+
+            let theme =
+                Theme::for_preference(selection.preference, system_dark(selection.appearance));
+
+            (selection.signal, selection.runtime.clone(), theme)
+        };
+
+        let ncx = runtime.root_cx();
+
+        signal.set_if_changed(&ncx, theme);
+    }
+
+    /// Installs the neutral theme for `runtime` and tracks `window`'s
+    /// appearance. Returns the theme signal for manual overrides via
+    /// [`Signal::set_if_changed`].
+    pub fn install(
+        cx: &mut App,
+        window: &mut Window,
+        runtime: Runtime,
+        preference: ModePreference,
+    ) -> Signal<Theme> {
+        let appearance = window.appearance();
+        let theme = Theme::for_preference(preference, system_dark(appearance));
+        let mut ncx = runtime.root_cx();
+        let signal = rake_theme::install(&mut ncx, theme);
+
+        cx.set_global(Selection {
+            preference,
+            appearance,
+            signal,
+            runtime: runtime.clone(),
+        });
+
+        window
+            .observe_window_appearance(|window, cx| {
+                if !cx.has_global::<Selection>() {
+                    return;
+                }
+
+                let appearance = window.appearance();
+
+                let preference = {
+                    let selection = cx.global_mut::<Selection>();
+
+                    selection.appearance = appearance;
+
+                    selection.preference
+                };
+
+                if preference == ModePreference::System {
+                    apply(cx);
+                }
+            })
+            .detach();
+
+        signal
+    }
+
+    /// Changes the appearance preference and re-resolves the theme.
+    /// Returns false before [`install`].
+    pub fn set_mode(cx: &mut App, preference: ModePreference) -> bool {
+        if !cx.has_global::<Selection>() {
+            return false;
+        }
+
+        cx.global_mut::<Selection>().preference = preference;
+        apply(cx);
+
+        true
     }
 }
 
@@ -1017,6 +1138,52 @@ impl Render for PortableRoot {
 mod tests {
     use super::*;
     use std::cell::Cell;
+
+    #[gpui::test]
+    fn theme_replacement_renders_registered_root(cx: &mut gpui::TestAppContext) {
+        let (runtime, handle) = cx.update(|app| GpuiHooks::new(app).runtime_with_handle());
+        let mut ncx = runtime.root_cx();
+        let theme = rake_theme::install(&mut ncx, rake_theme::Theme::light());
+        let location = SourceLocation::default();
+
+        let style = Style::from_utilities(&[
+            UtilityUse::new("bg-surface", location.clone()),
+            UtilityUse::new("text-ink", location.clone()),
+            UtilityUse::new("border-line", location.clone()),
+            UtilityUse::new("rounded-control", location.clone()),
+            UtilityUse::new("text-body", location),
+        ]);
+
+        let mut setup = Setup::<GpuiBackend>::new(ncx, ());
+
+        let view = GpuiBackend::container(
+            &mut setup,
+            ContainerSpec {
+                style,
+                ..ContainerSpec::default()
+            },
+            vec![],
+            EventHandlers::default(),
+            (),
+        );
+
+        let root_runtime = runtime.clone();
+        let (root, cx) = cx.add_window_view(move |_, _| PortableRoot::new(root_runtime, view));
+
+        handle.track_root(&root);
+        cx.run_until_parked();
+
+        let before = cx.read(|cx| root.read(cx).render_count);
+        let ncx = runtime.root_cx();
+
+        theme.set_if_changed(&ncx, rake_theme::Theme::dark());
+        cx.run_until_parked();
+
+        assert!(
+            cx.read(|cx| root.read(cx).render_count) > before,
+            "theme replacement did not re-render the registered portable root"
+        );
+    }
 
     #[gpui::test]
     fn spawned_signal_write_renders_registered_root(cx: &mut gpui::TestAppContext) {

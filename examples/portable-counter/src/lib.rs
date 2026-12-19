@@ -93,9 +93,11 @@ pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
     }
 
     rake::view! { cx =>
-        <section class="flex flex-col gap-4 p-4 w-full">
-            <h1 class="font-bold text-xl">"Portable counter"</h1>
-            <article class="flex flex-col gap-1 rounded border p-2 bg-[#f8fafc]">
+        <section class="flex flex-col gap-4 p-4 w-full bg-surface text-ink">
+            <h1 class="text-heading">"Portable counter"</h1>
+            <article
+                class="flex flex-col gap-1 rounded-card border border-line p-2 bg-surface-raised"
+            >
                 <p>
                     <span>"Shared source, "</span>
                     <strong>"typed portable styles"</strong>
@@ -104,13 +106,14 @@ pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
                 <p>"Count: " {count.get(cx)}</p>
             </article>
             if B::supports(Capability::Inspection) {
-                <p class="text-[#2456a6]">"GPUI inspection capability is enabled"</p>
+                <p class="text-accent">"GPUI inspection capability is enabled"</p>
             } else {
-                <p class="text-[#555555]">"zgx exposes no inspection capability yet"</p>
+                <p class="text-ink-muted">"zgx exposes no inspection capability yet"</p>
             }
             <button
                 id="increment"
                 aria-label="Increment"
+                class="rounded-control border border-line bg-surface-raised px-3 py-2 text-body"
                 on:click={
                     move |cx| {
                         count.update(cx, |value| *value += 1);
@@ -122,6 +125,7 @@ pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
             <button
                 id="add-row"
                 aria-label="Add row"
+                class="rounded-control border border-line bg-surface-raised px-3 py-2 text-body"
                 on:click={
                     move |cx| {
                         let value = next.get(cx);
@@ -135,6 +139,7 @@ pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
             <button
                 id="reverse"
                 aria-label="Reverse"
+                class="rounded-control border border-line bg-surface-raised px-3 py-2 text-body"
                 on:click={
                     move |cx| {
                         rows.update(cx, |rows| rows.reverse());
@@ -146,6 +151,7 @@ pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
             <button
                 id="remove"
                 aria-label="Remove"
+                class="rounded-control border border-line bg-surface-raised px-3 py-2 text-body"
                 on:click={
                     move |cx| {
                         rows.update(cx, |rows| {
@@ -164,7 +170,7 @@ pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
                     </li>
                 }
             </ul>
-            <p class="text-[#666666]">
+            <p class="text-ink-muted">
                 "Line one"
                 <br/>
                 "line two"

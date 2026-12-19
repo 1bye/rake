@@ -108,7 +108,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         async move { operate(&shared, |control, cx| control.state(cx)) }
     })?;
 
-    app.root(move |_, _, cx| {
+    app.root(move |_, window, cx| {
         use rake::gpui::AppContext as _;
 
         let control = CounterControl::default();
@@ -116,6 +116,12 @@ fn main() -> Result<(), Box<dyn Error>> {
         let mut ncx = runtime.root_cx();
 
         ncx.provide(control.clone());
+        rake::portable::theme::install(
+            cx,
+            window,
+            runtime.clone(),
+            rake::portable::theme::ModePreference::System,
+        );
 
         let mut setup = Setup::<GpuiBackend>::new(ncx, ());
         let view = Counter::<GpuiBackend>::new().instantiate(&mut setup);
