@@ -67,14 +67,12 @@ fn native_bundle_preserves_resources_and_refuses_unowned_output() {
     .unwrap();
     fs::write(root.join("src/main.rs"), r#"fn main(){let resources=rake_resources::resources!().unwrap();let helper=std::process::Command::new(resources.helper("test-helper").unwrap()).output().unwrap();print!("{}:{}",std::fs::read_to_string(resources.path("message.txt").unwrap()).unwrap(),String::from_utf8(helper.stdout).unwrap());}"#).unwrap();
     fs::write(root.join("message.txt"), "packaged resource").unwrap();
-    assert!(
-        Command::new("cargo")
-            .args(["generate-lockfile", "--offline", "--manifest-path"])
-            .arg(root.join("Cargo.toml"))
-            .status()
-            .unwrap()
-            .success()
-    );
+    fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/offline-lockfile/tiny-dist-fixture/Cargo.lock"),
+        root.join("Cargo.lock"),
+    )
+    .unwrap();
     let format = if cfg!(target_os = "macos") {
         "app"
     } else if cfg!(windows) {
