@@ -262,3 +262,17 @@ impl DirectLeaf {
         }
     }
 }
+
+/// A `view!` helper invoked more than once under one owner.
+///
+/// Both invocations share source locations; the backend's
+/// `(owner, location, occurrence)` identity must keep their reactive state
+/// separate.
+pub fn twin_card<B: Backend>(cx: &mut Setup<B>, label: Signal<u32>) -> B::View {
+    rake::view! { portable cx =>
+        <div class="flex-row gap-1">
+            <span>"card "</span>
+            {label.get(cx)}
+        </div>
+    }
+}
