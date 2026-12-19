@@ -269,6 +269,7 @@ impl RenderOnce for LazyBoundText {
         #[cfg(test)]
         bump(|stats| stats.bound_text_created += 1);
 
+        // rake-lint: allow(gpui-render-new) Deferred materialization: per-slot entity created exactly once, cached in DirectShared, reused on every later render.
         let entity = cx.new(|_cx| BoundTextNode {
             ncx: self.ncx,
             compute: Rc::clone(&self.slot.compute),
@@ -407,6 +408,7 @@ where
         #[cfg(test)]
         bump(|stats| stats.keyed_created += 1);
 
+        // rake-lint: allow(gpui-render-new) Deferred materialization: per-slot entity created exactly once, cached in DirectShared, reused on every later render.
         let entity = cx.new(|_cx| KeyedRowsNode {
             ncx: self.ncx,
             keyed: Rc::clone(&self.keyed),
@@ -585,6 +587,7 @@ where
         #[cfg(test)]
         bump(|stats| stats.conditional_created += 1);
 
+        // rake-lint: allow(gpui-render-new) Deferred materialization: per-slot entity created exactly once, cached in DirectShared, reused on every later render.
         let entity = cx.new(|_cx| ConditionalNode {
             ncx: self.ncx,
             conditional: Rc::clone(&self.conditional),
