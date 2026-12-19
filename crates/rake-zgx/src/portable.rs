@@ -25,6 +25,7 @@ use rake_view_core::portable::{
 
 pub use rake_view_core::portable;
 pub use rake_view_core::portable::{Backend as PortableBackend, Setup as PortableSetup};
+pub use rake_view_core::portable::mount;
 use zgx::compose::{self, View};
 use zgx::input::{EventPhase, InputEvent as ZgxInputEvent, Key as ZgxKey};
 use zgx::reactive::Runtime as ZgxRuntime;
