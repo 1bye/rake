@@ -17,12 +17,12 @@ use gpui::{
 };
 
 pub use rake_view_core::portable::{
-    Align, Backend, BackendHooks, ButtonSpec, Capabilities, Capability, ClickEvent, Color,
-    ContainerSpec, Cursor, Cx, Direction, Display, Edges, ElementKind, EventHandlers, FlexWrap,
-    InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, Length, LocalBoxFuture,
-    Memo, Modifiers, Overflow, Owner, Point, PointerButton, Resource, ResourceStatus, Runtime,
-    Setup, Signal, SourceLocation, Style, StyleItem, StyleProperty, TaskCancellation, TextAlign,
-    UnsupportedOperation, UtilityUse, Visibility, warn_unsupported,
+    Align, Backend, BackendHooks, ButtonSpec, Capabilities, Capability, Children, ClickEvent,
+    Color, ContainerSpec, Cursor, Cx, Direction, Display, Edges, ElementKind, EventHandlers,
+    FlexWrap, InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, Length,
+    LocalBoxFuture, Memo, Modifiers, Overflow, Owner, OwnerId, Point, PointerButton, Resource,
+    ResourceStatus, Runtime, Setup, Signal, SourceLocation, Style, StyleItem, StyleProperty,
+    TaskCancellation, TextAlign, UnsupportedOperation, UtilityUse, Visibility, warn_unsupported,
 };
 
 pub use rake_view_core::portable;
@@ -241,6 +241,10 @@ pub struct GpuiBackend;
 impl Backend for GpuiBackend {
     type View = PortableView;
     type NativeView = AnyElement;
+    type Ambient = ();
+    type Ext = ();
+
+    const NAME: &'static str = "gpui";
 
     fn embed_native(native: impl Fn() -> Self::NativeView + 'static) -> Self::View {
         PortableView::Native(Rc::new(native))
@@ -250,11 +254,19 @@ impl Backend for GpuiBackend {
         Capabilities::of(&[Capability::Inspection])
     }
 
+    fn root(
+        cx: &mut Setup<Self>,
+        mut build: impl FnMut(&mut Setup<Self>) -> Self::View + 'static,
+    ) -> Self::View {
+        build(cx)
+    }
+
     fn container(
         _cx: &mut Setup<Self>,
         spec: ContainerSpec,
         children: Vec<Self::View>,
         events: EventHandlers,
+        _ext: Self::Ext,
     ) -> Self::View {
         PortableView::Container {
             spec,
@@ -269,6 +281,7 @@ impl Backend for GpuiBackend {
 
     fn bound_text(
         _cx: &mut Setup<Self>,
+        _location: SourceLocation,
         compute: impl FnMut(&mut Cx) -> String + 'static,
     ) -> Self::View {
         PortableView::BoundText(Rc::new(RefCell::new(compute)))
@@ -278,6 +291,7 @@ impl Backend for GpuiBackend {
         _cx: &mut Setup<Self>,
         spec: ButtonSpec,
         on_click: impl FnMut(ClickEvent, &mut Cx) + 'static,
+        _ext: Self::Ext,
     ) -> Self::View {
         PortableView::Button {
             spec,
@@ -287,6 +301,7 @@ impl Backend for GpuiBackend {
 
     fn keyed<T, K>(
         cx: &mut Setup<Self>,
+        _location: SourceLocation,
         mut items: impl FnMut(&mut Cx) -> Vec<T> + 'static,
         key: impl Fn(&T) -> K + 'static,
         mut row: impl FnMut(T, &mut Setup<Self>) -> Self::View + 'static,
@@ -313,7 +328,7 @@ impl Backend for GpuiBackend {
                 if !entries.contains_key(&key) {
                     let child_cx = parent.child();
                     let owner = child_cx.owner();
-                    let mut setup = Setup::<GpuiBackend>::new(child_cx.clone());
+                    let mut setup = Setup::<GpuiBackend>::new(child_cx.clone(), ());
                     let view = row(value, &mut setup);
 
                     entries.insert(
@@ -350,6 +365,7 @@ impl Backend for GpuiBackend {
 
     fn conditional<K>(
         cx: &mut Setup<Self>,
+        _location: SourceLocation,
         mut select: impl FnMut(&mut Cx) -> K + 'static,
         mut branch: impl FnMut(K, &mut Setup<Self>) -> Self::View + 'static,
     ) -> Self::View
@@ -375,7 +391,7 @@ impl Backend for GpuiBackend {
 
             let child_cx = parent.child();
             let owner = child_cx.owner();
-            let mut setup = Setup::<GpuiBackend>::new(child_cx.clone());
+            let mut setup = Setup::<GpuiBackend>::new(child_cx.clone(), ());
             let view = branch(selected.clone(), &mut setup);
 
             current = Some((selected, owner, child_cx, view.clone()));
@@ -978,9 +994,14 @@ mod tests {
             let _ = value.get(cx);
         });
 
-        let mut setup = Setup::<GpuiBackend>::new(ncx.clone());
+        let mut setup = Setup::<GpuiBackend>::new(ncx.clone(), ());
         let text = value;
-        let view = GpuiBackend::bound_text(&mut setup, move |cx| text.get(cx).to_string());
+
+        let view =
+            GpuiBackend::bound_text(&mut setup, SourceLocation::new("test", 0, 0), move |cx| {
+                text.get(cx).to_string()
+            });
+
         let root_runtime = runtime.clone();
         let (root, cx) = cx.add_window_view(move |_, _| PortableRoot::new(root_runtime, view));
 
@@ -1005,7 +1026,7 @@ mod tests {
     fn keyed_rows_retain_owners_by_key_and_dispose_removed_rows() {
         let runtime = Runtime::new();
         let root = runtime.root_cx();
-        let mut setup = Setup::<GpuiBackend>::new(root.clone());
+        let mut setup = Setup::<GpuiBackend>::new(root.clone(), ());
         let rows = setup.signal(vec![1_u32, 2, 3]);
         let constructed = Rc::new(Cell::new(0_u32));
         let disposed = Rc::new(Cell::new(0_u32));
@@ -1014,6 +1035,7 @@ mod tests {
 
         let view = GpuiBackend::keyed(
             &mut setup,
+            SourceLocation::new("test", 0, 0),
             move |cx| rows.get(cx),
             |row| *row,
             move |row, setup| {
@@ -1056,7 +1078,7 @@ mod tests {
     fn conditional_branches_retain_and_dispose_owners_by_selector() {
         let runtime = Runtime::new();
         let root = runtime.root_cx();
-        let mut setup = Setup::<GpuiBackend>::new(root.clone());
+        let mut setup = Setup::<GpuiBackend>::new(root.clone(), ());
         let shown = setup.signal(true);
         let constructed = Rc::new(Cell::new(0_u32));
         let disposed = Rc::new(Cell::new(0_u32));
@@ -1065,6 +1087,7 @@ mod tests {
 
         let view = GpuiBackend::conditional(
             &mut setup,
+            SourceLocation::new("test", 0, 0),
             move |cx| shown.get(cx),
             move |selected, setup| {
                 branch_constructed.set(branch_constructed.get() + 1);

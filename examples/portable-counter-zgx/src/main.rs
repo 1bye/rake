@@ -9,7 +9,7 @@ use rake_core::control::CommandError;
 use rake_core::router::{MountError, PreparedPage};
 use rake_core::{Command, Route, data};
 use rake_reactive::{Cx, Runtime};
-use rake_zgx::portable::{PortableSetup as Setup, ZgxBackend, ZgxHooks, install_zgx_runtime};
+use rake_zgx::portable::{PortableSetup as Setup, ZgxBackend, ZgxHooks};
 use rake_zgx::{App, ZgxMountContext, ZgxRouteMount};
 
 const APPLICATION_ID: &str = "example.portable-counter-zgx";
@@ -73,7 +73,6 @@ impl ZgxRouteMount<Destination> for CounterMount {
         _prepared: PreparedPage,
         context: ZgxMountContext<Destination>,
     ) -> Result<rake_zgx::zgx::compose::View, MountError> {
-        install_zgx_runtime(context.runtime);
         let tasks = context
             .tasks
             .ok_or_else(|| MountError("the zgx window task spawner is unavailable".into()))?;
@@ -83,7 +82,7 @@ impl ZgxRouteMount<Destination> for CounterMount {
 
         ncx.provide(control.clone());
 
-        let mut setup = Setup::<ZgxBackend>::new(ncx);
+        let mut setup = Setup::<ZgxBackend>::new(ncx, context.runtime.clone());
         let view = Counter::<ZgxBackend>::new().instantiate(&mut setup);
 
         self.shared

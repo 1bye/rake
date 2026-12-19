@@ -6,10 +6,9 @@
 //! repaints through its own tracking. Row retention across reorder comes
 //! from zgx's keyed region implementation.
 //!
-//! Spike limitations: the zgx runtime handle is threaded through a
-//! thread-local because the neutral constructors run before zgx's window UI
-//! exists, and neutral flushes are triggered from event handlers rather than
-//! zgx's scheduler.
+//! Spike limitations: neutral flushes are triggered from event handlers
+//! rather than zgx's scheduler. The zgx runtime reaches constructors through
+//! [`Backend::Ambient`].
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
@@ -19,31 +18,15 @@ use std::rc::Rc;
 use rake_reactive::{BackendHooks, Cx, LocalBoxFuture, Owner, Runtime, TaskCancellation};
 use rake_view_core::portable::{
     Align, Backend, ButtonSpec, Capabilities, ClickEvent, ContainerSpec, Cursor, Direction,
-    Display, ElementKind, EventHandlers, FlexWrap, Length, Overflow, Setup, Style, StyleProperty,
-    TextAlign, Visibility, warn_unsupported,
+    Display, ElementKind, EventHandlers, FlexWrap, Length, Overflow, Setup, SourceLocation, Style,
+    StyleProperty, TextAlign, Visibility, warn_unsupported,
 };
 
+pub use rake_view_core::portable;
 pub use rake_view_core::portable::{Backend as PortableBackend, Setup as PortableSetup};
 use zgx::compose::{self, View};
 use zgx::reactive::Runtime as ZgxRuntime;
 use zgx::style::Styled;
-
-thread_local! {
-    static ZGX_RUNTIME: RefCell<Option<ZgxRuntime>> = const { RefCell::new(None) };
-}
-
-/// Installs the zgx reactive runtime for portable construction on this thread.
-pub fn install_zgx_runtime(runtime: ZgxRuntime) {
-    ZGX_RUNTIME.with(|slot| *slot.borrow_mut() = Some(runtime));
-}
-
-fn zgx_runtime() -> ZgxRuntime {
-    ZGX_RUNTIME.with(|slot| {
-        slot.borrow()
-            .clone()
-            .expect("install_zgx_runtime must run before portable construction")
-    })
-}
 
 trait ZgxSpawn {
     fn spawn(&self, future: LocalBoxFuture);
@@ -315,6 +298,10 @@ pub struct ZgxBackend;
 impl Backend for ZgxBackend {
     type View = View;
     type NativeView = View;
+    type Ambient = ZgxRuntime;
+    type Ext = ();
+
+    const NAME: &'static str = "zgx";
 
     fn embed_native(native: impl Fn() -> Self::NativeView + 'static) -> Self::View {
         compose::component(move |_cx| native())
@@ -324,11 +311,19 @@ impl Backend for ZgxBackend {
         Capabilities::EMPTY
     }
 
+    fn root(
+        cx: &mut Setup<Self>,
+        mut build: impl FnMut(&mut Setup<Self>) -> Self::View + 'static,
+    ) -> Self::View {
+        build(cx)
+    }
+
     fn container(
         _cx: &mut Setup<Self>,
         spec: ContainerSpec,
         children: Vec<Self::View>,
         events: EventHandlers,
+        _ext: Self::Ext,
     ) -> Self::View {
         let mut view = match spec.direction {
             Some(Direction::Row) => compose::row(),
@@ -360,9 +355,10 @@ impl Backend for ZgxBackend {
 
     fn bound_text(
         cx: &mut Setup<Self>,
+        _location: SourceLocation,
         mut compute: impl FnMut(&mut Cx) -> String + 'static,
     ) -> Self::View {
-        let zgx = zgx_runtime();
+        let zgx = cx.ambient().clone();
         let initial = compute(cx.cx());
         let out = zgx.signal(initial);
         let writer = out.clone();
@@ -380,6 +376,7 @@ impl Backend for ZgxBackend {
         cx: &mut Setup<Self>,
         spec: ButtonSpec,
         mut on_click: impl FnMut(ClickEvent, &mut Cx) + 'static,
+        _ext: Self::Ext,
     ) -> Self::View {
         let runtime = cx.cx().runtime();
         let ncx = cx.cx().clone();
@@ -410,6 +407,7 @@ impl Backend for ZgxBackend {
 
     fn keyed<T, K>(
         cx: &mut Setup<Self>,
+        _location: SourceLocation,
         mut items: impl FnMut(&mut Cx) -> Vec<T> + 'static,
         key: impl Fn(&T) -> K + 'static,
         mut row: impl FnMut(T, &mut Setup<Self>) -> Self::View + 'static,
@@ -418,7 +416,7 @@ impl Backend for ZgxBackend {
         T: Clone + 'static,
         K: Eq + Hash + Clone + 'static,
     {
-        let zgx = zgx_runtime();
+        let zgx = cx.ambient().clone();
         let keys_signal = zgx.signal(Vec::<K>::new());
         let values: Rc<RefCell<HashMap<K, T>>> = Rc::new(RefCell::new(HashMap::new()));
         let writer_values = values.clone();
@@ -461,6 +459,7 @@ impl Backend for ZgxBackend {
         let row_values = values.clone();
         let row_owners = owners.clone();
         let row_cx = cx.cx().clone();
+        let row_ambient = cx.ambient().clone();
 
         compose::keyed(
             move || keys_signal.get(),
@@ -484,7 +483,7 @@ impl Backend for ZgxBackend {
                             .get(&keyed)
                             .map(|(_, child_cx)| child_cx.clone())
                             .expect("inserted keyed row owner");
-                        let mut setup = Setup::<ZgxBackend>::new(child_cx);
+                        let mut setup = Setup::<ZgxBackend>::new(child_cx, row_ambient.clone());
 
                         row(value, &mut setup)
                     }
@@ -496,13 +495,14 @@ impl Backend for ZgxBackend {
 
     fn conditional<K>(
         cx: &mut Setup<Self>,
+        _location: SourceLocation,
         mut select: impl FnMut(&mut Cx) -> K + 'static,
         mut branch: impl FnMut(K, &mut Setup<Self>) -> Self::View + 'static,
     ) -> Self::View
     where
         K: PartialEq + Clone + 'static,
     {
-        let zgx = zgx_runtime();
+        let zgx = cx.ambient().clone();
         let selected_signal = zgx.signal(Vec::<u64>::new());
         let selected_value: Rc<RefCell<Option<K>>> = Rc::new(RefCell::new(None));
         let generation = Rc::new(Cell::new(0_u64));
@@ -526,6 +526,7 @@ impl Backend for ZgxBackend {
         let row_value = selected_value.clone();
         let row_owner: Rc<RefCell<Option<(Owner, Cx)>>> = Rc::new(RefCell::new(None));
         let row_cx = cx.cx().clone();
+        let row_ambient = cx.ambient().clone();
 
         compose::keyed(
             move || selected_signal.get(),
@@ -539,7 +540,7 @@ impl Backend for ZgxBackend {
 
                 let child_cx = row_cx.child();
                 let owner = child_cx.owner();
-                let mut setup = Setup::<ZgxBackend>::new(child_cx.clone());
+                let mut setup = Setup::<ZgxBackend>::new(child_cx.clone(), row_ambient.clone());
                 *row_owner.borrow_mut() = Some((owner, child_cx));
 
                 branch(selected, &mut setup)
@@ -623,13 +624,15 @@ mod tests {
     fn unmounting_bound_text_drops_its_zgx_subscription() {
         let zgx_runtime = ZgxRuntime::new();
 
-        install_zgx_runtime(zgx_runtime.clone());
         let mut ui = zgx::widgets::Ui::with_runtime(zgx_runtime.clone(), 200., 100.);
         let neutral = Runtime::new();
         let root = neutral.root_cx();
-        let mut setup = Setup::<ZgxBackend>::new(root);
+        let mut setup = Setup::<ZgxBackend>::new(root, zgx_runtime.clone());
         let value = setup.signal(1_u32);
-        let view = ZgxBackend::bound_text(&mut setup, move |cx| value.get(cx).to_string());
+        let view =
+            ZgxBackend::bound_text(&mut setup, SourceLocation::new("test", 0, 0), move |cx| {
+                value.get(cx).to_string()
+            });
         let baseline = zgx_runtime.effect_count();
         let handle = ui.mount(view);
 
@@ -645,11 +648,10 @@ mod tests {
     fn keyed_rows_retain_neutral_owners_and_dispose_removed_rows() {
         let zgx_runtime = ZgxRuntime::new();
 
-        install_zgx_runtime(zgx_runtime.clone());
         let mut ui = zgx::widgets::Ui::with_runtime(zgx_runtime.clone(), 200., 100.);
         let neutral = Runtime::new();
         let root = neutral.root_cx();
-        let mut setup = Setup::<ZgxBackend>::new(root.clone());
+        let mut setup = Setup::<ZgxBackend>::new(root.clone(), zgx_runtime.clone());
         let rows = setup.signal(vec![1_u32, 2, 3]);
         let constructed = Rc::new(Cell::new(0_u32));
         let disposed = Rc::new(Cell::new(0_u32));
@@ -657,6 +659,7 @@ mod tests {
         let row_disposed = disposed.clone();
         let view = ZgxBackend::keyed(
             &mut setup,
+            SourceLocation::new("test", 0, 0),
             move |cx| rows.get(cx),
             |row| *row,
             move |row, setup| {
@@ -697,11 +700,10 @@ mod tests {
     fn conditional_branches_retain_neutral_owners_and_dispose_replaced_rows() {
         let zgx_runtime = ZgxRuntime::new();
 
-        install_zgx_runtime(zgx_runtime.clone());
         let mut ui = zgx::widgets::Ui::with_runtime(zgx_runtime.clone(), 200., 100.);
         let neutral = Runtime::new();
         let root = neutral.root_cx();
-        let mut setup = Setup::<ZgxBackend>::new(root.clone());
+        let mut setup = Setup::<ZgxBackend>::new(root.clone(), zgx_runtime.clone());
         let shown = setup.signal(true);
         let constructed = Rc::new(Cell::new(0_u32));
         let disposed = Rc::new(Cell::new(0_u32));
@@ -709,6 +711,7 @@ mod tests {
         let branch_disposed = disposed.clone();
         let view = ZgxBackend::conditional(
             &mut setup,
+            SourceLocation::new("test", 0, 0),
             move |cx| shown.get(cx),
             move |selected, setup| {
                 branch_constructed.set(branch_constructed.get() + 1);
@@ -744,14 +747,14 @@ mod tests {
     fn unmounting_keyed_rows_drops_the_region_subscription() {
         let zgx_runtime = ZgxRuntime::new();
 
-        install_zgx_runtime(zgx_runtime.clone());
         let mut ui = zgx::widgets::Ui::with_runtime(zgx_runtime.clone(), 200., 100.);
         let neutral = Runtime::new();
         let root = neutral.root_cx();
-        let mut setup = Setup::<ZgxBackend>::new(root);
+        let mut setup = Setup::<ZgxBackend>::new(root, zgx_runtime.clone());
         let rows = setup.signal(vec![1_u32, 2, 3]);
         let view = ZgxBackend::keyed(
             &mut setup,
+            SourceLocation::new("test", 0, 0),
             move |cx| rows.get(cx),
             |row| *row,
             |row, setup| ZgxBackend::text(setup, &format!("row {row}")),
