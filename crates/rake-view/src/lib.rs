@@ -8,8 +8,8 @@
 /// Backend-neutral construction contracts for portable views.
 pub mod portable {
     pub use rake_reactive::{
-        BackendHooks, Cx, LocalBoxFuture, Memo, Owner, Resource, ResourceStatus, Runtime, Signal,
-        TaskCancellation,
+        BackendHooks, Cx, LocalBoxFuture, Memo, Owner, OwnerId, Resource, ResourceStatus, Runtime,
+        Signal, TaskCancellation,
     };
 
     use std::collections::HashSet;
@@ -19,18 +19,32 @@ pub mod portable {
     use rake_view_values as values;
 
     /// A reactive construction context scoped to one component instance.
+    ///
+    /// Creating a setup begins a construction pass under its owner's reactive
+    /// context; dropping it ends the pass and disposes scoped children the
+    /// pass did not use. Setup values are per-pass and must not be retained
+    /// across renders.
     pub struct Setup<B: Backend> {
         cx: Cx,
+        ambient: B::Ambient,
         views: Vec<B::View>,
     }
 
     impl<B: Backend> Setup<B> {
-        /// Creates a setup context from a reactive context.
-        pub fn new(cx: Cx) -> Self {
+        /// Creates a setup context from a reactive context and backend ambient.
+        pub fn new(cx: Cx, ambient: B::Ambient) -> Self {
+            cx.begin_pass();
+
             Self {
                 cx,
+                ambient,
                 views: Vec::new(),
             }
+        }
+
+        /// Backend services shared by every setup in this tree.
+        pub fn ambient(&self) -> &B::Ambient {
+            &self.ambient
         }
 
         /// Creates a signal owned by this setup scope.
@@ -52,19 +66,44 @@ pub mod portable {
             &mut self.cx
         }
 
+        /// Runs `build` inside a setup for the scoped child owner registered
+        /// under `key`.
+        ///
+        /// The first call creates a child owner; later calls reuse it, which
+        /// keeps the scoped subtree's signals, effects, and backend node state
+        /// alive across passes. When a pass never calls `scope` with a
+        /// previously seen key, that scoped owner is disposed when the pass
+        /// ends.
+        pub fn scope<K, R>(&mut self, key: K, build: impl FnOnce(&mut Setup<B>) -> R) -> R
+        where
+            K: Eq + Hash + 'static,
+        {
+            let scoped = self.cx.scope_child(key);
+            let ambient = self.ambient.clone();
+            let mut setup = Self::new(scoped, ambient);
+
+            build(&mut setup)
+        }
+
         /// Creates a child setup scope whose owner is a child of this owner.
         pub fn child_setup(&mut self) -> Self {
-            Self::new(self.cx.child())
+            Self::new(self.cx.child(), self.ambient.clone())
         }
 
         /// Pushes a constructed child view in document order.
         pub fn push_child(&mut self, view: B::View) {
-            self.views.push(view);
+            self.views.push(view)
         }
 
         /// Drains the accumulated children.
         pub fn drain_children(&mut self) -> Vec<B::View> {
             std::mem::take(&mut self.views)
+        }
+    }
+
+    impl<B: Backend> Drop for Setup<B> {
+        fn drop(&mut self) {
+            self.cx.end_pass();
         }
     }
 
@@ -1422,6 +1461,46 @@ pub mod portable {
         true
     }
 
+    /// An ordered collection of constructed child views.
+    ///
+    /// Component tags pass children to components as this typed newtype rather
+    /// than a bare `Vec<B::View>`, so backends and components share one
+    /// vocabulary for nested markup.
+    pub struct Children<B: Backend>(Vec<B::View>);
+
+    impl<B: Backend> Children<B> {
+        /// Creates a children collection from already-constructed views.
+        pub fn new(views: Vec<B::View>) -> Self {
+            Self(views)
+        }
+
+        /// Iterates over the children in document order.
+        pub fn iter(&self) -> std::slice::Iter<'_, B::View> {
+            self.0.iter()
+        }
+
+        /// Consumes the collection into its views.
+        pub fn into_vec(self) -> Vec<B::View> {
+            self.0
+        }
+
+        /// Whether the collection contains no children.
+        pub fn is_empty(&self) -> bool {
+            self.0.is_empty()
+        }
+
+        /// The number of children.
+        pub fn len(&self) -> usize {
+            self.0.len()
+        }
+    }
+
+    impl<B: Backend> From<Vec<B::View>> for Children<B> {
+        fn from(views: Vec<B::View>) -> Self {
+            Self(views)
+        }
+    }
+
     /// A renderer backend for the portable vocabulary.
     ///
     /// Backend dispatch is deliberately static: portable components instantiate
@@ -1433,6 +1512,19 @@ pub mod portable {
 
         /// The backend-native view type accepted by the explicit native escape hatch.
         type NativeView: 'static;
+
+        /// Backend services reachable during construction: app/executor
+        /// handles, the per-tree node registry, and the dirty-notification
+        /// sink. `Clone` shares the registry; `()` for backends that need
+        /// nothing.
+        type Ambient: Clone + 'static;
+
+        /// Per-node extension payload built from backend-namespaced attributes.
+        /// `()` for backends without hooks. Always `Default`.
+        type Ext: Default + 'static;
+
+        /// Stable backend name for skip-and-warn diagnostics.
+        const NAME: &'static str;
 
         /// Embeds one explicitly backend-native view as a leaf in the portable tree.
         ///
@@ -1451,20 +1543,35 @@ pub mod portable {
             Self::capabilities().has(capability)
         }
 
+        /// Wraps a complete mountable construction into the backend's root view.
+        ///
+        /// Backends that render incrementally defer `build` into a retained
+        /// root that re-invokes it per draw with idempotent constructors;
+        /// backends that construct eagerly run it once and return the result.
+        fn root(
+            cx: &mut Setup<Self>,
+            build: impl FnMut(&mut Setup<Self>) -> Self::View + 'static,
+        ) -> Self::View;
+
         /// Builds a semantic container or inline element from already-constructed children.
         fn container(
             cx: &mut Setup<Self>,
             spec: ContainerSpec,
             children: Vec<Self::View>,
             events: EventHandlers,
+            ext: Self::Ext,
         ) -> Self::View;
 
         /// Builds static text.
         fn text(cx: &mut Setup<Self>, text: &str) -> Self::View;
 
         /// Builds text recomputed from reactive dependencies.
+        ///
+        /// `location` identifies the markup node; backends that retain reactive
+        /// nodes key their state by `(owner, location, occurrence)`.
         fn bound_text(
             cx: &mut Setup<Self>,
+            location: SourceLocation,
             compute: impl FnMut(&mut Cx) -> String + 'static,
         ) -> Self::View;
 
@@ -1473,6 +1580,7 @@ pub mod portable {
             cx: &mut Setup<Self>,
             spec: ButtonSpec,
             on_click: impl FnMut(ClickEvent, &mut Cx) + 'static,
+            ext: Self::Ext,
         ) -> Self::View;
 
         /// Builds a keyed list whose membership recomputes reactively.
@@ -1482,8 +1590,12 @@ pub mod portable {
         /// local subscriptions. Removing a key disposes that owner exactly once;
         /// reinserting the key constructs a fresh owner. Duplicate keys are
         /// authoring errors and may be diagnosed by either the lowering or backend.
+        ///
+        /// `location` identifies the loop site for backends that retain
+        /// per-node state across passes.
         fn keyed<T, K>(
             cx: &mut Setup<Self>,
+            location: SourceLocation,
             items: impl FnMut(&mut Cx) -> Vec<T> + 'static,
             key: impl Fn(&T) -> K + 'static,
             row: impl FnMut(T, &mut Setup<Self>) -> Self::View + 'static,
@@ -1499,8 +1611,12 @@ pub mod portable {
         /// the replacement. Reinserting a previously removed selector constructs
         /// a fresh owner. Branch identity is `(parent path, selector, branch
         /// component type)`; textual position never participates in identity.
+        ///
+        /// `location` identifies the branch site for backends that retain
+        /// per-node state across passes.
         fn conditional<K>(
             cx: &mut Setup<Self>,
+            location: SourceLocation,
             select: impl FnMut(&mut Cx) -> K + 'static,
             branch: impl FnMut(K, &mut Setup<Self>) -> Self::View + 'static,
         ) -> Self::View
@@ -1510,13 +1626,17 @@ pub mod portable {
 
     /// Runs a portable component root inside a fresh reactive runtime,
     /// calling `flush` after construction and returning the root view.
+    ///
+    /// Construction routes through [`Backend::root`], so backends that retain
+    /// reactive nodes receive a root view that re-runs `build` per draw.
     pub fn mount<B: Backend>(
         runtime: &Runtime,
-        build: impl FnOnce(&mut Setup<B>) -> B::View,
+        ambient: B::Ambient,
+        build: impl FnMut(&mut Setup<B>) -> B::View + 'static,
     ) -> B::View {
         let cx = runtime.root_cx();
-        let mut setup = Setup::<B>::new(cx);
-        let view = build(&mut setup);
+        let mut setup = Setup::<B>::new(cx, ambient);
+        let view = B::root(&mut setup, build);
 
         runtime.flush();
 
@@ -1674,9 +1794,10 @@ pub mod portable {
 pub use rake_macros::{component, view};
 
 pub use portable::{
-    Align, Backend, ButtonSpec, Capabilities, Capability, ClickEvent, Color, ContainerSpec, Cursor,
-    Direction, Display, Edges, ElementKind, EventHandlers, FlexWrap, InputEvent,
-    InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, Length, Modifiers, Overflow, Point,
-    PointerButton, Setup, SourceLocation, Style, StyleItem, StyleProperty, TextAlign, ThemeColor,
-    ThemeRadius, ThemeText, UnsupportedOperation, UtilityUse, Visibility, warn_unsupported,
+    Align, Backend, ButtonSpec, Capabilities, Capability, Children, ClickEvent, Color,
+    ContainerSpec, Cursor, Direction, Display, Edges, ElementKind, EventHandlers, FlexWrap,
+    InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, Length, Modifiers,
+    Overflow, Point, PointerButton, Setup, SourceLocation, Style, StyleItem, StyleProperty,
+    TextAlign, ThemeColor, ThemeRadius, ThemeText, UnsupportedOperation, UtilityUse, Visibility,
+    warn_unsupported,
 };

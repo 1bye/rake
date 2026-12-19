@@ -355,7 +355,13 @@ fn expand_container(
 
     Ok(quote! {{
         #(let #bindings = #children;)*
-        <#param as #rake::portable::Backend>::container(&mut *#cx, #spec, ::std::vec![#(#bindings),*], #events)
+        <#param as #rake::portable::Backend>::container(
+            &mut *#cx,
+            #spec,
+            ::std::vec![#(#bindings),*],
+            #events,
+            ::core::default::Default::default(),
+        )
     }})
 }
 
@@ -456,6 +462,7 @@ fn expand_button(
                 location: #location,
             },
             #handler,
+            ::core::default::Default::default(),
         )
     };
 
@@ -522,6 +529,7 @@ fn expand_group(
             },
             ::std::vec![#(#bindings),*],
             ::core::default::Default::default(),
+            ::core::default::Default::default(),
         )
     }})
 }
@@ -538,12 +546,16 @@ fn expand_node(
         Node::Text(text) => Ok(quote! {
             <#param as #rake::portable::Backend>::text(&mut *#cx, #text)
         }),
-        Node::Expression(expression) => Ok(quote! {
-            <#param as #rake::portable::Backend>::bound_text(&mut *#cx, move |#cx| {
-                let _ = &#cx;
-                ::std::string::ToString::to_string(&(#expression))
+        Node::Expression(expression) => {
+            let location = location(expression.span(), rake);
+
+            Ok(quote! {
+                <#param as #rake::portable::Backend>::bound_text(&mut *#cx, #location, move |#cx| {
+                    let _ = &#cx;
+                    ::std::string::ToString::to_string(&(#expression))
+                })
             })
-        }),
+        }
         Node::If {
             condition,
             then_nodes,
@@ -552,9 +564,12 @@ fn expand_node(
             let then_view = expand_group(then_nodes, rake, param, cx, counter)?;
             let else_view = expand_group(else_nodes, rake, param, cx, counter)?;
 
+            let location = location(condition.span(), rake);
+
             Ok(quote! {
                 <#param as #rake::portable::Backend>::conditional(
                     &mut *#cx,
+                    #location,
                     move |#cx| {
                         let _ = &#cx;
                         #condition
@@ -599,9 +614,12 @@ fn expand_node(
                 bodies.extend(quote!(#pattern #guard => #body,));
             }
 
+            let location = location(expression.span(), rake);
+
             Ok(quote! {
                 <#param as #rake::portable::Backend>::conditional(
                     &mut *#cx,
+                    #location,
                     move |#cx| {
                         let _ = &#cx;
                         #expression
@@ -650,9 +668,12 @@ fn expand_for(
 
     let row = expand_element(row, rake, param, cx, counter)?;
 
+    let location = location(iterator.span(), rake);
+
     Ok(quote! {
         <#param as #rake::portable::Backend>::keyed(
             &mut *#cx,
+            #location,
             move |#cx| {
                 let _ = &#cx;
                 #iterator

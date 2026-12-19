@@ -123,7 +123,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             rake::portable::theme::ModePreference::System,
         );
 
-        let mut setup = Setup::<GpuiBackend>::new(ncx);
+        let mut setup = Setup::<GpuiBackend>::new(ncx, ());
         let view = Counter::<GpuiBackend>::new().instantiate(&mut setup);
         let _ = shared.set((runtime.clone(), control));
 

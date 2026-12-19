@@ -9,7 +9,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeSet, HashMap};
 use std::error::Error;
 use std::future::Future;
-use std::hash::Hash;
+use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -75,7 +75,58 @@ struct OwnerSlot {
     tasks: Vec<Box<dyn TaskCancellation>>,
     cleanups: Vec<Box<dyn FnOnce()>>,
     context: HashMap<TypeId, Rc<dyn Any>>,
+    scopes: HashMap<ScopeKey, ScopeEntry>,
+    scope_pass: u64,
     active: bool,
+}
+
+/// Type-erased equality over two scope keys of the same concrete type.
+type ScopeKeyEquals = Rc<dyn Fn(&dyn Any, &dyn Any) -> bool>;
+
+/// A type-erased scoped-child key stored in an owner slot.
+#[derive(Clone)]
+struct ScopeKey {
+    hash: u64,
+    value: Rc<dyn Any>,
+    equals: ScopeKeyEquals,
+}
+
+impl ScopeKey {
+    fn new<K: Eq + Hash + 'static>(key: K) -> Self {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+
+        key.hash(&mut hasher);
+
+        Self {
+            hash: hasher.finish(),
+            value: Rc::new(key),
+            equals: Rc::new(|left, right| {
+                left.downcast_ref::<K>()
+                    .zip(right.downcast_ref::<K>())
+                    .is_some_and(|(left, right)| left == right)
+            }),
+        }
+    }
+}
+
+impl PartialEq for ScopeKey {
+    fn eq(&self, other: &Self) -> bool {
+        (self.equals)(&*self.value, &*other.value)
+    }
+}
+
+impl Eq for ScopeKey {}
+
+impl Hash for ScopeKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash);
+    }
+}
+
+/// A scoped child owner and the construction pass that last used it.
+struct ScopeEntry {
+    owner: OwnerKey,
+    last_seen: u64,
 }
 
 type ObserverCallback = Rc<RefCell<dyn FnMut(&mut Runtime) -> Vec<NodeKey>>>;
@@ -176,6 +227,8 @@ impl Runtime {
             tasks: Vec::new(),
             cleanups: Vec::new(),
             context: HashMap::new(),
+            scopes: HashMap::new(),
+            scope_pass: 0,
             active: true,
         }));
 
@@ -323,6 +376,8 @@ impl Runtime {
                 tasks: Vec::new(),
                 cleanups: Vec::new(),
                 context: HashMap::new(),
+                scopes: HashMap::new(),
+                scope_pass: 0,
                 active: true,
             }));
 
@@ -657,6 +712,21 @@ impl Runtime {
     }
 }
 
+/// Stable identity of an owner within one reactive runtime.
+///
+/// The id compares equal only for the same generational slot in the same
+/// runtime. A disposed owner's id is never reused: recreation produces a new
+/// generation and therefore a different id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OwnerId(OwnerKey);
+
+impl OwnerId {
+    /// Whether the owner is still alive in `cx`'s runtime.
+    pub fn is_alive(self, cx: &Cx) -> bool {
+        cx.runtime.owner_alive(self.0)
+    }
+}
+
 /// A copyable owner handle in one reactive runtime.
 #[derive(PartialEq, Eq, Hash)]
 pub struct Owner {
@@ -673,6 +743,11 @@ impl Clone for Owner {
 }
 
 impl Owner {
+    /// Returns this owner's stable identity within its runtime.
+    pub fn id(self) -> OwnerId {
+        OwnerId(self.key)
+    }
+
     /// Whether this owner has not been disposed in `cx`'s runtime.
     pub fn is_alive(self, cx: &Cx) -> bool {
         cx.runtime.owner_alive(self.key)
@@ -721,6 +796,134 @@ impl Cx {
             runtime: self.runtime.clone(),
             owner: self.runtime.create_owner(self.owner.key),
         }
+    }
+
+    /// Serial of the construction pass most recently begun under this owner.
+    ///
+    /// `portable::Setup::new` begins a pass; backends compare this value
+    /// across constructions to reset per-pass reactive-node identity. `0`
+    /// means no pass has run under this owner.
+    pub fn pass_serial(&self) -> u64 {
+        self.runtime
+            .owner_slot_mut(self.owner.key, |slot| slot.scope_pass)
+            .unwrap_or(0)
+    }
+
+    /// Begins a construction pass under this owner.
+    ///
+    /// `portable::Setup::new` calls this once per setup scope. The serial lets
+    /// backends reset per-pass node identity and lets [`Cx::end_pass`] dispose
+    /// scoped children a pass did not use.
+    pub fn begin_pass(&self) {
+        let _ = self.owner_slot_write(|slot| {
+            slot.scope_pass = slot.scope_pass.wrapping_add(1);
+        });
+    }
+
+    /// Ends the current construction pass, disposing every scoped child whose
+    /// key was not seen during the pass.
+    ///
+    /// Returns the owners disposed by this call. `portable::Setup` calls this
+    /// on drop; it is a no-op when no pass is open or the owner is disposed.
+    pub fn end_pass(&self) -> Vec<Owner> {
+        let Some(serial) = self
+            .runtime
+            .owner_slot_mut(self.owner.key, |slot| slot.scope_pass)
+        else {
+            return Vec::new();
+        };
+
+        if serial == 0 {
+            return Vec::new();
+        }
+
+        let stale = self
+            .runtime
+            .owner_slot_mut(self.owner.key, |slot| {
+                slot.scopes
+                    .iter()
+                    .filter(|(_, entry)| entry.last_seen != serial)
+                    .map(|(_, entry)| entry.owner)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        let mut disposed = Vec::with_capacity(stale.len());
+
+        for key in stale {
+            let _ = self.owner_slot_write(move |slot| {
+                slot.scopes.retain(|_, entry| entry.owner != key);
+            });
+
+            let owner = Owner {
+                key,
+                not_send: PhantomData,
+            };
+
+            self.runtime.dispose_owner(owner);
+            disposed.push(owner);
+        }
+
+        disposed
+    }
+
+    /// Returns the context of the scoped child owner registered for `key`.
+    ///
+    /// The first call creates a child owner; later calls — in this pass or
+    /// later ones — reuse it, keeping the scoped subtree's signals, effects,
+    /// and backend node state alive across rebuilds. [`Cx::end_pass`] disposes
+    /// scoped owners whose keys go unseen during a pass.
+    ///
+    /// # Panics
+    /// Panics when this context's owner has been disposed.
+    pub fn scope_child<K>(&self, key: K) -> Cx
+    where
+        K: Eq + Hash + 'static,
+    {
+        assert!(
+            self.runtime.owner_alive(self.owner.key),
+            "cannot create a scoped owner on a disposed owner"
+        );
+
+        let scoped = ScopeKey::new(key);
+
+        let existing = self
+            .runtime
+            .owner_slot_mut(self.owner.key, |slot| {
+                let serial = slot.scope_pass;
+
+                slot.scopes.get_mut(&scoped).map(|entry| {
+                    entry.last_seen = serial;
+
+                    entry.owner
+                })
+            })
+            .flatten();
+
+        if let Some(child) = existing {
+            return Cx {
+                runtime: self.runtime.clone(),
+                owner: Owner {
+                    key: child,
+                    not_send: PhantomData,
+                },
+            };
+        }
+
+        let child = self.child();
+        let child_key = child.owner.key;
+
+        let _ = self.owner_slot_write(move |slot| {
+            slot.scopes.insert(
+                scoped,
+                ScopeEntry {
+                    owner: child_key,
+                    last_seen: slot.scope_pass,
+                },
+            );
+        });
+
+        child
     }
 
     /// Creates a signal disposed with this owner.

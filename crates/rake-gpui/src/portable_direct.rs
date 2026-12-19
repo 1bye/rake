@@ -37,7 +37,7 @@ use rake_reactive::{Cx, Owner};
 
 use rake_view_core::portable::{
     Backend, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Direction,
-    ElementKind, EventHandlers, KeyEventKind, Setup,
+    ElementKind, EventHandlers, KeyEventKind, Setup, SourceLocation,
 };
 
 use super::portable::{apply_style, base_direction, portable_click, portable_key};
@@ -298,7 +298,7 @@ where
                 nodes.borrow_mut().reset(owner);
             }
 
-            let mut setup = Setup::<GpuiDirectBackend>::new(row_cx);
+            let mut setup = Setup::<GpuiDirectBackend>::new(row_cx, ());
 
             let view = {
                 let mut row = self.keyed.row.borrow_mut();
@@ -490,7 +490,7 @@ where
             nodes.borrow_mut().reset(owner);
         }
 
-        let mut setup = Setup::<GpuiDirectBackend>::new(branch_cx);
+        let mut setup = Setup::<GpuiDirectBackend>::new(branch_cx, ());
 
         {
             let mut branch = self.conditional.branch.borrow_mut();
@@ -668,6 +668,10 @@ pub struct GpuiDirectBackend;
 impl Backend for GpuiDirectBackend {
     type View = AnyElement;
     type NativeView = AnyElement;
+    type Ambient = ();
+    type Ext = ();
+
+    const NAME: &'static str = "gpui";
 
     fn embed_native(native: impl Fn() -> Self::NativeView + 'static) -> Self::View {
         native()
@@ -677,11 +681,19 @@ impl Backend for GpuiDirectBackend {
         Capabilities::of(&[Capability::Inspection])
     }
 
+    fn root(
+        cx: &mut Setup<Self>,
+        mut build: impl FnMut(&mut Setup<Self>) -> Self::View + 'static,
+    ) -> Self::View {
+        build(cx)
+    }
+
     fn container(
         cx: &mut Setup<Self>,
         spec: ContainerSpec,
         children: Vec<Self::View>,
         events: EventHandlers,
+        _ext: Self::Ext,
     ) -> Self::View {
         if spec.kind == Some(ElementKind::LineBreak) {
             return div().child("\n").into_any_element();
@@ -722,6 +734,7 @@ impl Backend for GpuiDirectBackend {
 
     fn bound_text(
         cx: &mut Setup<Self>,
+        _location: SourceLocation,
         compute: impl FnMut(&mut Cx) -> String + 'static,
     ) -> Self::View {
         let ncx = cx.cx().clone();
@@ -768,6 +781,7 @@ impl Backend for GpuiDirectBackend {
         cx: &mut Setup<Self>,
         spec: ButtonSpec,
         on_click: impl FnMut(ClickEvent, &mut Cx) + 'static,
+        _ext: Self::Ext,
     ) -> Self::View {
         let ncx = cx.cx().clone();
         let runtime = ncx.runtime();
@@ -795,6 +809,7 @@ impl Backend for GpuiDirectBackend {
 
     fn keyed<T, K>(
         cx: &mut Setup<Self>,
+        _location: SourceLocation,
         items: impl FnMut(&mut Cx) -> Vec<T> + 'static,
         key: impl Fn(&T) -> K + 'static,
         row: impl FnMut(T, &mut Setup<Self>) -> Self::View + 'static,
@@ -855,6 +870,7 @@ impl Backend for GpuiDirectBackend {
 
     fn conditional<K>(
         cx: &mut Setup<Self>,
+        _location: SourceLocation,
         select: impl FnMut(&mut Cx) -> K + 'static,
         branch: impl FnMut(K, &mut Setup<Self>) -> Self::View + 'static,
     ) -> Self::View
@@ -960,7 +976,7 @@ impl Render for DirectRoot {
             nodes.borrow_mut().reset(self.ncx.owner());
         }
 
-        let mut setup = Setup::<GpuiDirectBackend>::new(self.ncx.clone());
+        let mut setup = Setup::<GpuiDirectBackend>::new(self.ncx.clone(), ());
 
         (self.build)(&mut setup)
     }
@@ -981,7 +997,7 @@ mod tests {
 
             let (runtime, _handle) = GpuiHooks::new(app).runtime_with_handle();
             let ncx = runtime.root_cx();
-            let mut setup = Setup::<GpuiDirectBackend>::new(ncx.clone());
+            let mut setup = Setup::<GpuiDirectBackend>::new(ncx.clone(), ());
             let leaf = direct_leaf_setup(&mut setup);
 
             (ncx, leaf)

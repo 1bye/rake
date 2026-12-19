@@ -3,7 +3,7 @@
 
 use portable_counter::direct_leaf_setup;
 use rake_reactive::Runtime;
-use rake_zgx::portable::{PortableSetup as Setup, ZgxBackend, install_zgx_runtime};
+use rake_zgx::portable::{PortableSetup as Setup, ZgxBackend};
 use rake_zgx::zgx::reactive::Runtime as ZgxRuntime;
 use rake_zgx::zgx::scene::{NodeId, NodeKind};
 use rake_zgx::zgx::widgets::Ui;
@@ -29,11 +29,10 @@ fn collect_texts(ui: &Ui, node: NodeId) -> Vec<String> {
 fn direct_leaf_mounts_and_updates_on_zgx() {
     let zgx_runtime = ZgxRuntime::new();
 
-    install_zgx_runtime(zgx_runtime.clone());
     let mut ui = Ui::with_runtime(zgx_runtime.clone(), 400., 300.);
     let neutral = Runtime::new();
     let ncx = neutral.root_cx();
-    let mut setup = Setup::<ZgxBackend>::new(ncx.clone());
+    let mut setup = Setup::<ZgxBackend>::new(ncx.clone(), zgx_runtime.clone());
     let leaf = direct_leaf_setup(&mut setup);
     let baseline = zgx_runtime.effect_count();
     let handle = ui.mount(leaf.view(&mut setup));
