@@ -976,7 +976,12 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
                 let __rake_occurrence = #setup_ident.occurrence(&__rake_location);
 
                 #setup_ident.scope(
-                    ("rake::portable::component", __rake_location, __rake_occurrence),
+                    (
+                        "rake::portable::component",
+                        ::core::stringify!(#name),
+                        __rake_location,
+                        __rake_occurrence,
+                    ),
                     move |#setup_ident| {
                 let #name { props, children, .. } = self;
 
