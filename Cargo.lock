@@ -7724,6 +7724,7 @@ dependencies = [
  "rake-reactive",
  "rake-resources",
  "rake-shortcuts",
+ "rake-theme",
  "rake-tray",
  "rake-ui",
  "rake-updates",
@@ -7881,6 +7882,14 @@ dependencies = [
  "thiserror 2.0.21",
  "windows-sys 0.61.2",
  "x11rb",
+]
+
+[[package]]
+name = "rake-theme"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "rake-reactive",
+ "rake-view-core",
 ]
 
 [[package]]

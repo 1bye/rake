@@ -889,3 +889,54 @@ Remaining gaps after Phase 3:
 - Migration of in-repo GPUI applications to backend-generic components.
 - Explicit GPUI selector use at concrete call sites; unqualified invocations
   still mean GPUI.
+
+## Phase 5 status (t3/neutral-theme, draft)
+
+Implemented:
+
+- `crates/rake-theme`: a GPUI-free, zgx-free crate holding the neutral token
+  set from section 4 — `ColorTokens` (the RFC roles plus a `line` hairline
+  border color), `RadiusTokens` (`control`, `card`), `TypographyTokens`
+  (`body`, `caption`, `heading` as size/line-height/weight `TypeStyle`s),
+  `SpacingTokens`, and `MotionTokens` — with `Theme::light()`/`dark()`
+  presets, `for_mode`/`for_preference` resolution, and role lookup methods.
+  `rake_theme::install` stores the theme as a `Signal<Theme>` in scoped
+  context; `current`/`resolve` read it, with `Theme::default()` (light) as
+  the uninstalled fallback.
+- Theme-token classes in the portable `view!` path: `bg-<role>`,
+  `text-<role>`, `border-<role>`, `rounded-control|card`, and
+  `text-body|caption|heading` lower to symbolic `StyleProperty::Themed*`
+  items in `rake-view-core`. Unknown tokens remain `Unsupported` and are
+  skipped with the existing warn-once diagnostic, never a compile error.
+- GPUI adapter (`rake-gpui::portable::theme` + `apply_style`): resolves
+  tokens at render time into GPUI colors/lengths/`FontWeight`;
+  `theme::install(cx, window, runtime, ModePreference)` tracks window
+  appearance so `System` follows OS light/dark, and `theme::set_mode`
+  switches preferences at runtime.
+- zgx adapter (`rake-zgx` portable backend): bridges the neutral theme
+  signal into a zgx signal via a copy-out effect and applies tokens through
+  `View::reactive_style`; unsupported-token warnings are unchanged.
+- `examples/portable-counter` now uses only theme tokens and runs on both
+  backends; the GPUI leaf installs `ModePreference::System` and the zgx leaf
+  installs the dark preset.
+- `docs/theme.md` documents tokens, installation, class names, and
+  invalidation semantics.
+
+Invalidation semantics (see `docs/theme.md` for the full contract): replacing
+the theme signal marks the install keep-alive observer dirty, scheduling a
+backend flush. GPUI then re-renders every tracked portable root (whole-root
+invalidation); zgx rewrites the bridged signal so only `reactive_style`
+closures re-evaluate. `set_if_changed` suppresses equal replacements.
+
+Tests: `rake-theme` unit tests cover presets, role resolution, and signal
+invalidation; `rake-gpui` gains a `#[gpui::test]` proving a theme replacement
+re-renders a registered portable root; `rake-zgx` gains a test proving the
+bridged zgx signal follows the neutral theme.
+
+Remaining gaps:
+
+- zgx system-appearance tracking is not wired (no mount-time appearance
+  hook); the zgx leaf pins `Theme::dark()`.
+- Theme tokens currently reach only the portable `view!` path; concrete GPUI
+  `view!` lowering is unchanged (Phase 3 is still incomplete).
+- GPUI invalidation is whole-root per flush, not per-element.

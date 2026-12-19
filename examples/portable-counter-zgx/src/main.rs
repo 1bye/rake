@@ -82,6 +82,8 @@ impl ZgxRouteMount<Destination> for CounterMount {
         let mut ncx = runtime.root_cx();
 
         ncx.provide(control.clone());
+        // zgx exposes no window-appearance hook yet; the leaf pins dark.
+        rake_theme::install(&mut ncx, rake_theme::Theme::dark());
 
         let mut setup = Setup::<ZgxBackend>::new(ncx);
         let view = Counter::<ZgxBackend>::new().instantiate(&mut setup);
