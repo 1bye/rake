@@ -17,6 +17,8 @@ use gpui_fast_platform as gpui_platform;
 mod async_work;
 #[path = "function_components/dependencies.rs"]
 mod dependencies;
+#[path = "function_components/portable.rs"]
+mod portable;
 #[path = "function_components/resources.rs"]
 mod resources;
 
@@ -76,6 +78,7 @@ enum Variant {
     Signals,
     Cached,
     Raw,
+    Portable,
 }
 
 #[derive(Default)]
@@ -309,6 +312,7 @@ impl Render for Host {
                     signals: self.signals,
                     probe: item.probe.clone(),
                 }),
+                Variant::Portable => unreachable!("portable variants mount through DirectRoot"),
             };
         }
 
@@ -509,7 +513,10 @@ fn main() {
             Some("signals") => Variant::Signals,
             Some("cached") => Variant::Cached,
             Some("raw") => Variant::Raw,
-            _ => panic!("a benchmark case requires plain, plain-cached, signals, cached, or raw"),
+            Some("portable") => Variant::Portable,
+            _ => panic!(
+                "a benchmark case requires plain, plain-cached, signals, cached, raw, or portable"
+            ),
         };
 
         let requested = args.get(index + 2).map(String::as_str).unwrap_or("all");
@@ -533,10 +540,19 @@ fn main() {
         assert!(instances > 0 && signals > 0);
 
         if args[index] == "--headless" {
-            measure(variant, instances, signals, scenario, 31);
+            if matches!(variant, Variant::Portable) {
+                portable::measure(scenario, instances, signals, 31);
+            } else {
+                measure(variant, instances, signals, scenario, 31);
+            }
 
             return;
         }
+
+        assert!(
+            !matches!(variant, Variant::Portable),
+            "portable variants measure headless only"
+        );
 
         gpui_platform::application().run(move |cx| {
             cx.open_window(gpui::WindowOptions::default(), move |_, cx| {
@@ -581,18 +597,30 @@ fn main() {
         Variant::Signals,
         Variant::Cached,
         Variant::Raw,
+        Variant::Portable,
     ] {
         for &count in sizes {
             for scenario in SCENARIOS {
-                measure(variant, count, 1, scenario, samples);
+                if matches!(variant, Variant::Portable) {
+                    portable::measure(scenario, count, 1, samples);
+                } else {
+                    measure(variant, count, 1, scenario, samples);
+                }
             }
         }
 
         for signals in [1, 10, 50] {
-            measure(variant, 100, signals, "signals", samples);
+            if matches!(variant, Variant::Portable) {
+                portable::measure("signals", 100, signals, samples);
+            } else {
+                measure(variant, 100, signals, "signals", samples);
+            }
         }
 
-        if !matches!(variant, Variant::Cached | Variant::PlainCached) {
+        if !matches!(
+            variant,
+            Variant::Cached | Variant::PlainCached | Variant::Portable
+        ) {
             async_work::measure(variant, false, samples);
             async_work::measure(variant, true, samples);
         }

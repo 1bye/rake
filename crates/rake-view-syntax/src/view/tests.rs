@@ -978,3 +978,13 @@ fn portable_keyed_component_row_skips_id_prop() {
 
     syn::parse2::<syn::Expr>(expanded).expect("expands to one Rust expression");
 }
+
+#[test]
+fn dbg_portable_interp_expansion() {
+    let expanded = expand_portable(
+        r#"cx => <div>{probe_text(&probe, values.iter().map(|value| value.get(cx)).sum::<i32>())}</div>"#,
+    )
+    .expect("lower");
+
+    println!("{}", expanded);
+}
