@@ -13,6 +13,7 @@ readme = "README.md"
 rake-core = { version = "=0.1.0-alpha.7", path = "../rake-core" }
 rake-reactive = { version = "=0.1.0-alpha.7", path = "../rake-reactive" }
 rake-view-core = { version = "=0.1.0-alpha.7", path = "../rake-view" }
+rake-theme = { version = "=0.1.0-alpha.7", path = "../rake-theme" }
 zgx = "=0.1.3"
 zgx-desktop = "=0.1.3"
 futures = "0.3"
