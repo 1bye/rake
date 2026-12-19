@@ -1653,10 +1653,7 @@ pub mod portable {
                 style.items[1].property,
                 StyleProperty::FontSize(_)
             ));
-            assert!(matches!(
-                style.items[2].property,
-                StyleProperty::Radius(_)
-            ));
+            assert!(matches!(style.items[2].property, StyleProperty::Radius(_)));
         }
 
         #[test]
@@ -1678,9 +1675,8 @@ pub use rake_macros::{component, view};
 
 pub use portable::{
     Align, Backend, ButtonSpec, Capabilities, Capability, ClickEvent, Color, ContainerSpec, Cursor,
-    ThemeColor, ThemeRadius, ThemeText,
     Direction, Display, Edges, ElementKind, EventHandlers, FlexWrap, InputEvent,
     InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, Length, Modifiers, Overflow, Point,
-    PointerButton, Setup, SourceLocation, Style, StyleItem, StyleProperty, TextAlign,
-    UnsupportedOperation, UtilityUse, Visibility, warn_unsupported,
+    PointerButton, Setup, SourceLocation, Style, StyleItem, StyleProperty, TextAlign, ThemeColor,
+    ThemeRadius, ThemeText, UnsupportedOperation, UtilityUse, Visibility, warn_unsupported,
 };

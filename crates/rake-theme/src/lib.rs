@@ -376,11 +376,11 @@ mod tests {
             }
         }
 
-        assert_ne!(
-            Theme::light().colors.surface,
-            Theme::dark().colors.surface
+        assert_ne!(Theme::light().colors.surface, Theme::dark().colors.surface);
+        assert_eq!(
+            Theme::for_preference(ModePreference::Dark, false).mode,
+            Mode::Dark
         );
-        assert_eq!(Theme::for_preference(ModePreference::Dark, false).mode, Mode::Dark);
         assert_eq!(
             Theme::for_preference(ModePreference::System, true).mode,
             Mode::Dark

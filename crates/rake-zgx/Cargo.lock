@@ -2827,6 +2827,7 @@ dependencies = [
  "portable-counter",
  "rake-core",
  "rake-reactive",
+ "rake-theme",
  "rake-zgx",
  "zgx",
  "zgx-desktop",

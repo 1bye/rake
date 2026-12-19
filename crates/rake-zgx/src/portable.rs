@@ -210,9 +210,7 @@ fn themed_styles(theme: &rake_theme::Theme, props: &[ThemedProp]) -> zgx::style:
         styles = match *prop {
             ThemedProp::Background(role) => styles.bg(zgx_color(theme.color(role))),
             ThemedProp::Foreground(role) => styles.text_color(zgx_color(theme.color(role))),
-            ThemedProp::BorderColor(role) => {
-                styles.border_color(zgx_color(theme.color(role)))
-            }
+            ThemedProp::BorderColor(role) => styles.border_color(zgx_color(theme.color(role))),
             ThemedProp::Radius(role) => styles.rounded(theme.radius(role)),
             ThemedProp::Text(role) => {
                 let text = theme.text_style(role);
@@ -411,9 +409,9 @@ fn apply_zgx_style(cx: &mut Cx, mut view: View, style: &Style) -> View {
 
                 view.reactive_style(move || themed_styles(&signal.get(), &props))
             }
-            None => themed
-                .iter()
-                .fold(view, |view, prop| themed_view(view, &rake_theme::resolve(cx), *prop)),
+            None => themed.iter().fold(view, |view, prop| {
+                themed_view(view, &rake_theme::resolve(cx), *prop)
+            }),
         };
     }
 
@@ -750,6 +748,54 @@ mod tests {
         handle.unmount();
 
         assert_eq!(zgx_runtime.effect_count(), baseline);
+    }
+
+    #[test]
+    fn themed_classes_bridge_theme_replacement() {
+        let zgx_runtime = ZgxRuntime::new();
+
+        install_zgx_runtime(zgx_runtime.clone());
+        let mut ui = zgx::widgets::Ui::with_runtime(zgx_runtime.clone(), 200., 100.);
+        let neutral = Runtime::new();
+        let mut root = neutral.root_cx();
+        let theme = rake_theme::install(&mut root, rake_theme::Theme::light());
+        let mut setup = Setup::<ZgxBackend>::new(root.clone());
+        let location = rake_view_core::portable::SourceLocation::default();
+        let style = Style::from_utilities(&[
+            rake_view_core::portable::UtilityUse::new("bg-surface", location.clone()),
+            rake_view_core::portable::UtilityUse::new("text-ink", location.clone()),
+            rake_view_core::portable::UtilityUse::new("rounded-control", location.clone()),
+            rake_view_core::portable::UtilityUse::new("text-body", location),
+        ]);
+        let view = ZgxBackend::container(
+            &mut setup,
+            ContainerSpec {
+                style,
+                ..ContainerSpec::default()
+            },
+            vec![],
+            EventHandlers::default(),
+        );
+        let _handle = ui.mount(view);
+
+        neutral.flush();
+        zgx_runtime.flush();
+
+        let bridge = root
+            .context::<ZgxThemeSignal>()
+            .expect("themed styles install a zgx theme bridge");
+
+        assert_eq!(bridge.0.get().mode, rake_theme::Mode::Light);
+
+        theme.set_if_changed(&root, rake_theme::Theme::dark());
+        neutral.flush();
+        zgx_runtime.flush();
+
+        assert_eq!(
+            bridge.0.get().mode,
+            rake_theme::Mode::Dark,
+            "zgx theme bridge did not follow the neutral theme replacement"
+        );
     }
 
     #[test]

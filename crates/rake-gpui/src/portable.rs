@@ -607,18 +607,12 @@ fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::Theme) -> Di
             StyleProperty::Cursor(Cursor::Pointer) => element.cursor_pointer(),
             StyleProperty::Cursor(Cursor::Text) => element.cursor_text(),
             StyleProperty::Cursor(Cursor::Default) => element,
-            StyleProperty::ThemedBackground(role) => {
-                element.bg(color(theme.color(*role)))
-            }
-            StyleProperty::ThemedForeground(role) => {
-                element.text_color(color(theme.color(*role)))
-            }
+            StyleProperty::ThemedBackground(role) => element.bg(color(theme.color(*role))),
+            StyleProperty::ThemedForeground(role) => element.text_color(color(theme.color(*role))),
             StyleProperty::ThemedBorderColor(role) => {
                 element.border_color(color(theme.color(*role)))
             }
-            StyleProperty::ThemedRadius(role) => {
-                element.rounded(gpui::px(theme.radius(*role)))
-            }
+            StyleProperty::ThemedRadius(role) => element.rounded(gpui::px(theme.radius(*role))),
             StyleProperty::ThemedText(role) => {
                 let style = theme.text_style(*role);
 
@@ -992,7 +986,8 @@ pub mod theme {
     use gpui::{App, Global, Window, WindowAppearance};
 
     use super::{Runtime, Signal};
-    use rake_theme::{ModePreference, Theme};
+
+    pub use rake_theme::{ModePreference, Theme};
 
     struct Selection {
         preference: ModePreference,
@@ -1013,10 +1008,8 @@ pub mod theme {
     fn apply(cx: &mut App) {
         let (signal, runtime, theme) = {
             let selection = cx.global::<Selection>();
-            let theme = Theme::for_preference(
-                selection.preference,
-                system_dark(selection.appearance),
-            );
+            let theme =
+                Theme::for_preference(selection.preference, system_dark(selection.appearance));
 
             (selection.signal, selection.runtime.clone(), theme)
         };
