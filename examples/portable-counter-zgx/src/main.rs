@@ -9,7 +9,7 @@ use rake_core::control::CommandError;
 use rake_core::router::{MountError, PreparedPage};
 use rake_core::{Command, Route, data};
 use rake_reactive::{Cx, Runtime};
-use rake_zgx::portable::{PortableSetup as Setup, ZgxBackend, ZgxHooks};
+use rake_zgx::portable::{ZgxBackend, ZgxHooks};
 use rake_zgx::{App, ZgxMountContext, ZgxRouteMount};
 
 const APPLICATION_ID: &str = "example.portable-counter-zgx";
@@ -81,11 +81,20 @@ impl ZgxRouteMount<Destination> for CounterMount {
         let mut ncx = runtime.root_cx();
 
         ncx.provide(control.clone());
-        // zgx exposes no window-appearance hook yet; the leaf pins dark.
-        rake_theme::install(&mut ncx, rake_theme::Theme::dark());
+        // The zgx desktop host reports system appearance; the bridge
+        // resolves ModePreference::System against it.
+        rake_zgx::portable::theme::install(
+            &mut ncx,
+            &context.runtime,
+            rake_zgx::portable::theme::ModePreference::System,
+        );
 
-        let mut setup = Setup::<ZgxBackend>::new(ncx, context.runtime.clone());
-        let view = Counter::<ZgxBackend>::new().instantiate(&mut setup);
+        // portable::mount routes construction through Backend::root, whose
+        // retained guard disposes the neutral owner subtree on unmount.
+        let view =
+            rake_zgx::portable::mount::<ZgxBackend>(&runtime, context.runtime.clone(), |setup| {
+                Counter::<ZgxBackend>::new().instantiate(setup)
+            });
 
         self.shared
             .set((runtime, control))
