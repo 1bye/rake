@@ -794,6 +794,7 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
         .filter(|(_, _, tracked)| *tracked)
         .map(|(_, ty, _)| ty)
         .collect();
+
     let render_names: Vec<_> = field_props
         .iter()
         .filter(|(_, _, tracked)| !*tracked)
@@ -843,6 +844,7 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
         .iter()
         .map(|name| format_ident!("__rake_tracked_{name}"))
         .collect();
+
     let tracked_updaters: Vec<_> = tracked_names
         .iter()
         .map(|name| format_ident!("__rake_updater_{name}"))

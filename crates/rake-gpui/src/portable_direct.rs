@@ -241,7 +241,8 @@ type RowCompute<T> = Box<dyn FnMut(T, &mut Setup<GpuiDirectBackend>) -> AnyEleme
 type SelectCompute<K> = Box<dyn FnMut(&mut Cx) -> K>;
 type BranchCompute<K> = Box<dyn FnMut(K, &mut Setup<GpuiDirectBackend>) -> AnyElement>;
 type ClickCompute = Box<dyn FnMut(ClickEvent, &mut Cx)>;
-type DirectBuild = Rc<RefCell<Box<dyn FnMut(&mut Setup<GpuiDirectBackend>) -> AnyElement>>>;
+type DirectBuildFn = Box<dyn FnMut(&mut Setup<GpuiDirectBackend>) -> AnyElement>;
+type DirectBuild = Rc<RefCell<DirectBuildFn>>;
 
 struct BoundTextSlot {
     entity: RefCell<Option<Entity<BoundTextNode>>>,
@@ -788,7 +789,7 @@ impl Backend for GpuiDirectBackend {
         let ambient = cx.ambient().clone();
         let ncx = cx.cx().clone();
         let owner = ncx.owner().id();
-        let boxed: Box<dyn FnMut(&mut Setup<Self>) -> Self::View> = Box::new(build);
+        let boxed: DirectBuildFn = Box::new(build);
 
         let slot = {
             let mut nodes = ambient.nodes.borrow_mut();
@@ -1091,9 +1092,9 @@ struct LazyDirectRoot {
 
 impl RenderOnce for LazyDirectRoot {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let build = Rc::clone(&self.slot.build);
         // rake-lint: allow(gpui-render-new) Deferred materialization: Backend::root has no &mut App, so the DirectRoot entity is created once here when the element materializes.
-        let entity =
-            cx.new(|_cx| DirectRoot::shared(self.ncx, self.ambient, Rc::clone(&self.slot.build)));
+        let entity = cx.new(|_cx| DirectRoot::shared(self.ncx, self.ambient, build));
 
         *self.slot.entity.borrow_mut() = Some(entity.clone());
 

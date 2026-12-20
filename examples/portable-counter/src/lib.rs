@@ -123,7 +123,7 @@ pub fn CounterRow<B: Backend>(
 
     rake::view! { cx =>
         <li class="flex-row gap-1 opacity-[0.95]">
-            <Badge text={badge_text} emphasized={highlighted}/>
+            <Badge text={badge_text} emphasized={highlighted} />
             <strong>{value.get(cx)}</strong>
         </li>
     }
@@ -154,7 +154,7 @@ pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
                     <em>", two backends"</em>
                 </p>
                 <p>"Count: " {count.get(cx)}</p>
-                <Badge text={badge_text} emphasized={badge_emphasized}/>
+                <Badge text={badge_text} emphasized={badge_emphasized} />
             </article>
             if B::supports(Capability::Inspection) {
                 <p class="text-accent">"GPUI inspection capability is enabled"</p>
@@ -217,7 +217,7 @@ pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
             </ActionBar>
             <ul id="rows" class="flex flex-col gap-1 overflow-y-scroll max-h-40 p-1">
                 for row in rows.get(cx) {
-                    <CounterRow id={row} value={row} count={count}/>
+                    <CounterRow id={row} value={row} count={count} />
                 }
             </ul>
             <p class="text-ink-muted">
