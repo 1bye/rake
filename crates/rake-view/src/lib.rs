@@ -103,7 +103,11 @@ pub mod portable {
 
     impl<B: Backend> Drop for Setup<B> {
         fn drop(&mut self) {
-            self.cx.end_pass();
+            let disposed = self.cx.end_pass();
+
+            if !disposed.is_empty() {
+                B::owners_disposed(&self.ambient, &disposed);
+            }
         }
     }
 
@@ -1552,6 +1556,15 @@ pub mod portable {
             cx: &mut Setup<Self>,
             build: impl FnMut(&mut Setup<Self>) -> Self::View + 'static,
         ) -> Self::View;
+
+        /// Called when a construction pass disposes owners — scoped children a
+        /// pass skipped via [`Setup::scope`], or subtree owners the backend
+        /// itself disposed while evaluating keyed/conditional nodes.
+        ///
+        /// Backends that retain per-owner state (node registries, retained
+        /// entities) purge entries for these owners here. The default retains
+        /// nothing and does nothing.
+        fn owners_disposed(_ambient: &Self::Ambient, _owners: &[Owner]) {}
 
         /// Builds a semantic container or inline element from already-constructed children.
         fn container(

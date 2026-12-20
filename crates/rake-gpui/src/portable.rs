@@ -10,7 +10,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use gpui::{
     AnyElement, App, Context, Div, Entity, IntoElement, Render, Styled, Window, div, prelude::*,
@@ -27,6 +27,16 @@ pub use rake_view_core::portable::{
 
 pub use rake_view_core::portable;
 pub use rake_view_core::portable::{Backend as PortableBackend, Setup as PortableSetup};
+
+/// A deferred GPUI notification pushed by direct-backend reactive effects.
+///
+/// Effects cannot call `AsyncApp::update` while a flush runs inside an event
+/// handler that already holds `&mut App`, so they push thunks instead; the
+/// flush driver drains them once it has `&mut App` again.
+pub(crate) type DirtyThunk = Rc<dyn Fn(&mut App)>;
+
+/// A weak handle to one direct tree's dirty sink, registered with `GpuiHooks`.
+pub(crate) type DirtySink = Weak<RefCell<Vec<DirtyThunk>>>;
 
 type TextCompute = Rc<RefCell<dyn FnMut(&mut Cx) -> String>>;
 type ClickHandler = Rc<RefCell<dyn FnMut(ClickEvent, &mut Cx)>>;
@@ -63,6 +73,7 @@ pub struct GpuiHooks {
     runtime: Rc<OnceCell<Runtime>>,
     scheduled: Rc<Cell<bool>>,
     roots: Rc<RefCell<Vec<gpui::WeakEntity<PortableRoot>>>>,
+    dirty_sinks: Rc<RefCell<Vec<DirtySink>>>,
 }
 
 /// A handle used by leaves to register portable roots for async invalidation.
@@ -87,7 +98,18 @@ impl GpuiHooks {
             runtime: Rc::new(OnceCell::new()),
             scheduled: Rc::new(Cell::new(false)),
             roots: Rc::new(RefCell::new(Vec::new())),
+            dirty_sinks: Rc::new(RefCell::new(Vec::new())),
         }
+    }
+
+    /// Creates the ambient services for
+    /// [`crate::portable_direct::GpuiDirectBackend`].
+    ///
+    /// The returned ambient registers its dirty sink so
+    /// [`BackendHooks::schedule_flush`] drains pending notifications after
+    /// each scheduled runtime flush.
+    pub fn ambient(&self) -> crate::portable_direct::GpuiAmbient {
+        crate::portable_direct::GpuiAmbient::with_sink(self.app.clone(), &self.dirty_sinks)
     }
 
     /// Creates the neutral runtime driven by these hooks.
@@ -123,6 +145,7 @@ impl BackendHooks for GpuiHooks {
         let runtime = self.runtime.clone();
         let scheduled = self.scheduled.clone();
         let roots = self.roots.clone();
+        let dirty_sinks = self.dirty_sinks.clone();
         let mut app = self.app.clone();
 
         self.executor
@@ -132,6 +155,17 @@ impl BackendHooks for GpuiHooks {
                 if let Some(runtime) = runtime.get() {
                     runtime.flush();
                 }
+
+                app.update(|app| {
+                    for sink in dirty_sinks.borrow().iter().filter_map(Weak::upgrade) {
+                        for thunk in std::mem::take(&mut *sink.borrow_mut()) {
+                            thunk(app);
+                        }
+                    }
+                });
+                dirty_sinks
+                    .borrow_mut()
+                    .retain(|sink| sink.strong_count() > 0);
 
                 roots
                     .borrow_mut()
