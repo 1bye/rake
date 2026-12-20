@@ -910,6 +910,7 @@ fn portable_component_tag_lowers_to_self_scoped_instantiation() {
     let expanded =
         expand_portable(r#"cx => <Card title="Hi" count={rows.len()}><p>"body"</p></Card>"#)
             .expect("component tag lowers");
+
     let text = expanded.to_string();
 
     assert!(text.contains("CardProps"), "{text}");
@@ -971,6 +972,7 @@ fn portable_keyed_component_row_skips_id_prop() {
         r#"cx => <ul>for row in rows { <Card id={row.id} title={row.name}/> }</ul>"#,
     )
     .expect("keyed component row lowers");
+
     let text = expanded.to_string();
 
     assert!(text.contains("keyed"), "{text}");

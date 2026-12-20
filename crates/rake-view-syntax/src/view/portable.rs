@@ -183,6 +183,7 @@ fn class_literals(element: &Element) -> syn::Result<Option<(String, Span)>> {
 
 fn style_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
     let rake = lower.rake;
+
     let Some((classes, span)) = class_literals(element)? else {
         return Ok(quote!(#rake::portable::Style::default()));
     };
@@ -202,6 +203,7 @@ fn style_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream
 
 fn kind_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
     let rake = lower.rake;
+
     let kind = match element.kind() {
         ElementKind::Container(_) | ElementKind::Inline => match element.display_name() {
             "section" => quote!(#rake::portable::ElementKind::Section),
@@ -234,6 +236,7 @@ fn kind_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream>
 
 fn direction(lower: &Lower<'_>, element: &Element) -> TokenStream {
     let rake = lower.rake;
+
     let classes = attribute(element, "class")
         .and_then(literal_string)
         .unwrap_or_default();
@@ -252,6 +255,7 @@ fn direction(lower: &Lower<'_>, element: &Element) -> TokenStream {
 
 fn spec_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
     let rake = lower.rake;
+
     let id = attribute(element, "id").map_or_else(
         || quote!(id: ::core::option::Option::None,),
         |expression| quote!(id: ::core::option::Option::Some(::std::string::ToString::to_string(&(#expression))),),
@@ -790,6 +794,7 @@ impl<'a> Lower<'a> {
     /// becomes struct-update syntax on the props struct.
     fn component(&mut self, element: &Element, skip_id: bool) -> syn::Result<Expanded> {
         let tag = element.tag_path();
+
         let Some(last) = tag.segments.last() else {
             return Err(syn::Error::new_spanned(
                 tag,
@@ -809,6 +814,7 @@ impl<'a> Lower<'a> {
         let cx = self.cx;
 
         let mut component_path = tag.clone();
+
         let backend_ty: syn::Type = syn::parse2(param.clone()).map_err(|_| {
             syn::Error::new_spanned(tag, "the portable backend must be a type path")
         })?;
@@ -881,6 +887,7 @@ impl<'a> Lower<'a> {
             match &attribute.value {
                 AttributeValue::Expression(expression) => {
                     let expression = &**expression;
+
                     let value = if attribute.name.starts_with("on:") {
                         let handler = match attribute.name.as_str() {
                             "on:click" => adapt_click_handler(expression, cx)?,

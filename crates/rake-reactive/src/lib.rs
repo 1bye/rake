@@ -1118,6 +1118,7 @@ impl Cx {
     /// cannot observe an ancestor's instance before providing its own.
     pub fn owner_context<T: Clone + 'static>(&self) -> Option<T> {
         let owners = self.runtime.inner.owners.borrow();
+
         let slot = owners
             .get(self.owner.key.slot as usize)
             .and_then(Option::as_ref)?;

@@ -713,6 +713,7 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
     let setup_ident = setup_ident
         .clone()
         .unwrap_or_else(|| syn::Ident::new("cx", name.span()));
+
     let setup_ty = setup_ty
         .clone()
         .unwrap_or_else(|| parse_quote!(&mut #rake::portable::Setup<#param>));
@@ -782,13 +783,16 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
         .iter()
         .filter(|(ident, _, _)| Some(ident) != children_ident.as_ref())
         .collect();
+
     let prop_names: Vec<_> = field_props.iter().map(|(ident, _, _)| ident).collect();
     let prop_types: Vec<_> = field_props.iter().map(|(_, ty, _)| ty).collect();
+
     let tracked_names: Vec<_> = field_props
         .iter()
         .filter(|(_, _, tracked)| *tracked)
         .map(|(ident, _, _)| ident)
         .collect();
+
     let tracked_types: Vec<_> = field_props
         .iter()
         .filter(|(_, _, tracked)| *tracked)
