@@ -1,0 +1,5 @@
+error: backend selectors cannot be used inside a portable component; the component's backend parameter selects the backend
+ --> tests/ui/component/portable_selector.rs:5:5
+  |
+5 |     rake::view! { zgx => <div/> }
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

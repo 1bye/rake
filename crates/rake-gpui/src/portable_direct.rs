@@ -68,11 +68,23 @@ struct OwnerPass {
     occurrences: HashMap<SourceLocation, u32>,
 }
 
+/// Retained state for one [`Backend::root`] construction under an owner.
+///
+/// `root` is idempotent per owner: repeat calls refresh `build` and return
+/// the materialized entity element instead of creating another entity. This
+/// is what lets `#[rake::component]` portable instances re-run
+/// `instantiate` on every parent pass without duplicating their root entity.
+struct RootSlot {
+    entity: RefCell<Option<Entity<DirectRoot>>>,
+    build: DirectBuild,
+}
+
 /// Per-tree registry of retained reactive nodes for one direct-lowered view.
 #[derive(Default)]
 pub struct DirectNodes {
     slots: HashMap<NodeKey, Box<dyn Any>>,
     passes: HashMap<OwnerId, OwnerPass>,
+    roots: HashMap<OwnerId, Rc<RootSlot>>,
 }
 
 impl DirectNodes {
@@ -111,6 +123,7 @@ impl DirectNodes {
     /// Drops every registry entry owned by `owner`.
     fn purge_owner(&mut self, owner: OwnerId) {
         self.passes.remove(&owner);
+        self.roots.remove(&owner);
         self.slots
             .retain(|(slot_owner, ..), _| *slot_owner != owner);
     }
@@ -119,6 +132,7 @@ impl DirectNodes {
     fn clear(&mut self) {
         self.slots.clear();
         self.passes.clear();
+        self.roots.clear();
     }
 
     #[cfg(test)]
@@ -227,7 +241,8 @@ type RowCompute<T> = Box<dyn FnMut(T, &mut Setup<GpuiDirectBackend>) -> AnyEleme
 type SelectCompute<K> = Box<dyn FnMut(&mut Cx) -> K>;
 type BranchCompute<K> = Box<dyn FnMut(K, &mut Setup<GpuiDirectBackend>) -> AnyElement>;
 type ClickCompute = Box<dyn FnMut(ClickEvent, &mut Cx)>;
-type DirectBuild = Rc<RefCell<Box<dyn FnMut(&mut Setup<GpuiDirectBackend>) -> AnyElement>>>;
+type DirectBuildFn = Box<dyn FnMut(&mut Setup<GpuiDirectBackend>) -> AnyElement>;
+type DirectBuild = Rc<RefCell<DirectBuildFn>>;
 
 struct BoundTextSlot {
     entity: RefCell<Option<Entity<BoundTextNode>>>,
@@ -773,14 +788,34 @@ impl Backend for GpuiDirectBackend {
     ) -> Self::View {
         let ambient = cx.ambient().clone();
         let ncx = cx.cx().clone();
-        let build: DirectBuild = Rc::new(RefCell::new(Box::new(build)));
+        let owner = ncx.owner().id();
+        let boxed: DirectBuildFn = Box::new(build);
 
-        ViewElement::new(LazyDirectRoot {
-            ncx,
-            ambient,
-            build,
-        })
-        .into_any_element()
+        let slot = {
+            let mut nodes = ambient.nodes.borrow_mut();
+
+            match nodes.roots.entry(owner) {
+                std::collections::hash_map::Entry::Occupied(entry) => {
+                    let slot = Rc::clone(entry.get());
+
+                    *slot.build.borrow_mut() = boxed;
+
+                    slot
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let slot = Rc::new(RootSlot {
+                        entity: RefCell::new(None),
+                        build: Rc::new(RefCell::new(boxed)),
+                    });
+
+                    entry.insert(Rc::clone(&slot));
+
+                    slot
+                }
+            }
+        };
+
+        root_materialized(&slot, ncx, ambient)
     }
 
     fn owners_disposed(ambient: &Self::Ambient, owners: &[Owner]) {
@@ -1033,20 +1068,37 @@ impl Backend for GpuiDirectBackend {
     }
 }
 
+fn root_materialized(slot: &Rc<RootSlot>, ncx: Cx, ambient: GpuiAmbient) -> AnyElement {
+    if let Some(entity) = slot.entity.borrow().clone() {
+        return entity.into_any_element();
+    }
+
+    ViewElement::new(LazyDirectRoot {
+        slot: Rc::clone(slot),
+        ncx,
+        ambient,
+    })
+    .into_any_element()
+}
+
 /// Defers [`DirectRoot`] entity creation to element materialization, where
 /// `&mut App` is available. [`Backend::root`] returns this element so mount
 /// sites and in-render construction share one path.
 struct LazyDirectRoot {
+    slot: Rc<RootSlot>,
     ncx: Cx,
     ambient: GpuiAmbient,
-    build: DirectBuild,
 }
 
 impl RenderOnce for LazyDirectRoot {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let build = Rc::clone(&self.slot.build);
         // rake-lint: allow(gpui-render-new) Deferred materialization: Backend::root has no &mut App, so the DirectRoot entity is created once here when the element materializes.
-        cx.new(|_cx| DirectRoot::shared(self.ncx, self.ambient, self.build))
-            .into_any_element()
+        let entity = cx.new(|_cx| DirectRoot::shared(self.ncx, self.ambient, build));
+
+        *self.slot.entity.borrow_mut() = Some(entity.clone());
+
+        entity.into_any_element()
     }
 }
 
@@ -1093,7 +1145,25 @@ impl DirectRoot {
 
 impl Drop for DirectRoot {
     fn drop(&mut self) {
-        self.ambient.nodes.borrow_mut().clear();
+        // Nested roots share the ambient registry; releasing one must not wipe
+        // siblings' state. The runtime root owner still clears everything.
+        let root = self.ncx.runtime().root_owner();
+
+        let Ok(mut nodes) = self.ambient.nodes.try_borrow_mut() else {
+            return;
+        };
+
+        if self.ncx.owner() == root {
+            nodes.clear();
+
+            return;
+        }
+
+        let ncx = self.ncx.clone();
+
+        nodes.slots.retain(|(owner, ..), _| owner.is_alive(&ncx));
+        nodes.passes.retain(|owner, _| owner.is_alive(&ncx));
+        nodes.roots.retain(|owner, _| owner.is_alive(&ncx));
     }
 }
 
@@ -1369,5 +1439,88 @@ mod tests {
             );
             assert!(a1.is_alive(&ncx), "seen scope key must stay alive");
         });
+    }
+
+    #[gpui::test]
+    fn portable_component_tree_updates_on_signal_writes(cx: &mut gpui::TestAppContext) {
+        reset_direct_stats();
+
+        let (mut ncx, ambient, control) = cx.update(|app| {
+            let hooks = GpuiHooks::new(app);
+            let ambient = hooks.ambient();
+            let (runtime, _handle) = hooks.runtime_with_handle();
+            let mut ncx = runtime.root_cx();
+            let control = portable_counter::CounterControl::default();
+
+            ncx.provide(control.clone());
+
+            (ncx, ambient, control)
+        });
+
+        let root_ncx = ncx.clone();
+        let root_ambient = ambient.clone();
+
+        let (_root, cx) = cx.add_window_view(move |_window, _cx| {
+            DirectRoot::new(root_ncx, root_ambient, move |setup| {
+                portable_counter::Counter::<GpuiDirectBackend>::new(
+                    portable_counter::CounterProps {},
+                )
+                .instantiate(setup)
+            })
+        });
+
+        cx.run_until_parked();
+
+        let stats = direct_stats();
+
+        assert!(stats.bound_text_created > 0, "bound text never rendered");
+        assert!(
+            stats.keyed_rows_built >= 3,
+            "expected the three initial keyed rows"
+        );
+        assert!(
+            stats.conditional_created > 0,
+            "expected Badge and capability conditionals"
+        );
+
+        // Increment flips the tracked `emphasized` prop on the nested Badge:
+        // the memo update must swap its conditional branch and dispose the
+        // old branch owner exactly once.
+        let before = direct_stats();
+
+        assert!(control.increment(&mut ncx).is_some());
+        cx.run_until_parked();
+
+        let after = direct_stats();
+
+        assert!(
+            after.bound_text_renders > before.bound_text_renders,
+            "signal write did not re-render bound text"
+        );
+        assert!(
+            after.conditional_disposed > before.conditional_disposed,
+            "tracked prop flip should dispose the old Badge branch"
+        );
+        assert_eq!(
+            after.keyed_rows_disposed, before.keyed_rows_disposed,
+            "count writes must not dispose keyed row owners"
+        );
+
+        // Append a row: the keyed list grows, retained keys keep their owners.
+        let before = direct_stats();
+
+        assert!(control.add_row(&mut ncx).is_some());
+        cx.run_until_parked();
+
+        let after = direct_stats();
+
+        assert!(
+            after.keyed_rows_built > before.keyed_rows_built,
+            "add_row did not build a new keyed row"
+        );
+        assert_eq!(
+            after.keyed_rows_disposed, before.keyed_rows_disposed,
+            "appending a row must not dispose retained owners"
+        );
     }
 }

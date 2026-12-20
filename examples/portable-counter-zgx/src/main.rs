@@ -4,7 +4,7 @@ use std::cell::OnceCell;
 use std::error::Error;
 use std::rc::Rc;
 
-use portable_counter::{Counter, CounterControl};
+use portable_counter::{Counter, CounterControl, CounterProps};
 use rake_core::control::CommandError;
 use rake_core::router::{MountError, PreparedPage};
 use rake_core::{Command, Route, data};
@@ -93,7 +93,7 @@ impl ZgxRouteMount<Destination> for CounterMount {
         // retained guard disposes the neutral owner subtree on unmount.
         let view =
             rake_zgx::portable::mount::<ZgxBackend>(&runtime, context.runtime.clone(), |setup| {
-                Counter::<ZgxBackend>::new().instantiate(setup)
+                Counter::<ZgxBackend>::new(CounterProps {}).instantiate(setup)
             });
 
         self.shared

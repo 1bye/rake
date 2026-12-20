@@ -344,6 +344,11 @@ impl View {
         self.1 == BackendSelection::Portable
     }
 
+    /// Whether the invocation explicitly selects direct GPUI construction.
+    pub fn has_explicit_gpui_backend(&self) -> bool {
+        self.1 == BackendSelection::Gpui
+    }
+
     /// Whether the invocation explicitly selects concrete zgx construction.
     pub fn has_explicit_zgx_backend(&self) -> bool {
         self.1 == BackendSelection::Zgx

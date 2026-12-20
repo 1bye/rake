@@ -4552,9 +4552,12 @@ dependencies = [
  "rake-diagnostics",
  "rake-macros",
  "rake-protocol",
+ "rake-reactive",
  "rake-resources",
+ "rake-theme",
  "rake-ui",
  "rake-updates",
+ "rake-view-core",
  "raw-window-handle",
  "schemars",
  "serde",
@@ -4630,6 +4633,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rake-reactive"
+version = "0.1.0-alpha.7"
+
+[[package]]
 name = "rake-resources"
 version = "0.1.0-alpha.7"
 dependencies = [
@@ -4637,6 +4644,14 @@ dependencies = [
  "rake-dist-core",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "rake-theme"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "rake-reactive",
+ "rake-view-core",
 ]
 
 [[package]]
@@ -4666,13 +4681,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "rake-view-core"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "rake-reactive",
+ "rake-view-values",
+ "tracing",
+]
+
+[[package]]
 name = "rake-view-syntax"
 version = "0.1.0-alpha.7"
 dependencies = [
  "proc-macro2",
  "quote",
+ "rake-view-values",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "rake-view-values"
+version = "0.1.0-alpha.7"
 
 [[package]]
 name = "rand"

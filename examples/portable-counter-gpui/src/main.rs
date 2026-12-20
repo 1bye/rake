@@ -1,14 +1,15 @@
-//! GPUI leaf: names the concrete backend and opens one window.
+//! GPUI leaf: mounts the shared portable components on `GpuiDirectBackend`.
 
 use std::cell::OnceCell;
 use std::error::Error;
 use std::rc::Rc;
 
-use portable_counter::{Counter, CounterControl};
+use portable_counter::{Counter, CounterControl, CounterProps};
 use rake::control::CommandError;
 use rake::gpui::{Bounds, WindowBounds, WindowOptions, point, px, size};
-use rake::portable::portable::{Cx, Runtime, Setup};
-use rake::portable::{GpuiBackend, GpuiHooks, PortableRoot};
+use rake::portable::GpuiHooks;
+use rake::portable::portable::{Cx, Runtime};
+use rake::portable_direct::{DirectRoot, GpuiDirectBackend};
 
 const APPLICATION_ID: &str = "example.portable-counter-gpui";
 
@@ -112,8 +113,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         use rake::gpui::AppContext as _;
 
         let control = CounterControl::default();
-        let (runtime, handle) = GpuiHooks::new(cx).runtime_with_handle();
+        let hooks = GpuiHooks::new(cx);
+        let ambient = hooks.ambient();
+        let runtime = hooks.runtime();
         let mut ncx = runtime.root_cx();
+        let props = CounterProps {};
 
         ncx.provide(control.clone());
         rake::portable::theme::install(
@@ -123,13 +127,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             rake::portable::theme::ModePreference::System,
         );
 
-        let mut setup = Setup::<GpuiBackend>::new(ncx, ());
-        let view = Counter::<GpuiBackend>::new().instantiate(&mut setup);
         let _ = shared.set((runtime.clone(), control));
 
-        let root = cx.new(|_| PortableRoot::new(runtime, view));
-
-        handle.track_root(&root);
+        let root = cx.new(|_| {
+            DirectRoot::new(ncx, ambient, move |setup| {
+                Counter::<GpuiDirectBackend>::new(props.clone()).instantiate(setup)
+            })
+        });
 
         root.into()
     })

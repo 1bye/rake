@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use rake::portable::{Backend, Capability, Cx, Setup, Signal};
+use rake::portable::{Backend, Capability, Cx, Memo, Setup, Signal};
 
 #[derive(Clone, Copy)]
 struct Handles {
@@ -81,12 +81,62 @@ impl CounterControl {
     }
 }
 
-/// Counter with a signal-bound label and a keyed row list.
+/// Small labeled chip.
+///
+/// Reactive props arrive as `Memo` handles created once by the caller's setup,
+/// so the chip re-renders on both eager (zgx) and retained (GPUI) backends
+/// without the parent view rebuilding.
+#[rake::component]
+pub fn Badge<B: Backend>(text: Memo<String>, emphasized: Memo<bool>, cx: &mut Setup<B>) -> B::View {
+    rake::view! { cx =>
+        <span>
+            if emphasized.get(cx) {
+                <strong class="text-accent font-bold">{text.get(cx)}</strong>
+            } else {
+                <span class="text-ink-muted">{text.get(cx)}</span>
+            }
+        </span>
+    }
+}
+
+/// Lays out its children in a wrapping row.
+#[rake::component]
+pub fn ActionBar<B: Backend>(children: rake::portable::Children<B>, cx: &mut Setup<B>) -> B::View {
+    rake::view! { cx =>
+        <div class="flex flex-row gap-2 flex-wrap">{children}</div>
+    }
+}
+
+/// One keyed row rendered through a nested component tag.
+///
+/// `value` is tracked so prop updates reach the memoized badge text; `count`
+/// is a `Signal` handle, which keeps the highlight reactive on eager backends
+/// whose root build runs once.
+#[rake::component]
+pub fn CounterRow<B: Backend>(
+    #[prop(track)] value: u32,
+    count: Signal<u32>,
+    cx: &mut Setup<B>,
+) -> B::View {
+    let badge_text = cx.memo(move |cx| format!("Row {}", value.get(cx)));
+    let highlighted = cx.memo(move |cx| value.get(cx) == count.get(cx));
+
+    rake::view! { cx =>
+        <li class="flex-row gap-1 opacity-[0.95]">
+            <Badge text={badge_text} emphasized={highlighted} />
+            <strong>{value.get(cx)}</strong>
+        </li>
+    }
+}
+
+/// Counter with a signal-bound label, child components, and a keyed row list.
 #[rake::component]
 pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
     let count = cx.signal(0_u32);
     let rows = cx.signal(vec![1_u32, 2, 3]);
     let next = cx.signal(4_u32);
+    let badge_text = cx.memo(move |cx| format!("count is {}", count.get(cx)));
+    let badge_emphasized = cx.memo(move |cx| count.get(cx) % 2 == 0);
 
     if let Some(control) = cx.cx().context::<CounterControl>() {
         control.install(count, rows, next);
@@ -104,70 +154,70 @@ pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
                     <em>", two backends"</em>
                 </p>
                 <p>"Count: " {count.get(cx)}</p>
+                <Badge text={badge_text} emphasized={badge_emphasized} />
             </article>
             if B::supports(Capability::Inspection) {
                 <p class="text-accent">"GPUI inspection capability is enabled"</p>
             } else {
                 <p class="text-ink-muted">"zgx exposes no inspection capability yet"</p>
             }
-            <button
-                id="increment"
-                aria-label="Increment"
-                class="rounded-control border border-line bg-surface-raised px-3 py-2 text-body"
-                on:click={
-                    move |cx| {
-                        count.update(cx, |value| *value += 1);
+            <ActionBar>
+                <button
+                    id="increment"
+                    aria-label="Increment"
+                    class="rounded-control border border-line bg-surface-raised px-3 py-2 text-body"
+                    on:click={
+                        move |cx| {
+                            count.update(cx, |value| *value += 1);
+                        }
                     }
-                }
-            >
-                "Increment"
-            </button>
-            <button
-                id="add-row"
-                aria-label="Add row"
-                class="rounded-control border border-line bg-surface-raised px-3 py-2 text-body"
-                on:click={
-                    move |cx| {
-                        let value = next.get(cx);
-                        rows.update(cx, |rows| rows.push(value));
-                        next.update(cx, |next| *next += 1);
+                >
+                    "Increment"
+                </button>
+                <button
+                    id="add-row"
+                    aria-label="Add row"
+                    class="rounded-control border border-line bg-surface-raised px-3 py-2 text-body"
+                    on:click={
+                        move |cx| {
+                            let value = next.get(cx);
+                            rows.update(cx, |rows| rows.push(value));
+                            next.update(cx, |next| *next += 1);
+                        }
                     }
-                }
-            >
-                "Add row"
-            </button>
-            <button
-                id="reverse"
-                aria-label="Reverse"
-                class="rounded-control border border-line bg-surface-raised px-3 py-2 text-body"
-                on:click={
-                    move |cx| {
-                        rows.update(cx, |rows| rows.reverse());
+                >
+                    "Add row"
+                </button>
+                <button
+                    id="reverse"
+                    aria-label="Reverse"
+                    class="rounded-control border border-line bg-surface-raised px-3 py-2 text-body"
+                    on:click={
+                        move |cx| {
+                            rows.update(cx, |rows| rows.reverse());
+                        }
                     }
-                }
-            >
-                "Reverse"
-            </button>
-            <button
-                id="remove"
-                aria-label="Remove"
-                class="rounded-control border border-line bg-surface-raised px-3 py-2 text-body"
-                on:click={
-                    move |cx| {
-                        rows.update(cx, |rows| {
-                            rows.pop();
-                        });
+                >
+                    "Reverse"
+                </button>
+                <button
+                    id="remove"
+                    aria-label="Remove"
+                    class="rounded-control border border-line bg-surface-raised px-3 py-2 text-body"
+                    on:click={
+                        move |cx| {
+                            rows.update(cx, |rows| {
+                                rows.pop();
+                            });
+                        }
                     }
-                }
-            >
-                "Remove"
-            </button>
+                >
+                    "Remove"
+                </button>
+            </ActionBar>
             <ul id="rows" class="flex flex-col gap-1 overflow-y-scroll max-h-40 p-1">
                 for row in rows.get(cx) {
-                    <li id={row} class="flex-row gap-1 opacity-[0.95]">
-                        <span>"Row "</span>
-                        <strong>{row}</strong>
-                    </li>
+                    <CounterRow id={row} value={row} count={count} />
                 }
             </ul>
             <p class="text-ink-muted">

@@ -1,0 +1,5 @@
+error: children cannot be a tracked property
+ --> tests/ui/component/portable_children_track.rs:3:5
+  |
+3 |     #[prop(track)] children: rake::portable::Children<B>,
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

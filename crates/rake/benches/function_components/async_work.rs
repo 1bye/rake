@@ -215,6 +215,7 @@ impl Render for Host {
                     pending: self.pending,
                     counters: self.counters.clone(),
                 }),
+                Variant::Portable => unreachable!("portable variants bypass async workloads"),
             };
         }
 
