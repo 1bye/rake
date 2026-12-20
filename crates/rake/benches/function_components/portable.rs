@@ -178,7 +178,12 @@ fn PortableBench<B: Backend>(
     rake::view! { cx =>
         <div class="flex flex-wrap w-[960px]">
             for row in rows.get(cx) {
-                <PortableRow id={row} row={row} signals={signals} control={control.clone()}/>
+                <PortableRow
+                    id={row}
+                    row={row}
+                    signals={signals}
+                    control={control.clone()}
+                />
             }
         </div>
     }
