@@ -18,13 +18,16 @@ use std::rc::Rc;
 use rake_reactive::{BackendHooks, Cx, LocalBoxFuture, Owner, Runtime, TaskCancellation};
 use rake_view_core::portable::{
     Align, Backend, ButtonSpec, Capabilities, ClickEvent, ContainerSpec, Cursor, Direction,
-    Display, ElementKind, EventHandlers, FlexWrap, Length, Overflow, Setup, SourceLocation, Style,
-    StyleProperty, TextAlign, ThemeColor, ThemeRadius, ThemeText, Visibility, warn_unsupported,
+    Display, ElementKind, EventHandlers, FlexWrap, Justify, Key, KeyEvent, KeyEventKind, Length,
+    Modifiers, Overflow, Point, PointerButton, Setup, SourceLocation, Style, StyleProperty,
+    TextAlign, ThemeColor, ThemeRadius, ThemeText, Visibility, warn_unsupported,
 };
 
 pub use rake_view_core::portable;
+pub use rake_view_core::portable::mount;
 pub use rake_view_core::portable::{Backend as PortableBackend, Setup as PortableSetup};
 use zgx::compose::{self, View};
+use zgx::input::{EventPhase, InputEvent as ZgxInputEvent, Key as ZgxKey};
 use zgx::reactive::Runtime as ZgxRuntime;
 use zgx::style::Styled;
 
@@ -83,6 +86,24 @@ struct Token(zgx_desktop::ScopedTask);
 
 impl TaskCancellation for Token {}
 
+/// Disposes a neutral owner when the zgx node retaining it is removed.
+///
+/// `compose::Context::retain` keeps the guard alive for exactly the mounted
+/// lifetime of the node it was retained on; `Ui::remove` drops retained
+/// resources for the whole removed subtree, so keyed rows, conditional
+/// branches and the portable root all dispose their neutral owners on
+/// unmount without the backend tracking zgx node identity itself.
+struct OwnerGuard {
+    owner: Owner,
+    cx: Cx,
+}
+
+impl Drop for OwnerGuard {
+    fn drop(&mut self) {
+        self.owner.dispose(&self.cx);
+    }
+}
+
 impl BackendHooks for ZgxHooks {
     fn schedule_flush(&self) {
         if self.scheduled.replace(true) {
@@ -133,6 +154,232 @@ fn with_length(
             view
         }
     }
+}
+
+/// Converts a portable length to zgx's layout length: pixels (with `rem`
+/// resolved at the 16px root), fractions as percents, and `auto`.
+fn zgx_length(length: Length) -> zgx::layout::Length {
+    match length {
+        Length::Auto => zgx::layout::Length::Auto,
+        Length::Px(value) => zgx::layout::Length::Px(value),
+        Length::Rem(value) => zgx::layout::Length::Px(value * 16.),
+        Length::Fraction(value) => zgx::layout::Length::Percent(value),
+    }
+}
+
+/// Applies a sized dimension that zgx expresses as separate pixel and
+/// percent setters. `Auto` is the layout default and maps to no setter.
+fn with_dimension(
+    view: View,
+    length: Length,
+    px: impl FnOnce(View, f32) -> View,
+    percent: impl FnOnce(View, f32) -> View,
+) -> View {
+    match length {
+        Length::Px(value) => px(view, value),
+        Length::Rem(value) => px(view, value * 16.),
+        Length::Fraction(value) => percent(view, value),
+        Length::Auto => view,
+    }
+}
+
+/// Applies one margin edge. Margins accept `auto` (centering), percents of
+/// the containing block, and pixel/rem lengths.
+fn with_margin_edge(
+    view: View,
+    edge: Option<Length>,
+    px: fn(View, f32) -> View,
+    percent: fn(View, f32) -> View,
+    auto: fn(View) -> View,
+) -> View {
+    match edge {
+        Some(Length::Px(value)) => px(view, value),
+        Some(Length::Rem(value)) => px(view, value * 16.),
+        Some(Length::Fraction(value)) => percent(view, value),
+        Some(Length::Auto) => auto(view),
+        None => view,
+    }
+}
+
+/// Applies one padding edge. Padding accepts percents and pixel/rem
+/// lengths; `auto` is not a padding value and warns through the caller.
+fn with_padding_edge(
+    view: View,
+    edge: Option<Length>,
+    item: &rake_view_core::portable::StyleItem,
+    px: fn(View, f32) -> View,
+    percent: fn(View, f32) -> View,
+) -> View {
+    match edge {
+        Some(Length::Px(value)) => px(view, value),
+        Some(Length::Rem(value)) => px(view, value * 16.),
+        Some(Length::Fraction(value)) => percent(view, value),
+        Some(Length::Auto) => {
+            unsupported(&item.property, item);
+            view
+        }
+        None => view,
+    }
+}
+
+/// The layout direction a container defaults to when neither
+/// `spec.direction` nor a flex-direction style item overrides it. Inline-ish
+/// kinds flow in a row, matching `GpuiDirectBackend::base_direction`;
+/// everything else stacks in a column.
+fn base_direction(spec: &ContainerSpec) -> Direction {
+    spec.direction.unwrap_or(match spec.kind.as_ref() {
+        Some(
+            ElementKind::Paragraph
+            | ElementKind::Span
+            | ElementKind::Strong
+            | ElementKind::Emphasis,
+        ) => Direction::Row,
+        _ => Direction::Column,
+    })
+}
+
+fn portable_modifiers(modifiers: zgx::input::Modifiers) -> Modifiers {
+    Modifiers {
+        shift: modifiers.shift,
+        control: modifiers.control,
+        alt: modifiers.alt,
+        meta: modifiers.meta,
+    }
+}
+
+fn portable_key(key: &ZgxKey) -> Key {
+    match key {
+        ZgxKey::Tab => Key::Tab,
+        ZgxKey::Enter => Key::Enter,
+        ZgxKey::Space => Key::Space,
+        ZgxKey::Escape => Key::Escape,
+        ZgxKey::Backspace => Key::Backspace,
+        ZgxKey::Delete => Key::Delete,
+        ZgxKey::ArrowLeft => Key::ArrowLeft,
+        ZgxKey::ArrowRight => Key::ArrowRight,
+        ZgxKey::ArrowUp => Key::ArrowUp,
+        ZgxKey::ArrowDown => Key::ArrowDown,
+        ZgxKey::Home => Key::Home,
+        ZgxKey::End => Key::End,
+        ZgxKey::PageUp => Key::PageUp,
+        ZgxKey::PageDown => Key::PageDown,
+        ZgxKey::Insert => Key::Insert,
+        ZgxKey::Function(number) => Key::Function(*number),
+        ZgxKey::Character(value) => Key::Character(value.clone()),
+        ZgxKey::ContextMenu => Key::Other("context-menu".into()),
+    }
+}
+
+fn portable_key_text(key: &ZgxKey) -> Option<String> {
+    match key {
+        ZgxKey::Character(value) => Some(value.clone()),
+        _ => None,
+    }
+}
+
+/// Records the latest pointer position on `view` so click handlers can
+/// report where activation happened; zgx's `Activate` event carries no
+/// coordinates of its own.
+fn track_pointer_position(view: View, position: Rc<Cell<Option<(f32, f32)>>>) -> View {
+    view.on_event(move |cx| {
+        if cx.phase == EventPhase::Capture {
+            return;
+        }
+
+        if let ZgxInputEvent::PointerDown { x, y, .. }
+        | ZgxInputEvent::PointerUp { x, y, .. }
+        | ZgxInputEvent::PointerMove { x, y } = &cx.event
+        {
+            position.set(Some((*x, *y)));
+        }
+    })
+}
+
+/// Bridges portable `EventHandlers` onto zgx node listeners.
+///
+/// Click reports the tracked pointer position and always `Primary`: zgx
+/// activates nodes only on primary press or keyboard, and its `Activate`
+/// event has no position or button payload. Key events fire on target and
+/// bubble phases with the same key/modifier mapping `expand_zgx` documents.
+fn attach_events(mut view: View, events: EventHandlers, owner_cx: Cx, runtime: Runtime) -> View {
+    let EventHandlers {
+        on_click,
+        on_key_down,
+        on_key_up,
+    } = events;
+
+    if let Some(mut handler) = on_click {
+        let position = Rc::new(Cell::new(None::<(f32, f32)>));
+
+        view = track_pointer_position(view, position.clone());
+
+        let click_cx = owner_cx.clone();
+        let click_runtime = runtime.clone();
+
+        view = view.on_click_with(move |modifiers| {
+            let (x, y) = position.get().unwrap_or((0., 0.));
+            let mut ncx = click_cx.clone();
+
+            handler(
+                ClickEvent {
+                    modifiers: portable_modifiers(modifiers),
+                    position: Point { x, y },
+                    button: PointerButton::Primary,
+                },
+                &mut ncx,
+            );
+            click_runtime.flush();
+        });
+    }
+
+    if on_key_down.is_some() || on_key_up.is_some() {
+        let mut key_down = on_key_down;
+        let mut key_up = on_key_up;
+        let keys_cx = owner_cx;
+        let keys_runtime = runtime;
+
+        view = view.on_event(move |cx| {
+            if cx.phase == EventPhase::Capture {
+                return;
+            }
+
+            let (kind, key, modifiers, repeat) = match &cx.event {
+                ZgxInputEvent::KeyDown {
+                    key,
+                    modifiers,
+                    repeat,
+                } => (KeyEventKind::Down, key, modifiers, *repeat),
+                ZgxInputEvent::KeyUp { key, modifiers } => {
+                    (KeyEventKind::Up, key, modifiers, false)
+                }
+                _ => return,
+            };
+
+            let handler = match kind {
+                KeyEventKind::Down => key_down.as_mut(),
+                KeyEventKind::Up => key_up.as_mut(),
+            };
+            let Some(handler) = handler else {
+                return;
+            };
+
+            let mut ncx = keys_cx.clone();
+
+            handler(
+                KeyEvent {
+                    kind,
+                    key: portable_key(key),
+                    modifiers: portable_modifiers(*modifiers),
+                    text: portable_key_text(key),
+                    repeat,
+                },
+                &mut ncx,
+            );
+            keys_runtime.flush();
+        });
+    }
+
+    view
 }
 
 #[derive(Clone, Copy)]
@@ -218,28 +465,48 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
             StyleProperty::Display(Display::Grid) => view.grid(),
             StyleProperty::Display(Display::None) => view.hidden(),
             StyleProperty::Display(Display::Block) => view,
+            StyleProperty::FlexDirection(Direction::Row) => view.flex_row(),
+            StyleProperty::FlexDirection(Direction::Column) => view.flex_col(),
+            StyleProperty::FlexDirection(Direction::Overlay) => view.overlay(),
             StyleProperty::FlexDirection(Direction::RowReverse) => view.flex_row_reverse(),
             StyleProperty::FlexDirection(Direction::ColumnReverse) => view.flex_col_reverse(),
-            StyleProperty::FlexDirection(_) => view,
             StyleProperty::FlexWrap(FlexWrap::Wrap) => view.flex_wrap(),
             StyleProperty::FlexWrap(FlexWrap::WrapReverse) => view.flex_wrap_reverse(),
             StyleProperty::FlexWrap(FlexWrap::NoWrap) => view.flex_nowrap(),
             StyleProperty::FlexGrow(value) => view.flex_grow(*value),
             StyleProperty::FlexShrink(value) => view.flex_shrink(*value),
-            StyleProperty::FlexBasis(length) => {
-                with_length(view, *length, item, |view, value| view.flex_basis(value))
-            }
+            StyleProperty::FlexBasis(length) => view.flex_basis(zgx_length(*length)),
+            StyleProperty::Flex {
+                grow,
+                shrink,
+                basis,
+            } => view
+                .flex_grow(*grow)
+                .flex_shrink(*shrink)
+                .flex_basis(zgx_length(*basis)),
+            StyleProperty::AlignItems(align) => match align {
+                Align::Start => view.items_start(),
+                Align::Center => view.items_center(),
+                Align::End => view.items_end(),
+                Align::Stretch => view.items_stretch(),
+                Align::Baseline => view.items_baseline(),
+                Align::Auto => view,
+            },
             StyleProperty::AlignSelf(Align::Start) => view.align_self(zgx::scene::Align::Start),
             StyleProperty::AlignSelf(Align::Center) => view.align_self(zgx::scene::Align::Center),
             StyleProperty::AlignSelf(Align::End) => view.align_self(zgx::scene::Align::End),
             StyleProperty::AlignSelf(Align::Stretch) => view.align_self(zgx::scene::Align::Stretch),
-            StyleProperty::AlignSelf(_) => view,
-            StyleProperty::AlignItems(_)
-            | StyleProperty::Justify(_)
-            | StyleProperty::Flex { .. } => {
-                unsupported(&item.property, item);
-                view
+            StyleProperty::AlignSelf(Align::Baseline) => {
+                view.align_self(zgx::scene::Align::Baseline)
             }
+            StyleProperty::AlignSelf(Align::Auto) => view,
+            StyleProperty::Justify(justify) => match justify {
+                Justify::Start => view.justify_start(),
+                Justify::Center => view.justify_center(),
+                Justify::End => view.justify_end(),
+                Justify::Between => view.justify_between(),
+                Justify::Around => view.justify_around(),
+            },
             StyleProperty::Gap(length) => {
                 with_length(view, *length, item, |view, value| view.gap(value))
             }
@@ -251,51 +518,73 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
             }
             StyleProperty::Size(length) => match length {
                 Length::Fraction(value) => view.w_percent(*value).h_percent(*value),
+                Length::Auto => view,
                 _ => with_length(view, *length, item, |view, value| view.w(value).h(value)),
             },
-            StyleProperty::Width(length) => match length {
-                Length::Fraction(value) => view.w_percent(*value),
-                _ => with_length(view, *length, item, |view, value| view.w(value)),
-            },
-            StyleProperty::Height(length) => match length {
-                Length::Fraction(value) => view.h_percent(*value),
-                _ => with_length(view, *length, item, |view, value| view.h(value)),
-            },
-            StyleProperty::MinWidth(length) => {
-                with_length(view, *length, item, |view, value| view.min_w(value))
-            }
-            StyleProperty::MaxWidth(length) => {
-                with_length(view, *length, item, |view, value| view.max_w(value))
-            }
-            StyleProperty::MinHeight(length) => {
-                with_length(view, *length, item, |view, value| view.min_h(value))
-            }
-            StyleProperty::MaxHeight(length) => {
-                with_length(view, *length, item, |view, value| view.max_h(value))
-            }
+            StyleProperty::Width(length) => with_dimension(
+                view,
+                *length,
+                |view, value| view.w(value),
+                |view, value| view.w_percent(value),
+            ),
+            StyleProperty::Height(length) => with_dimension(
+                view,
+                *length,
+                |view, value| view.h(value),
+                |view, value| view.h_percent(value),
+            ),
+            StyleProperty::MinWidth(length) => with_dimension(
+                view,
+                *length,
+                |view, value| view.min_w(value),
+                |view, value| view.min_w_percent(value),
+            ),
+            StyleProperty::MaxWidth(length) => with_dimension(
+                view,
+                *length,
+                |view, value| view.max_w(value),
+                |view, value| view.max_w_percent(value),
+            ),
+            StyleProperty::MinHeight(length) => with_dimension(
+                view,
+                *length,
+                |view, value| view.min_h(value),
+                |view, value| view.min_h_percent(value),
+            ),
+            StyleProperty::MaxHeight(length) => with_dimension(
+                view,
+                *length,
+                |view, value| view.max_h(value),
+                |view, value| view.max_h_percent(value),
+            ),
             StyleProperty::Padding(edges) => {
-                for (edge, apply) in [
-                    (edges.top, View::pt as fn(View, f32) -> View),
-                    (edges.right, View::pr as fn(View, f32) -> View),
-                    (edges.bottom, View::pb as fn(View, f32) -> View),
-                    (edges.left, View::pl as fn(View, f32) -> View),
+                for (edge, px, percent) in [
+                    (
+                        edges.top,
+                        View::pt as fn(View, f32) -> View,
+                        View::pt_percent as fn(View, f32) -> View,
+                    ),
+                    (edges.right, View::pr, View::pr_percent),
+                    (edges.bottom, View::pb, View::pb_percent),
+                    (edges.left, View::pl, View::pl_percent),
                 ] {
-                    if let Some(edge) = edge {
-                        view = with_length(view, edge, item, apply);
-                    }
+                    view = with_padding_edge(view, edge, item, px, percent);
                 }
                 view
             }
             StyleProperty::Margin(edges) => {
-                for (edge, apply) in [
-                    (edges.top, View::mt as fn(View, f32) -> View),
-                    (edges.right, View::mr as fn(View, f32) -> View),
-                    (edges.bottom, View::mb as fn(View, f32) -> View),
-                    (edges.left, View::ml as fn(View, f32) -> View),
+                for (edge, px, percent, auto) in [
+                    (
+                        edges.top,
+                        View::mt as fn(View, f32) -> View,
+                        View::mt_percent as fn(View, f32) -> View,
+                        View::mt_auto as fn(View) -> View,
+                    ),
+                    (edges.right, View::mr, View::mr_percent, View::mr_auto),
+                    (edges.bottom, View::mb, View::mb_percent, View::mb_auto),
+                    (edges.left, View::ml, View::ml_percent, View::ml_auto),
                 ] {
-                    if let Some(edge) = edge {
-                        view = with_length(view, edge, item, apply);
-                    }
+                    view = with_margin_edge(view, edge, px, percent, auto);
                 }
                 view
             }
@@ -317,13 +606,32 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
             StyleProperty::Foreground(value) => view.text_color(zgx_color(*value)),
             StyleProperty::BorderColor(value) => view.border_color(zgx_color(*value)),
             StyleProperty::BorderWidth(edges) => {
-                let uniform = [edges.top, edges.right, edges.bottom, edges.left]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>();
+                let mut widths = [0_f32; 4];
+                let mut resolved = true;
 
-                if uniform.len() == 4 && uniform.iter().all(|value| *value == uniform[0]) {
-                    with_length(view, uniform[0], item, |view, value| view.border(value))
+                for (slot, edge) in
+                    widths
+                        .iter_mut()
+                        .zip([edges.top, edges.right, edges.bottom, edges.left])
+                {
+                    match edge {
+                        None => {}
+                        Some(Length::Px(value)) => *slot = value,
+                        Some(Length::Rem(value)) => *slot = value * 16.,
+                        Some(_) => {
+                            resolved = false;
+                            break;
+                        }
+                    }
+                }
+
+                if resolved {
+                    view.border_edges(zgx::scene::Insets {
+                        top: widths[0],
+                        right: widths[1],
+                        bottom: widths[2],
+                        left: widths[3],
+                    })
                 } else {
                     unsupported(&item.property, item);
                     view
@@ -424,13 +732,27 @@ impl Backend for ZgxBackend {
         cx: &mut Setup<Self>,
         mut build: impl FnMut(&mut Setup<Self>) -> Self::View + 'static,
     ) -> Self::View {
-        // Eager backends run the deferred view construction synchronously
-        // inside `root`. `Setup::scope` hosts `instantiate` without a
-        // construction pass, so the markup pass opens its own sweeping setup
-        // here to keep scoped-child disposal working.
-        let mut setup = Setup::new(cx.cx().clone(), cx.ambient().clone());
+        // Construction runs eagerly on a dedicated child owner; the returned
+        // component retains an OwnerGuard for it, so unmounting the root
+        // view disposes the whole neutral subtree (effects, signals, tasks,
+        // cleanups) through `Ui::remove`'s retained-resource drop.
+        let child_cx = cx.cx().child();
+        let owner = child_cx.owner();
+        let guard_cx = child_cx.clone();
+        let ambient = cx.ambient().clone();
+        let view = {
+            let mut setup = Setup::<ZgxBackend>::new(child_cx, ambient);
 
-        build(&mut setup)
+            build(&mut setup)
+        };
+
+        compose::component(move |zgx_cx| {
+            zgx_cx.retain(OwnerGuard {
+                owner,
+                cx: guard_cx,
+            });
+            view
+        })
     }
 
     fn container(
@@ -440,30 +762,46 @@ impl Backend for ZgxBackend {
         events: EventHandlers,
         _ext: Self::Ext,
     ) -> Self::View {
-        let mut view = match spec.direction {
-            Some(Direction::Row) => compose::row(),
-            Some(Direction::Overlay) => compose::overlay(),
-            Some(Direction::RowReverse) => compose::row().flex_row_reverse(),
-            Some(Direction::ColumnReverse) => compose::column().flex_col_reverse(),
-            Some(Direction::Column) | None => compose::column(),
+        if spec.kind == Some(ElementKind::LineBreak) {
+            return compose::text("\n");
+        }
+
+        let mut view = match base_direction(&spec) {
+            Direction::Row => compose::row(),
+            Direction::Overlay => compose::overlay(),
+            Direction::RowReverse => compose::row().flex_row_reverse(),
+            Direction::ColumnReverse => compose::column().flex_col_reverse(),
+            Direction::Column => compose::column(),
         };
 
-        if !events.is_empty() {
-            warn_unsupported("zgx", "container-events", &spec.location);
-        }
+        view = match spec.kind.as_ref() {
+            Some(ElementKind::Article) => view.role(zgx::semantics::Role::Article),
+            Some(ElementKind::List) => view.role(zgx::semantics::Role::List),
+            Some(ElementKind::ListItem) => view.role(zgx::semantics::Role::ListItem),
+            Some(ElementKind::Heading(level)) => view.heading(usize::from(*level)),
+            _ => view,
+        };
+
         if spec.kind == Some(ElementKind::Strong) {
             view = view.font_bold();
         }
         if spec.kind == Some(ElementKind::Emphasis) {
             view = view.italic(true);
         }
-        if spec.kind == Some(ElementKind::LineBreak) {
-            return compose::text("\n");
+        if let Some(id) = spec.id {
+            view = view.id(id);
+        }
+        if let Some(label) = spec.aria_label {
+            view = view.accessible_label(label);
         }
 
         let zgx = cx.ambient().clone();
+        let owner_cx = cx.cx().clone();
+        let runtime = cx.cx().runtime();
 
-        apply_zgx_style(cx.cx(), &zgx, view, &spec.style).children(children)
+        view = apply_zgx_style(cx.cx(), &zgx, view, &spec.style).children(children);
+
+        attach_events(view, events, owner_cx, runtime)
     }
 
     fn text(_cx: &mut Setup<Self>, text: &str) -> Self::View {
@@ -497,27 +835,41 @@ impl Backend for ZgxBackend {
     ) -> Self::View {
         let runtime = cx.cx().runtime();
         let ncx = cx.cx().clone();
+        let position = Rc::new(Cell::new(None::<(f32, f32)>));
+
         let mut view = compose::button()
             .child(compose::text(spec.label.clone()))
-            .on_click(move || {
-                let mut ncx = ncx.clone();
+            .on_click_with({
+                let position = position.clone();
+                let runtime = runtime.clone();
+                let ncx = ncx.clone();
 
-                on_click(
-                    ClickEvent {
-                        modifiers: Default::default(),
-                        position: Default::default(),
-                        button: rake_view_core::portable::PointerButton::Primary,
-                    },
-                    &mut ncx,
-                );
-                runtime.flush();
+                move |modifiers| {
+                    let (x, y) = position.get().unwrap_or((0., 0.));
+                    let mut ncx = ncx.clone();
+
+                    on_click(
+                        ClickEvent {
+                            modifiers: portable_modifiers(modifiers),
+                            position: Point { x, y },
+                            button: PointerButton::Primary,
+                        },
+                        &mut ncx,
+                    );
+                    runtime.flush();
+                }
             });
+
+        view = track_pointer_position(view, position);
 
         let zgx = cx.ambient().clone();
 
         view = apply_zgx_style(cx.cx(), &zgx, view, &spec.style);
 
-        if let Some(label) = spec.aria_label.or(spec.id) {
+        if let Some(id) = spec.id.clone() {
+            view = view.id(id);
+        }
+        if let Some(label) = spec.aria_label.clone().or(spec.id) {
             view = view.accessible_label(label);
         }
 
@@ -583,12 +935,19 @@ impl Backend for ZgxBackend {
         compose::keyed(
             move || keys_signal.get(),
             move |keyed, zgx_cx| {
-                let _ = zgx_cx;
                 let value = row_values.borrow().get(&keyed).cloned();
 
                 match value {
                     Some(value) => {
-                        if !row_owners.borrow().contains_key(&keyed) {
+                        // A retained guard disposes the owner when zgx removes
+                        // the row's node; the map entry can outlive it, so a
+                        // dead owner is replaced rather than reused.
+                        let alive = row_owners
+                            .borrow()
+                            .get(&keyed)
+                            .is_some_and(|(owner, _)| owner.is_alive(&row_cx));
+
+                        if !alive {
                             let child_cx = row_cx.child();
                             let owner = child_cx.owner();
 
@@ -597,11 +956,17 @@ impl Backend for ZgxBackend {
                                 .insert(keyed.clone(), (owner, child_cx));
                         }
 
-                        let child_cx = row_owners
+                        let (owner, child_cx) = row_owners
                             .borrow()
                             .get(&keyed)
-                            .map(|(_, child_cx)| child_cx.clone())
+                            .map(|(owner, child_cx)| (*owner, child_cx.clone()))
                             .expect("inserted keyed row owner");
+
+                        zgx_cx.retain(OwnerGuard {
+                            owner,
+                            cx: child_cx.clone(),
+                        });
+
                         let mut setup = Setup::<ZgxBackend>::new(child_cx, row_ambient.clone());
 
                         row(value, &mut setup)
@@ -622,49 +987,177 @@ impl Backend for ZgxBackend {
         K: PartialEq + Clone + 'static,
     {
         let zgx = cx.ambient().clone();
-        let selected_signal = zgx.signal(Vec::<u64>::new());
-        let selected_value: Rc<RefCell<Option<K>>> = Rc::new(RefCell::new(None));
-        let generation = Rc::new(Cell::new(0_u64));
+        // `Option<K>` is the switch key: `None` before the bridging effect's
+        // first run, then the selection itself. `Signal::set` dedupes equal
+        // selections, so an unchanged key retains the mounted branch and its
+        // state exactly like `compose::switch` documents.
+        let selected_signal = zgx.signal(None::<K>);
         let writer_selected = selected_signal.clone();
-        let writer_value = selected_value.clone();
-        let writer_generation = generation.clone();
 
         cx.cx().effect(move |cx| {
-            let selected = select(cx);
-            let changed = writer_value.borrow().as_ref() != Some(&selected);
-            *writer_value.borrow_mut() = Some(selected);
-
-            if changed {
-                writer_generation.set(writer_generation.get() + 1);
-                writer_selected.set(vec![writer_generation.get()]);
-            }
+            writer_selected.set(Some(select(cx)));
         });
 
         cx.cx().runtime().flush();
 
-        let row_value = selected_value.clone();
-        let row_owner: Rc<RefCell<Option<(Owner, Cx)>>> = Rc::new(RefCell::new(None));
         let row_cx = cx.cx().clone();
         let row_ambient = cx.ambient().clone();
+        // The mounted branch's owner, so a selection change can dispose it
+        // before the replacement is constructed — the `Backend::conditional`
+        // contract. The retained guard remains as the unmount path.
+        let mounted: Rc<RefCell<Option<(Owner, Cx)>>> = Rc::new(RefCell::new(None));
 
-        compose::keyed(
+        compose::switch(
             move || selected_signal.get(),
-            move |_generation, _zgx_cx| {
-                let Some(selected) = row_value.borrow().clone() else {
+            move |selected, zgx_cx| {
+                let Some(selected) = selected else {
                     return compose::text("");
                 };
-                if let Some((owner, owner_cx)) = row_owner.borrow_mut().take() {
+
+                if let Some((owner, owner_cx)) = mounted.borrow_mut().take() {
                     owner.dispose(&owner_cx);
                 }
 
+                // Every selection change mounts a fresh branch owner; the
+                // retained guard disposes it when `switch` removes the old
+                // node after committing the new one.
                 let child_cx = row_cx.child();
                 let owner = child_cx.owner();
-                let mut setup = Setup::<ZgxBackend>::new(child_cx.clone(), row_ambient.clone());
-                *row_owner.borrow_mut() = Some((owner, child_cx));
+
+                zgx_cx.retain(OwnerGuard {
+                    owner,
+                    cx: child_cx.clone(),
+                });
+                *mounted.borrow_mut() = Some((owner, child_cx.clone()));
+
+                let mut setup = Setup::<ZgxBackend>::new(child_cx, row_ambient.clone());
 
                 branch(selected, &mut setup)
             },
         )
+    }
+}
+
+/// zgx adapter for the renderer-neutral `rake-theme` tokens.
+///
+/// [`install`] stores the resolved [`rake_theme::Theme`] as a neutral signal
+/// on the reactive root — the same contract as
+/// `rake_gpui::portable::theme::install` — and bridges the zgx runtime's
+/// system appearance so [`ModePreference::System`] follows light/dark
+/// switches reported by the desktop host. The portable renderer resolves
+/// theme-token styles from that signal; replacing it schedules a neutral
+/// flush whose [`ZgxThemeSignal`] copy restyles every themed zgx node.
+///
+/// The bridge follows the zgx theme pair `zgx-dark`/`zgx-light`: if the app
+/// takes over the zgx theme with `Themes::set`, system following stops and
+/// the neutral palette keeps its last resolution until [`Selection::set_mode`]
+/// or another [`install`] runs.
+pub mod theme {
+    use std::cell::Cell;
+    use std::rc::Rc;
+
+    use rake_reactive::{Cx, Signal};
+    use zgx::reactive::Runtime as ZgxRuntime;
+    use zgx::theme::{Appearance, DARK, LIGHT, Themes};
+
+    pub use rake_theme::{ModePreference, Theme};
+
+    /// The resolved neutral theme plus the preference it was resolved from.
+    pub struct Selection {
+        preference: Rc<Cell<ModePreference>>,
+        themes: Rc<Themes>,
+        signal: Signal<Theme>,
+        cx: Cx,
+    }
+
+    impl Selection {
+        /// The installed theme signal; `set_if_changed` overrides the resolved theme.
+        pub fn signal(&self) -> Signal<Theme> {
+            self.signal
+        }
+
+        /// The current appearance preference.
+        pub fn preference(&self) -> ModePreference {
+            self.preference.get()
+        }
+
+        /// Changes the preference and re-resolves the theme immediately.
+        pub fn set_mode(&self, preference: ModePreference) {
+            self.preference.set(preference);
+            self.resolve();
+        }
+
+        fn resolve(&self) {
+            let dark = matches!(self.themes.system_appearance(), Appearance::Dark);
+            let theme = Theme::for_preference(self.preference.get(), dark);
+
+            self.signal.set_if_changed(&self.cx, theme);
+        }
+    }
+
+    /// Installs the neutral theme for the runtime behind `cx`, resolving
+    /// `preference` against the zgx runtime's last reported system appearance
+    /// and following later appearance changes for [`ModePreference::System`].
+    ///
+    /// The returned [`Selection`] also follows the zgx theme pair so the
+    /// desktop host's appearance reports reach this bridge; call
+    /// [`Themes::set`] afterwards to pin a zgx theme instead.
+    pub fn install(cx: &mut Cx, zgx: &ZgxRuntime, preference: ModePreference) -> Selection {
+        let themes = Themes::of(zgx);
+        // `follow_system` makes `Themes::current` notify when an appearance
+        // report flips the applied zgx theme, which is the bridge's trigger.
+        themes.follow_system(Some((DARK, LIGHT)));
+
+        let dark = matches!(themes.system_appearance(), Appearance::Dark);
+        let theme = Theme::for_preference(preference, dark);
+        let signal = rake_theme::install(cx, theme);
+
+        let selection = Selection {
+            preference: Rc::new(Cell::new(preference)),
+            themes,
+            signal,
+            cx: cx.clone(),
+        };
+
+        let bridge = Rc::new(Bridge {
+            preference: selection.preference.clone(),
+            themes: selection.themes.clone(),
+            signal: selection.signal,
+            cx: selection.cx.clone(),
+        });
+
+        // The effect must outlive this call: dropping a zgx `Effect` handle
+        // unsubscribes and removes it, so it is intentionally forgotten. The
+        // zgx runtime drops every effect when the app exits.
+        let effect = zgx.effect({
+            let bridge = bridge.clone();
+
+            move || {
+                let _ = bridge.themes.current();
+                bridge.resolve();
+            }
+        });
+        std::mem::forget(effect);
+
+        selection
+    }
+
+    /// Shared state between the returned [`Selection`] and the zgx-side
+    /// appearance effect.
+    struct Bridge {
+        preference: Rc<Cell<ModePreference>>,
+        themes: Rc<Themes>,
+        signal: Signal<Theme>,
+        cx: Cx,
+    }
+
+    impl Bridge {
+        fn resolve(&self) {
+            let dark = matches!(self.themes.system_appearance(), Appearance::Dark);
+            let theme = Theme::for_preference(self.preference.get(), dark);
+
+            self.signal.set_if_changed(&self.cx, theme);
+        }
     }
 }
 
@@ -938,5 +1431,172 @@ mod tests {
         handle.unmount();
 
         assert_eq!(zgx_runtime.effect_count(), baseline);
+    }
+
+    #[test]
+    fn keyed_reorder_retains_row_reactive_state() {
+        let zgx_runtime = ZgxRuntime::new();
+
+        let mut ui = zgx::widgets::Ui::with_runtime(zgx_runtime.clone(), 200., 100.);
+        let neutral = Runtime::new();
+        let root = neutral.root_cx();
+        let mut setup = Setup::<ZgxBackend>::new(root.clone(), zgx_runtime.clone());
+        let rows = setup.signal(vec![1_u32, 2, 3]);
+        let seen: Rc<RefCell<Vec<(u32, u32)>>> = Rc::new(RefCell::new(Vec::new()));
+        let signals: Rc<RefCell<HashMap<u32, rake_reactive::Signal<u32>>>> =
+            Rc::new(RefCell::new(HashMap::new()));
+        let row_seen = seen.clone();
+        let row_signals = signals.clone();
+        let view = ZgxBackend::keyed(
+            &mut setup,
+            SourceLocation::new("test", 0, 0),
+            move |cx| rows.get(cx),
+            |row| *row,
+            move |row, setup| {
+                let value = setup.signal(row * 10);
+
+                row_signals.borrow_mut().insert(row, value);
+
+                let seen = row_seen.clone();
+
+                setup.cx().effect(move |cx| {
+                    seen.borrow_mut().push((row, value.get(cx)));
+                });
+
+                ZgxBackend::text(setup, "")
+            },
+        );
+        let _handle = ui.mount(view);
+
+        neutral.flush();
+        zgx_runtime.flush();
+        assert_eq!(seen.borrow().len(), 3);
+
+        rows.set(&root.clone(), vec![3, 2, 1]);
+        neutral.flush();
+        zgx_runtime.flush();
+        assert_eq!(seen.borrow().len(), 3, "reordering rebuilt retained rows");
+
+        let row_two = signals
+            .borrow()
+            .get(&2)
+            .copied()
+            .expect("row 2 signal retained");
+
+        row_two.set(&root.clone(), 222);
+        neutral.flush();
+        zgx_runtime.flush();
+
+        assert!(
+            seen.borrow().contains(&(2, 222)),
+            "the retained row's effect did not observe its signal update"
+        );
+    }
+
+    #[test]
+    fn unmounting_cancels_spawned_tasks() {
+        struct Capture(Rc<Cell<bool>>);
+
+        impl Drop for Capture {
+            fn drop(&mut self) {
+                self.0.set(true);
+            }
+        }
+
+        let zgx_runtime = ZgxRuntime::new();
+        let (hooks, executor) = test_hooks();
+        let neutral = hooks.runtime();
+
+        let mut ui = zgx::widgets::Ui::with_runtime(zgx_runtime.clone(), 200., 100.);
+        let dropped = Rc::new(Cell::new(false));
+        let task_dropped = dropped.clone();
+        let view = portable::mount::<ZgxBackend>(&neutral, zgx_runtime.clone(), move |setup| {
+            let capture = Capture(task_dropped.clone());
+
+            setup.cx().spawn(async move {
+                let _capture = capture;
+
+                pending::<()>().await;
+            });
+
+            ZgxBackend::text(setup, "task")
+        });
+        let handle = ui.mount(view);
+
+        assert_eq!(executor.borrow_mut().tick(), 1);
+        assert!(!dropped.get());
+
+        handle.unmount();
+        executor.borrow_mut().tick();
+
+        assert!(dropped.get(), "unmount did not cancel the spawned task");
+    }
+
+    #[test]
+    fn repeated_mount_unmount_returns_effects_and_signals_to_baseline() {
+        struct Probe(Rc<Cell<u32>>);
+
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+
+        let zgx_runtime = ZgxRuntime::new();
+        let (hooks, _executor) = test_hooks();
+        let neutral = hooks.runtime();
+
+        let mut ui = zgx::widgets::Ui::with_runtime(zgx_runtime.clone(), 200., 200.);
+        let baseline = zgx_runtime.effect_count();
+        let dropped = Rc::new(Cell::new(0_u32));
+
+        for _ in 0..2 {
+            let probe = dropped.clone();
+            let view = portable::mount::<ZgxBackend>(&neutral, zgx_runtime.clone(), move |setup| {
+                // A neutral signal owned by the root subtree: its drop
+                // proves owner disposal reached signal state.
+                let _probe = setup.signal(Probe(probe.clone()));
+                let rows = setup.signal(vec![1_u32, 2]);
+                let selected = setup.signal(true);
+
+                let keyed = ZgxBackend::keyed(
+                    setup,
+                    SourceLocation::new("test", 0, 0),
+                    move |cx| rows.get(cx),
+                    |row| *row,
+                    |row, setup| ZgxBackend::text(setup, &row.to_string()),
+                );
+
+                let conditional = ZgxBackend::conditional(
+                    setup,
+                    SourceLocation::new("test", 0, 0),
+                    move |cx| selected.get(cx),
+                    move |shown, setup| ZgxBackend::text(setup, if shown { "on" } else { "off" }),
+                );
+
+                compose::column().children(vec![keyed, conditional])
+            });
+            let handle = ui.mount(view);
+
+            neutral.flush();
+            zgx_runtime.flush();
+            assert!(zgx_runtime.effect_count() > baseline);
+
+            handle.unmount();
+            neutral.flush();
+            zgx_runtime.flush();
+
+            assert_eq!(
+                zgx_runtime.effect_count(),
+                baseline,
+                "zgx effects leaked across unmount"
+            );
+        }
+
+        assert_eq!(
+            dropped.get(),
+            2,
+            "neutral signals inside the mounted root were not disposed"
+        );
     }
 }

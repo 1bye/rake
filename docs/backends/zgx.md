@@ -81,7 +81,7 @@ No GPUI behavior or public GPUI API changed.
 | Inspection and devtools | Diagnostics, IPC and wire snapshots are reused from core. zgx has no element capture, geometry/focus picking, style editing or source attribution provider yet. |
 | Development reload | Core entry callbacks, checkpoint capture and transactional restore are available headlessly. zgx still needs quiescence coordination, provisional restored mounts and readiness reporting after attachment. |
 | Menus and shortcuts | Command schemas, presentation data and dispatch are reusable. zgx menu projection, action registration and key binding validation are not implemented. |
-| Theme, widgets and `view!` | zgx views use backend-native primitives. GPUI theme tokens, widgets, event contexts, style presets and generated `view!` builders remain in the GPUI/backend-specific crates. |
+| Theme, widgets and `view!` | The portable path bridges `rake-theme` tokens into zgx `reactive_style` and follows system appearance through `rake_zgx::portable::theme::install`; concrete `view!(zgx => ...)` lowering, widgets, event contexts and style presets remain backend-specific. |
 
 
 ## `view!` lowering
@@ -181,6 +181,33 @@ text alignment/wrapping, cursors, and visibility. `rem` is lowered at the
 common 16 px root size because zgx 0.1.3 style setters accept logical points;
 theme-dependent rem sizing remains follow-up work.
 
+## Portable adapter parity (phase 4)
+
+`ZgxBackend` (`crates/rake-zgx/src/portable.rs`) implements the renderer-neutral
+`Backend` v2 contract for `view!(portable cx => ...)` and `#[rake::component]`
+trees. Phase 4 closed the gaps that blocked folding `expand_zgx` into the
+shared `expand_portable` emitter; the full feature matrix lives in
+[`zgx-parity.md`](zgx-parity.md).
+
+- Construction goes through `rake_zgx::portable::mount`, which routes the
+  component through `Backend::root`. The root view is a `compose::component`
+  retaining an owner guard, so `Ui::remove`/unmount disposes the whole
+  neutral owner subtree — effects, signals, spawned tasks and cleanups —
+  exactly once. Keyed rows and conditional branches retain their own guards
+  through `compose::keyed`/`compose::switch` mount contexts.
+- `on:click`, `on:key-down` and `on:key-up` deliver neutral
+  `ClickEvent`/`KeyEvent` data; `rake_zgx::portable::theme::install`
+  resolves `ModePreference` against the zgx runtime's system appearance.
+- Headless tests cover keyed reorder state retention, branch/row disposal,
+  task cancellation on unmount, mount/unmount baseline counts and theme
+  replacement.
+
+The one step-9 blocker that is not backend work: `expand_zgx` expressions
+read zgx signals inside zgx-tracked closures, while the portable path reads
+neutral signals bridged outward — lowering `view!(zgx => ...)` through
+`ZgxBackend` would freeze bound text. Step 9 must migrate call sites to
+neutral signals or add a zgx-to-neutral read bridge.
+
 ## Follow-on risks and effort
 
 - **Small:** keep the backend dependency graphs enforced in CI, preserve facade
@@ -214,8 +241,9 @@ needs GPUI and zgx in the same resolution.
   in the zgx `view!` lowering. Static literal classes are implemented first.
 - Capture hoisting for movable values used by event/reactive closures inside
   repeatable conditional and keyed branch constructors.
-- Theme and widget parity. zgx examples currently style with backend-native
-  primitives rather than Rake theme tokens.
+- Theme and widget parity beyond the portable token bridge. Concrete zgx
+  views still style with backend-native primitives; widget parity
+  (scroll regions, menus, inputs) is not implemented.
 - Menus and shortcuts. Command presentation data is reusable, but zgx menu and
   keybinding projection is not implemented.
 - Inspection and devtools. zgx needs stable node keys, revisions, geometry,

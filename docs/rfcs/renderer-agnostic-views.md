@@ -890,6 +890,71 @@ Remaining gaps after Phase 3:
 - Explicit GPUI selector use at concrete call sites; unqualified invocations
   still mean GPUI.
 
+## Phase 4 status (t3/zgx-parity, draft)
+
+Implemented:
+
+- `docs/backends/zgx-parity.md`: the feature-parity audit comparing
+  `expand_zgx`, `ZgxBackend` (portable path) and `GpuiDirectBackend`
+  across elements, text, bound text, keyed lists, conditionals, events,
+  styles, theme tokens, native embeds, components and focus, marking what
+  blocks the step-9 fold of `expand_zgx` into the shared emitter.
+- Retained-region lowering on neutral owners: `ZgxBackend::root` wraps the
+  portable tree in `compose::component` whose mount context retains an
+  `OwnerGuard` for a dedicated child owner, `keyed` retains one guard per
+  row through `compose::keyed`'s `Context`, and `conditional` now uses
+  `compose::switch` (the same primitive `expand_zgx` uses) with the old
+  branch owner disposed before the replacement builds. `Ui::remove`
+  dropping retained resources disposes the whole neutral subtree — effects,
+  signals, spawned tasks and cleanups — exactly once, so unmounting a route
+  or region no longer leaks reactive state.
+- Container and button events: `on:click`, `on:key-down` and `on:key-up`
+  bridge to zgx node listeners (`on_click_with`/`on_event`) and deliver
+  neutral `ClickEvent`/`KeyEvent` values — modifiers, tracked pointer
+  position, semantic key mapping — followed by a runtime flush. Other
+  event names remain outside the portable vocabulary.
+- Style parity: flex direction (all five variants), wrap, grow/shrink,
+  `flex_basis` including auto/percent, `AlignItems`/`AlignSelf`/`Justify`,
+  percent and `auto` margins and padding, percent min/max sizes,
+  non-uniform `border_edges`, and sized `Width`/`Height`/`Min`/`Max`
+  dimensions. Semantic kinds now map `id`, `aria-label`, `role`
+  (article/list/list-item) and `heading`, and inline kinds get the same
+  row-default direction as `GpuiDirectBackend::base_direction`.
+- Theme mode following: `rake_zgx::portable::theme::install(cx, zgx,
+  ModePreference)` mirrors `rake_gpui::portable::theme::install` — it
+  installs the neutral theme signal, follows the zgx runtime's reported
+  system appearance through `Themes::follow_system`, and re-resolves on
+  `Selection::set_mode`. This replaces the phase-5 `Theme::dark()` pin;
+  `examples/portable-counter-zgx` now mounts through
+  `rake_zgx::portable::mount` and installs `ModePreference::System`.
+- Headless tests: keyed reorder keeps row reactive state and disposes
+  removed rows; conditional switch disposes the replaced branch; a task
+  spawned on a mounted owner cancels on unmount; repeated mount/unmount
+  returns zgx effect counts to baseline and drops neutral signal state;
+  theme-token classes still bridge theme replacement.
+
+Remaining gaps:
+
+- The step-9 blocker that is not backend work: `expand_zgx` expressions
+  read **zgx** signals inside zgx-tracked closures, while the portable
+  path reads **neutral** signals inside neutral effects that copy out to
+  zgx signals. A `view!(zgx => ...)` tree lowered through `ZgxBackend`
+  would freeze bound text at its first value. Step 9 must migrate zgx call
+  sites to neutral signals or add a zgx-to-neutral read bridge (see
+  `docs/backends/zgx-parity.md`).
+- `expand_zgx`-only surface (`on:event` raw streams, pointer/focus/blur/
+  text events, extra aria attributes, `style` closures) stays rejected by
+  the portable vocabulary at compile time — a vocabulary decision, not an
+  adapter gap.
+- Scroll regions warn once (`Capability::Scroll` not advertised); shadows,
+  selected-text color, percent font sizes/gaps/radii and mixed-unit border
+  widths warn once; click position is the last tracked pointer position
+  and button is always `Primary`; secondary-button activation is not
+  reported.
+- `Capability::Inspection` remains unadvertised; zgx has no inspector
+  protocol.
+
+
 ## Phase 5 status (t3/neutral-theme, draft)
 
 Implemented:
