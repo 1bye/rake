@@ -1695,6 +1695,7 @@ mod tests {
                         .flex_none()
                         .debug_selector(move || name.to_owned())
                 };
+
                 let text = if self.wrapped {
                     div().child(self.text).into_any_element()
                 } else {
@@ -1761,7 +1762,9 @@ mod tests {
 
                 (ncx, ambient, value)
             });
+
             let mut registered = false;
+
             let build = move |setup: &mut Setup<GpuiDirectBackend>| {
                 // Queued before the node's own effects, so it runs first in
                 // the flush that follows the mounting draw.
@@ -1774,6 +1777,7 @@ mod tests {
                     SourceLocation::new("text", 1, 1),
                     move |cx| value.get(cx).to_string(),
                 );
+
                 let branch = GpuiDirectBackend::conditional(
                     setup,
                     SourceLocation::new("branch", 1, 1),
@@ -1783,8 +1787,10 @@ mod tests {
 
                 div().child(text).child(branch).into_any_element()
             };
+
             let root_ncx = ncx.clone();
             let root_ambient = ambient.clone();
+
             let (_root, cx) = cx.add_window_view(move |_window, _cx| {
                 DirectRoot::new(root_ncx, root_ambient, build)
             });
