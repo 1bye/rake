@@ -17,6 +17,14 @@ fn ids(diagnostics: &[Diagnostic]) -> Vec<&str> {
 }
 
 #[test]
+fn gpui_hooks_count_as_labels() {
+    let text = "fn f() { rake::view!(gpui setup => <button gpui:aria-label={label} gpui:on-click={pick}>{icon}</button>); }";
+    let diagnostics = check_source(Path::new("src/main.rs"), text, &Levels::new());
+
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+}
+
+#[test]
 fn button_label_follows_macro_auto_label_contract() {
     for markup in [
         "<button>{icon}</button>",

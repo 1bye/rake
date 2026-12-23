@@ -79,7 +79,12 @@ impl Checker<'_> {
                 .iter()
                 .any(|child| matches!(child, Node::Text(text) if !text.value().trim().is_empty()));
 
-        if element.tag.is_ident("button") && !has("aria-label") && !literal_label {
+        // `gpui:aria-label` is the `view!(gpui …)` spelling for a dynamic name.
+        if element.tag.is_ident("button")
+            && !has("aria-label")
+            && !has("gpui:aria-label")
+            && !literal_label
+        {
             self.emit(BUTTON, element.tag.span());
         }
 
@@ -157,6 +162,12 @@ impl Checker<'_> {
                         for span in design::style_literals(expression) {
                             self.emit(THEME, span);
                         }
+                    }
+                }
+
+                if self.themed && attribute.name == "gpui:style" {
+                    for span in design::style_literals(expression) {
+                        self.emit(THEME, span);
                     }
                 }
 

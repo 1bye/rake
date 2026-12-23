@@ -28,6 +28,19 @@ fn text_of_first_child(ui: &Ui, node: rake_zgx::zgx::scene::NodeId) -> String {
 }
 
 #[test]
+fn gpui_hooks_are_skipped_without_naming_gpui_types() {
+    let mut ui = Ui::new(300., 200.);
+
+    // `not_a_value` does not exist: the hook value must never be expanded.
+    let handle = ui.mount(rake::view!(zgx =>
+        <div id="root" gpui:key-context="Editor" gpui:style={not_a_value}>"kept"</div>
+    ));
+
+    ui.prepare_frame();
+    assert_eq!(text_of_first_child(&ui, handle.node()), "kept");
+}
+
+#[test]
 fn keyed_reorder_retains_row_node_identity() {
     let mut ui = Ui::new(300., 200.);
     let rows = ui.signal(vec![(1_u32, "alpha"), (2, "beta")]);
