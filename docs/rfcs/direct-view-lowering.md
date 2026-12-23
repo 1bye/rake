@@ -1,6 +1,9 @@
 # Direct backend-generic view lowering
 
-Status: design proposal (Phase 3 of `renderer-agnostic-views`).
+Status: implemented through step 9 (Phase 3 of `renderer-agnostic-views`), with
+two backend-specific emitters kept by owner decision (2026-12-23, see
+[Owner decisions (2026-12-23)](#owner-decisions-2026-12-23)). Sections that
+argue for a single lowering record the original proposal.
 Refs: [renderer-agnostic-views RFC](renderer-agnostic-views.md), #120, PR #125.
 
 ## Problem
@@ -49,6 +52,9 @@ Therefore "no shadow tree" cannot mean "store `AnyElement`s". It means:
 views that own their invalidation — not by a second AST.
 
 ## One lowering
+
+> Superseded on 2026-12-23: `expand_unified` and `expand_zgx` stay. See the
+> owner decisions at the end.
 
 `expand_portable` becomes the single lowering (internally renamed; the public
 `view!` grammar is unchanged). `expand_unified` and `expand_zgx` are deleted;
@@ -273,9 +279,12 @@ GpuiNodeExt`; `Ambient = GpuiAmbient`.
   notifications — the same protocol `attach_events` uses today minus
   `PortableRoot`.
 - `keyed` → `Entity<KeyedRowsNode<T, K>>`. State: `entries:
-  HashMap<K, (Owner, Cx)>`, `order: Vec<K>`, `items: Vec<T>`. A neutral effect
-  re-evaluates `items`, diffs keys, disposes removed row owners (purging their
-  registry entries), creates child owners for new keys, and notifies. `Render`
+  HashMap<K, KeyedRow<T>>` (owner, context, item, change count) and `order:
+  Vec<K>`. A neutral effect re-evaluates `items`, diffs keys, disposes removed
+  row owners (purging their registry entries), creates child owners for new
+  keys, counts changed items, and notifies. Each row provides a revision
+  signal that advances with its item; node effects inside the row read it, so
+  they rerun against refreshed closures. `Render`
   rebuilds row elements per draw: for each key it resets nothing (location-keyed
   registry needs no ordinals) and calls `row(item, &mut Setup::new(row_cx))`,
   collecting `AnyElement`s into `.children(...)`. Row markup is rebuilt per
@@ -459,9 +468,10 @@ gates every GPUI-visible step — no regression beyond noise.
    hoisting, `gpui:` attr insertion is manual).
 8. **`gpui:` hook namespace + `NodeExt`**; migrate `examples/notes` as the
    flagship; then `examples/view`.
-9. **Delete** `expand_unified`, `expand_zgx` (fold selector into the shared
-   emitter), `PortableView`, `PortableRoot`, `native_view!` residue, and the
-   old `Backend` v1 signatures. `rake::reactive` stays for non-view GPUI state.
+9. **Delete** `PortableView`, `PortableRoot`, `GpuiBackend` (the v1 adapter)
+   and `native_view!` residue, and share the emitters' front-end.
+   `expand_unified` and `expand_zgx` stay (owner decision 2026-12-23).
+   `rake::reactive` stays for non-view GPUI state.
 
 ## Owner decisions (2026-12-19)
 
@@ -473,18 +483,30 @@ gates every GPUI-visible step — no regression beyond noise.
   "Identity when one `view!` site runs more than once per owner").
 - Implementation proceeds with steps 2-4.
 
-## Open decision for step 9
+## Owner decisions (2026-12-23)
 
-Deleting `expand_unified` assumes the portable vocabulary covers what the
-concrete GPUI emitter does. It does not yet (see "Render-fn sites are not
-migrated yet"). The options:
+1. **Two backend-specific emitters stay.** `expand_unified` remains the
+   full-featured GPUI emitter (`view!` and `view!(gpui => …)` for GPUI-native
+   code: roles, links, images, focus, class variants, app theme names,
+   inspector data). `expand_zgx` remains the zgx-native emitter
+   (`view!(zgx => …)` reading zgx signals directly). The portable path
+   (`view!(portable cx => …)`, and `#[rake::component]` generic in `B`) covers
+   the shared subset. Portable markup no longer has to reach parity before
+   anything is deleted, and parity grows where a second backend needs it.
+2. **Keyed lists require `T: PartialEq`.** `Backend::keyed` items implement
+   `PartialEq` (through `KeyedItem`). A row whose key is unchanged and whose
+   item compares equal keeps what was built for it; a changed item under the
+   same key rebuilds or updates the row under its retained owner, so no backend
+   shows stale data and row state survives.
 
-1. **Keep one grammar and per-backend emitters** (recommended):
-   `expand_unified` stays as the concrete GPUI emitter, portable markup covers
-   the shared subset, and parity grows where a second backend needs it.
-2. **Grow the portable vocabulary to parity first**, then delete. This adds
-   roles, text composition, links, images, actions, focusable buttons, class
-   variants, app theme names and inspection metadata to the neutral contract.
+This closes the earlier "Open decision for step 9" with its first option.
+
+### What the emitters share
+
+One parser and grammar (`rake-view-syntax`), one selector routing in
+`rake-macros`, one recovered-diagnostics check, the `<native>` child rule, and
+the `for`-row and context-identifier front-end of the portable and `gpui`
+lowerings. The emitters are not merged.
 
 ## Risks and open questions
 
@@ -494,7 +516,7 @@ migrated yet"). The options:
    is GPUI's native model — and revisit `Entity::cached`-style subtree
    memoization later if profiling shows render cost. The RFC's zero-cost
    requirement is about eliminating the shadow AST, which this does.
-2. **`expand_zgx` unification.** The zgx lowering is 986 lines of
+2. **`expand_zgx` unification.** (Closed 2026-12-23: the emitter stays.) The zgx lowering is 986 lines of
    `zgx::compose`-native emission with its own reactivity. *Recommendation:*
    route `view!(zgx => …)` through `ZgxBackend` in step 9 only after a
    vocabulary-parity audit; until then keep `expand_zgx` as a second emitter

@@ -216,14 +216,14 @@ pub fn measure(scenario: &str, count: usize, signals: usize, samples: usize) {
 
     let mut cx = gpui::TestAppContext::single();
 
-    let (runtime, ambient, ncx, control, _handle) = cx.update(|app| {
+    let (runtime, ambient, ncx, control) = cx.update(|app| {
         let hooks = GpuiHooks::new(app);
         let ambient = hooks.ambient();
-        let (runtime, handle) = hooks.runtime_with_handle();
+        let runtime = hooks.runtime();
         let ncx = runtime.root_cx();
         let control = PortableControl::default();
 
-        (runtime, ambient, ncx, control, handle)
+        (runtime, ambient, ncx, control)
     });
 
     let root_ncx = ncx.clone();

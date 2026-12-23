@@ -13,10 +13,10 @@ use syn::spanned::Spanned;
 use syn::{Expr, Ident, LitStr};
 
 use super::portable::{
-    Lower, adapt_click_handler, attribute, button_spec_tokens, events_tokens, location, spec_tokens,
+    Lower, adapt_click_handler, button_spec_tokens, events_tokens, keyed_row, location, spec_tokens,
 };
 
-use super::{Attribute, AttributeValue, Element, ElementKind, Node, View, events};
+use super::{Attribute, AttributeValue, Element, Node, View, events};
 
 const HOOKS: &str = "gpui:focus, gpui:key-context, gpui:style, gpui:role, gpui:aria-label, gpui:aria-description, gpui:aria-keyshortcuts, gpui:aria-expanded, gpui:scroll, gpui:tooltip, gpui:tab-navigation and gpui:on-<event>";
 
@@ -31,12 +31,7 @@ impl View {
     pub fn expand_gpui(&self, rake: &TokenStream) -> syn::Result<TokenStream> {
         self.validate_recovered()?;
         let root = self.root();
-
-        let cx = root
-            .reactive_context()
-            .cloned()
-            .unwrap_or_else(|| Ident::new("cx", Span::call_site()));
-
+        let cx = self.context_ident();
         let param = quote!(#rake::portable_direct::GpuiDirectBackend);
 
         let mut lower = Lower::new(rake, &param, &cx, None);
@@ -359,23 +354,8 @@ impl Lower<'_> {
                 iterator,
                 children,
             } => {
-                let [Node::Element(row)] = children.as_slice() else {
-                    return Err(syn::Error::new_spanned(
-                        iterator,
-                        "keyed loops require exactly one child element",
-                    ));
-                };
-
-                let key = attribute(row, "id").ok_or_else(|| {
-                    syn::Error::new_spanned(&row.tag, "keyed rows require a stable id expression")
-                })?;
-
-                // On a component row the `id` attribute is the loop key, not a prop.
-                let view = if row.kind() == ElementKind::Component {
-                    self.component(row, true)?.into_single()?
-                } else {
-                    self.element(row)?.into_single()?
-                };
+                let (row, key) = keyed_row("", iterator, children)?;
+                let view = self.row(row)?;
 
                 let key = self.read(key);
                 let iterator_tokens = self.read(iterator);

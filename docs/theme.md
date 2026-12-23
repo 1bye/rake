@@ -68,8 +68,8 @@ reading the current value is `rake_theme::resolve(&cx)`, which falls back to
   theme and tracks `Window::observe_window_appearance`, re-resolving the
   signal when the OS appearance changes under `System`.
   `theme::set_mode` switches the preference at runtime. Token styles resolve
-  inside `PortableRoot::render`, so GPUI types (`Hsla`, `px`, `FontWeight`)
-  are only produced at render time.
+  during construction, which `DirectRoot` re-runs on every render, so GPUI
+  types (`Hsla`, `px`, `FontWeight`) are only produced at render time.
 - **zgx** (`rake-zgx` portable adapter): the first themed style in an owner
   subtree bridges the neutral `Signal<Theme>` into a zgx signal with a
   copy-out effect (the same pattern `bound_text` uses). Token styles are
@@ -81,11 +81,10 @@ reading the current value is `rake_theme::resolve(&cx)`, which falls back to
 Replacing the theme signal marks its observers dirty, which schedules the
 backend flush:
 
-- **GPUI**: every flush notifies all tracked `PortableRoot`s, so the whole
+- **GPUI**: a change of the installed theme redraws every window, so each
   portable tree re-renders and every theme-token style re-resolves. This is
-  whole-root invalidation; granular per-element style invalidation is a later
-  optimization. Direct roots (`DirectRoot`) are not tracked, so a change of the
-  installed theme also redraws every window.
+  whole-window invalidation; granular per-element style invalidation is a later
+  optimization.
 - **zgx**: the copy-out effect rewrites the bridged zgx signal, which
   re-evaluates the `reactive_style` closures on affected views only.
 

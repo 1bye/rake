@@ -1,5 +1,6 @@
 //! Backend lowering from the shared view tree to zgx compose views.
 
+use super::portable::location;
 use super::{Attribute, AttributeValue, Element, ElementKind, MatchArm, Node, View};
 use proc_macro2::{Span, TokenStream};
 use quote::{format_ident, quote, quote_spanned};
@@ -39,24 +40,9 @@ fn lower_element_with_key(
     key_override: Option<&syn::Ident>,
 ) -> syn::Result<TokenStream> {
     if element.kind() == ElementKind::Native {
-        if !element.attributes.is_empty() {
-            return Err(syn::Error::new(
-                element.tag.span(),
-                "native accepts no attributes; place zgx-specific construction in its expression",
-            ));
-        }
+        let expression = element.native_expression("zgx-specific", "a zgx view")?;
 
-        return match element.children.as_slice() {
-            [Node::Expression(expression)] => Ok(quote!(#expression)),
-            [] => Err(syn::Error::new(
-                element.tag.span(),
-                "native requires one expression evaluating to a zgx view",
-            )),
-            _ => Err(syn::Error::new(
-                element.tag.span(),
-                "native requires exactly one expression child",
-            )),
-        };
+        return Ok(quote!(#expression));
     }
 
     if matches!(element.kind(), ElementKind::Component) {
@@ -200,16 +186,10 @@ fn attributes(
         // expanded, because they name types this backend does not have.
         if attribute.name.starts_with("gpui:") {
             let name = &attribute.name;
-            let start = attribute.span.start();
-            let line = start.line as u32;
-            let column = start.column as u32 + 1;
+            let location = location(attribute.span, &quote!(#rake::portable));
 
             skipped.extend(quote_spanned! {attribute.span=>
-                #rake::portable::portable::warn_unsupported(
-                    "zgx",
-                    #name,
-                    &#rake::portable::portable::SourceLocation::new(::std::file!(), #line, #column),
-                );
+                #rake::portable::portable::warn_unsupported("zgx", #name, &#location);
             });
 
             continue;

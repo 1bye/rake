@@ -280,6 +280,7 @@ macro_rules! conformance_suite {
             keyed::removed_keys_dispose_once_and_reinsert_fresh
             keyed::buttons_in_keyed_rows_act_on_their_own_row
             keyed::retained_rows_receive_new_item_data
+            keyed::changed_rows_update_and_keep_their_state
             keyed::keyed_rows_follow_the_parent_layout
             conditional::conditional_branches_own_their_state
             conditional::match_arms_and_guards_switch

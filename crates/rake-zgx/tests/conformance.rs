@@ -289,11 +289,6 @@ const GAPS: &[KnownGap] = &[
         reason: "compose::keyed wraps the rows in its own column container",
     },
     KnownGap {
-        case: "retained_rows_receive_new_item_data",
-        symptom: "a retained row still shows its first item value",
-        reason: "compose::keyed keeps the row built from the first value of a key",
-    },
-    KnownGap {
         case: "secondary_click_reports_secondary_button",
         symptom: "secondary activation is not delivered",
         reason: "zgx activates a node on the primary button and keyboard only",

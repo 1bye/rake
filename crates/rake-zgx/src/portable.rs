@@ -13,15 +13,15 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::hash::Hash;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use rake_reactive::{
     BackendHooks, Cx, LocalBoxFuture, Owner, Runtime, TaskCancellation, WeakRuntime,
 };
 use rake_view_core::portable::{
     Align, Backend, ButtonSpec, Capabilities, ClickEvent, ContainerSpec, Cursor, Direction,
-    Display, ElementKind, EventHandlers, FlexWrap, Justify, Key, KeyEvent, KeyEventKind, Length,
-    Modifiers, Overflow, Point, PointerButton, Setup, SourceLocation, Style, StyleProperty,
+    Display, ElementKind, EventHandlers, FlexWrap, Justify, Key, KeyEvent, KeyEventKind, KeyedItem,
+    Length, Modifiers, Overflow, Point, PointerButton, Setup, SourceLocation, Style, StyleProperty,
     TextAlign, ThemeColor, ThemeRadius, ThemeText, Visibility, warn_unsupported,
 };
 
@@ -149,6 +149,19 @@ struct OwnerGuard {
 impl Drop for OwnerGuard {
     fn drop(&mut self) {
         self.owner.dispose(&self.cx);
+    }
+}
+
+impl OwnerGuard {
+    /// A guard for a new child of `parent`. Nodes that replace each other
+    /// share it, so the owner lives as long as any of them is mounted.
+    fn child_of(parent: &Cx) -> Rc<Self> {
+        let cx = parent.clone().child();
+
+        Rc::new(Self {
+            owner: cx.owner(),
+            cx,
+        })
     }
 }
 
@@ -779,22 +792,27 @@ impl Backend for ZgxBackend {
         // Construction runs eagerly on a dedicated child owner; the returned
         // component retains an OwnerGuard for it, so unmounting the root
         // view disposes the whole neutral subtree (effects, signals, tasks,
-        // cleanups) through `Ui::remove`'s retained-resource drop.
-        let child_cx = cx.cx().child();
-        let owner = child_cx.owner();
-        let guard_cx = child_cx.clone();
+        // cleanups) through `Ui::remove`'s retained-resource drop. A
+        // component built again, in a rebuilt row or branch, finds the owner
+        // its mounted view still holds and keeps the state nested under it.
+        let (scope, current) = cx.region::<Weak<OwnerGuard>>(&SourceLocation::default());
+        let kept = current.borrow().upgrade();
+        let guard = kept.unwrap_or_else(|| {
+            let guard = OwnerGuard::child_of(&scope);
+
+            *current.borrow_mut() = Rc::downgrade(&guard);
+
+            guard
+        });
         let ambient = cx.ambient().clone();
         let view = {
-            let mut setup = Setup::<ZgxBackend>::new(child_cx, ambient);
+            let mut setup = Setup::<ZgxBackend>::new(guard.cx.clone(), ambient);
 
             build(&mut setup)
         };
 
         compose::component(move |zgx_cx| {
-            zgx_cx.retain(OwnerGuard {
-                owner,
-                cx: guard_cx,
-            });
+            zgx_cx.retain(guard);
             view
         })
     }
@@ -861,19 +879,20 @@ impl Backend for ZgxBackend {
         let initial = compute(cx.cx());
         let out = zgx.signal(initial);
         let writer = out.clone();
+        // The effect has an owner of its own, so replacing the node in a
+        // rebuilt row stops it. The guard also keeps the runtime that updates
+        // the node; a view built without [`Backend::root`] has nothing else
+        // that does.
+        let watcher = OwnerGuard::child_of(cx.cx());
 
-        cx.cx().effect(move |cx| {
+        watcher.cx.clone().effect(move |cx| {
             writer.set(compute(cx));
         });
 
         cx.cx().runtime().flush();
 
-        // The mounted node keeps the runtime that updates it; a view built
-        // without [`Backend::root`] has nothing else that does.
-        let holder = cx.cx().clone();
-
         compose::text_signal(move || {
-            let _ = &holder;
+            let _ = &watcher;
 
             out.get()
         })
@@ -941,110 +960,120 @@ impl Backend for ZgxBackend {
 
     fn keyed<T, K>(
         cx: &mut Setup<Self>,
-        _location: SourceLocation,
+        location: SourceLocation,
         mut items: impl FnMut(&mut Cx) -> Vec<T> + 'static,
         key: impl Fn(&T) -> K + 'static,
         mut row: impl FnMut(T, &mut Setup<Self>) -> Self::View + 'static,
     ) -> Self::View
     where
-        T: Clone + 'static,
+        T: KeyedItem,
         K: Eq + Hash + Clone + 'static,
     {
         let zgx = cx.ambient().clone();
-        let keys_signal = zgx.signal(Vec::<K>::new());
-        let values: Rc<RefCell<HashMap<K, T>>> = Rc::new(RefCell::new(HashMap::new()));
+        // `compose::keyed` keeps a node while its key is unchanged, so the key
+        // carries a generation that advances when the item does.
+        let keys_signal = zgx.signal(Vec::<(K, u64)>::new());
+        let values: Rc<RefCell<HashMap<K, (T, u64)>>> = Rc::default();
         let writer_values = values.clone();
         let writer_keys = keys_signal.clone();
-        let key = Rc::new(key);
-        // Owners only: the effect below is stored in the runtime, so a context
-        // held here would keep the runtime alive.
-        let owners: Rc<RefCell<HashMap<K, Owner>>> = Rc::new(RefCell::new(HashMap::new()));
+        // The row owners outlive this call: a list rebuilt inside a changed
+        // row finds them again. Weak, because the effect below is stored in
+        // the runtime, and a context held there would keep the runtime alive.
+        let (scope, owners) = cx.region::<HashMap<K, Weak<OwnerGuard>>>(&location);
         let writer_owners = owners.clone();
+        let watcher = OwnerGuard::child_of(cx.cx());
+        let mut generation = 0_u64;
 
-        {
-            let key = key.clone();
-            cx.cx().effect(move |cx| {
-                let mut keys = Vec::new();
-                let mut map = HashMap::new();
+        watcher.cx.clone().effect(move |cx| {
+            let fresh = items(cx);
+            let (keys, removed) = cx.untracked(|| {
+                let previous = writer_values.borrow();
+                let mut keys = Vec::with_capacity(fresh.len());
+                let mut map = HashMap::with_capacity(fresh.len());
 
-                for value in items(cx) {
-                    keys.push(key(&value));
-                    map.insert(key(&value), value);
+                for value in fresh {
+                    let key = key(&value);
+                    let generation = match previous.get(&key) {
+                        Some((item, generation)) if *item == value => *generation,
+                        _ => {
+                            generation += 1;
+                            generation
+                        }
+                    };
+
+                    keys.push((key.clone(), generation));
+                    assert!(
+                        map.insert(key, (value, generation)).is_none(),
+                        "duplicate key in a zgx keyed list at {}",
+                        location.display()
+                    );
                 }
 
                 let removed = writer_owners
-                    .borrow()
-                    .keys()
-                    .filter(|owner_key| !keys.contains(owner_key))
-                    .cloned()
+                    .borrow_mut()
+                    .extract_if(|key, _| !map.contains_key(key))
+                    .filter_map(|(_, guard)| guard.upgrade())
                     .collect::<Vec<_>>();
 
-                for owner_key in removed {
-                    if let Some(owner) = writer_owners.borrow_mut().remove(&owner_key) {
-                        owner.dispose(cx);
-                    }
-                }
-
+                drop(previous);
                 *writer_values.borrow_mut() = map;
-                writer_keys.set(keys);
+
+                (keys, removed)
             });
-        }
+
+            for guard in removed {
+                guard.owner.dispose(cx);
+            }
+
+            writer_keys.set(keys);
+        });
 
         cx.cx().runtime().flush();
 
-        let row_values = values.clone();
-        let row_owners = owners.clone();
-        let row_cx = cx.cx().clone();
         let row_ambient = cx.ambient().clone();
 
         compose::keyed(
-            move || keys_signal.get(),
-            move |keyed, zgx_cx| {
-                let value = row_values.borrow().get(&keyed).cloned();
+            move || {
+                let _ = &watcher;
 
-                match value {
-                    Some(value) => {
-                        // A retained guard disposes the owner when zgx removes
-                        // the row's node; the map entry can outlive it, so a
-                        // dead owner is replaced rather than reused.
-                        let existing = row_owners
-                            .borrow()
-                            .get(&keyed)
-                            .copied()
-                            .filter(|owner| owner.is_alive(&row_cx));
+                keys_signal.get()
+            },
+            move |(keyed, _), zgx_cx| {
+                let value = values.borrow().get(&keyed).map(|(value, _)| value.clone());
 
-                        let child_cx = match existing {
-                            Some(owner) => Cx::new(row_cx.runtime(), owner),
-                            None => {
-                                let child_cx = row_cx.child();
+                let Some(value) = value else {
+                    return compose::text("");
+                };
 
-                                row_owners
-                                    .borrow_mut()
-                                    .insert(keyed.clone(), child_cx.owner());
+                // The mounted node of a changed row still holds the guard
+                // here. A removed row's was disposed, so it is not reused.
+                let existing = owners
+                    .borrow()
+                    .get(&keyed)
+                    .and_then(Weak::upgrade)
+                    .filter(|guard| guard.owner.is_alive(&scope));
 
-                                child_cx
-                            }
-                        };
-                        let owner = child_cx.owner();
+                let guard = existing.unwrap_or_else(|| {
+                    let guard = OwnerGuard::child_of(&scope);
 
-                        zgx_cx.retain(OwnerGuard {
-                            owner,
-                            cx: child_cx.clone(),
-                        });
+                    owners.borrow_mut().insert(keyed, Rc::downgrade(&guard));
 
-                        let mut setup = Setup::<ZgxBackend>::new(child_cx, row_ambient.clone());
+                    guard
+                });
+                let row_cx = guard.cx.clone();
 
-                        row(value, &mut setup)
-                    }
-                    None => compose::text(""),
-                }
+                zgx_cx.retain(guard);
+
+                let mut setup = Setup::<ZgxBackend>::new(row_cx.clone(), row_ambient.clone());
+
+                row_cx.untracked(|| row(value, &mut setup))
             },
         )
     }
 
     fn conditional<K>(
         cx: &mut Setup<Self>,
-        _location: SourceLocation,
+        location: SourceLocation,
         mut select: impl FnMut(&mut Cx) -> K + 'static,
         mut branch: impl FnMut(K, &mut Setup<Self>) -> Self::View + 'static,
     ) -> Self::View
@@ -1058,46 +1087,59 @@ impl Backend for ZgxBackend {
         // state exactly like `compose::switch` documents.
         let selected_signal = zgx.signal(None::<K>);
         let writer_selected = selected_signal.clone();
+        // The mounted branch's owner: a selection change disposes it before
+        // the replacement is constructed (the `Backend::conditional`
+        // contract), and a conditional rebuilt inside a changed row finds it
+        // again. The guard the node retains remains the unmount path.
+        let (scope, mounted) = cx.region::<Option<(K, Weak<OwnerGuard>)>>(&location);
+        let watcher = OwnerGuard::child_of(cx.cx());
 
-        cx.cx().effect(move |cx| {
+        watcher.cx.clone().effect(move |cx| {
             writer_selected.set(Some(select(cx)));
         });
 
         cx.cx().runtime().flush();
 
-        let row_cx = cx.cx().clone();
         let row_ambient = cx.ambient().clone();
-        // The mounted branch's owner, so a selection change can dispose it
-        // before the replacement is constructed — the `Backend::conditional`
-        // contract. The retained guard remains as the unmount path.
-        let mounted: Rc<RefCell<Option<(Owner, Cx)>>> = Rc::new(RefCell::new(None));
 
         compose::switch(
-            move || selected_signal.get(),
+            move || {
+                let _ = &watcher;
+
+                selected_signal.get()
+            },
             move |selected, zgx_cx| {
                 let Some(selected) = selected else {
                     return compose::text("");
                 };
 
-                if let Some((owner, owner_cx)) = mounted.borrow_mut().take() {
-                    owner.dispose(&owner_cx);
-                }
+                let existing = mounted
+                    .borrow()
+                    .as_ref()
+                    .filter(|(key, _)| *key == selected)
+                    .and_then(|(_, guard)| guard.upgrade())
+                    .filter(|guard| guard.owner.is_alive(&scope));
 
-                // Every selection change mounts a fresh branch owner; the
-                // retained guard disposes it when `switch` removes the old
-                // node after committing the new one.
-                let child_cx = row_cx.child();
-                let owner = child_cx.owner();
+                let guard = existing.unwrap_or_else(|| {
+                    let previous = mounted.borrow_mut().take();
 
-                zgx_cx.retain(OwnerGuard {
-                    owner,
-                    cx: child_cx.clone(),
+                    if let Some(previous) = previous.and_then(|(_, guard)| guard.upgrade()) {
+                        previous.owner.dispose(&previous.cx);
+                    }
+
+                    let guard = OwnerGuard::child_of(&scope);
+
+                    *mounted.borrow_mut() = Some((selected.clone(), Rc::downgrade(&guard)));
+
+                    guard
                 });
-                *mounted.borrow_mut() = Some((owner, child_cx.clone()));
+                let branch_cx = guard.cx.clone();
 
-                let mut setup = Setup::<ZgxBackend>::new(child_cx, row_ambient.clone());
+                zgx_cx.retain(guard);
 
-                branch(selected, &mut setup)
+                let mut setup = Setup::<ZgxBackend>::new(branch_cx.clone(), row_ambient.clone());
+
+                branch_cx.untracked(|| branch(selected, &mut setup))
             },
         )
     }
@@ -1475,6 +1517,61 @@ mod tests {
         zgx_runtime.flush();
         assert_eq!(constructed.get(), 3);
         assert_eq!(disposed.get(), 2);
+    }
+
+    #[test]
+    fn keyed_rows_rebuild_changed_items_and_drop_replaced_effects() {
+        let zgx_runtime = ZgxRuntime::new();
+
+        let mut ui = zgx::widgets::Ui::with_runtime(zgx_runtime.clone(), 200., 100.);
+        let neutral = Runtime::new();
+        let root = neutral.root_cx();
+        let mut setup = Setup::<ZgxBackend>::new(root.clone(), zgx_runtime.clone());
+        let rows = setup.signal(vec![(1_u32, 0_u32), (2, 0)]);
+        let ticks = setup.signal(0_u32);
+        let constructed = Rc::new(Cell::new(0_u32));
+        let computed = Rc::new(Cell::new(0_u32));
+        let row_constructed = constructed.clone();
+        let row_computed = computed.clone();
+        let view = ZgxBackend::keyed(
+            &mut setup,
+            SourceLocation::new("test", 0, 0),
+            move |cx| rows.get(cx),
+            |row| row.0,
+            move |row, setup| {
+                row_constructed.set(row_constructed.get() + 1);
+                let computed = row_computed.clone();
+
+                ZgxBackend::bound_text(setup, SourceLocation::new("test", 1, 0), move |cx| {
+                    computed.set(computed.get() + 1);
+                    format!("{} {} {}", row.0, row.1, ticks.get(cx))
+                })
+            },
+        );
+        let _handle = ui.mount(view);
+        let settle = || {
+            neutral.flush();
+            zgx_runtime.flush();
+        };
+
+        settle();
+        assert_eq!(constructed.get(), 2);
+
+        rows.set(&root.clone(), vec![(1, 0), (2, 0)]);
+        settle();
+        assert_eq!(constructed.get(), 2, "equal items keep their rows");
+
+        for revision in 1..=3 {
+            rows.set(&root.clone(), vec![(1, 0), (2, revision)]);
+            settle();
+        }
+
+        assert_eq!(constructed.get(), 5, "only the changed row is rebuilt");
+
+        computed.set(0);
+        ticks.set(&root.clone(), 1);
+        settle();
+        assert_eq!(computed.get(), 2, "one effect per mounted row");
     }
 
     #[test]
