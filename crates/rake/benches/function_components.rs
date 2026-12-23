@@ -75,6 +75,8 @@ static ALLOCATOR: CountingAllocator = CountingAllocator;
 enum Variant {
     Plain,
     PlainCached,
+    /// `Plain` rows rendered through `view!(gpui …)`.
+    Hosted,
     Signals,
     Cached,
     Raw,
@@ -133,16 +135,36 @@ fn row(probe: &Probe, value: i32) -> impl IntoElement + use<> {
 }
 
 struct Plain {
+    hosted: bool,
     values: Vec<i32>,
     probe: Rc<Probe>,
 }
 
 impl Render for Plain {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.probe.writer.replace(Writer::Plain(cx.weak_entity()));
 
-        row(&self.probe, self.values.iter().sum())
+        let value = self.values.iter().sum();
+
+        if self.hosted {
+            hosted_row(&self.probe, value, window, cx)
+        } else {
+            row(&self.probe, value).into_any_element()
+        }
     }
+}
+
+fn hosted_row(
+    probe: &Probe,
+    value: i32,
+    window: &mut Window,
+    cx: &mut Context<Plain>,
+) -> gpui::AnyElement {
+    probe.rendered.set(value);
+
+    let mut setup = rake::portable::gpui::setup(window, cx);
+
+    rake::view!(gpui setup => <div class="w-12 h-4">{value.to_string()}</div>)
 }
 
 #[rake::component(cached = false)]
@@ -275,9 +297,10 @@ impl Render for Host {
 
         for item in &mut self.rows {
             parent = match self.variant {
-                Variant::Plain | Variant::PlainCached => {
+                Variant::Plain | Variant::PlainCached | Variant::Hosted => {
                     let view = item.plain.get_or_insert_with(|| {
                         cx.new(|_| Plain {
+                            hosted: matches!(self.variant, Variant::Hosted),
                             values: vec![0; self.signals],
                             probe: item.probe.clone(),
                         })
@@ -510,12 +533,13 @@ fn main() {
         let variant = match args.get(index + 1).map(String::as_str) {
             Some("plain") => Variant::Plain,
             Some("plain-cached") => Variant::PlainCached,
+            Some("hosted") => Variant::Hosted,
             Some("signals") => Variant::Signals,
             Some("cached") => Variant::Cached,
             Some("raw") => Variant::Raw,
             Some("portable") => Variant::Portable,
             _ => panic!(
-                "a benchmark case requires plain, plain-cached, signals, cached, raw, or portable"
+                "a benchmark case requires plain, plain-cached, hosted, signals, cached, raw, or portable"
             ),
         };
 
@@ -594,6 +618,7 @@ fn main() {
     for variant in [
         Variant::Plain,
         Variant::PlainCached,
+        Variant::Hosted,
         Variant::Signals,
         Variant::Cached,
         Variant::Raw,
@@ -619,7 +644,7 @@ fn main() {
 
         if !matches!(
             variant,
-            Variant::Cached | Variant::PlainCached | Variant::Portable
+            Variant::Cached | Variant::PlainCached | Variant::Hosted | Variant::Portable
         ) {
             async_work::measure(variant, false, samples);
             async_work::measure(variant, true, samples);
