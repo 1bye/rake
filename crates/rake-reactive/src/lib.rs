@@ -61,6 +61,7 @@ struct OwnerKey {
 
 struct NodeSlot {
     generation: u32,
+    owner: OwnerKey,
     type_id: TypeId,
     value: Option<Box<dyn Any>>,
     observers: Vec<u64>,
@@ -78,6 +79,9 @@ struct OwnerSlot {
     scopes: HashMap<ScopeKey, ScopeEntry>,
     scope_pass: u64,
     active: bool,
+    /// Entries of `children` and `nodes` disposed since the last compaction.
+    dead_children: usize,
+    dead_nodes: usize,
 }
 
 /// Type-erased equality over two scope keys of the same concrete type.
@@ -147,6 +151,10 @@ struct RuntimeInner {
     identity: u64,
     nodes: RefCell<Vec<Option<NodeSlot>>>,
     owners: RefCell<Vec<Option<OwnerSlot>>>,
+    /// Disposed slots awaiting reuse. Each reuse keeps the generation that
+    /// disposal advanced, so earlier keys never match the new occupant.
+    free_nodes: RefCell<Vec<u32>>,
+    free_owners: RefCell<Vec<u32>>,
     observers: RefCell<HashMap<u64, Rc<ObserverRecord>>>,
     next_observer: Cell<u64>,
     dirty: RefCell<BTreeSet<u64>>,
@@ -155,6 +163,38 @@ struct RuntimeInner {
     flushing: Cell<bool>,
     batch_depth: Cell<usize>,
     hooks: Rc<dyn BackendHooks>,
+}
+
+impl OwnerSlot {
+    fn new(generation: u32, parent: Option<OwnerKey>) -> Self {
+        Self {
+            generation,
+            parent,
+            children: Vec::new(),
+            nodes: Vec::new(),
+            observers: Vec::new(),
+            tasks: Vec::new(),
+            cleanups: Vec::new(),
+            context: HashMap::new(),
+            scopes: HashMap::new(),
+            scope_pass: 0,
+            active: true,
+            dead_children: 0,
+            dead_nodes: 0,
+        }
+    }
+}
+
+/// Counts one disposed entry of an owner's key list and drops the disposed
+/// entries once they are the majority, keeping creation order at amortized
+/// constant cost.
+fn forget_dead<K>(keys: &mut Vec<K>, dead: &mut usize, alive: impl FnMut(&K) -> bool) {
+    *dead += 1;
+
+    if *dead * 2 > keys.len() {
+        keys.retain(alive);
+        *dead = 0;
+    }
 }
 
 fn next_identity() -> u64 {
@@ -209,6 +249,8 @@ impl Runtime {
                 identity,
                 nodes: RefCell::new(Vec::new()),
                 owners: RefCell::new(Vec::new()),
+                free_nodes: RefCell::new(Vec::new()),
+                free_owners: RefCell::new(Vec::new()),
                 observers: RefCell::new(HashMap::new()),
                 next_observer: Cell::new(1),
                 dirty: RefCell::new(BTreeSet::new()),
@@ -220,19 +262,11 @@ impl Runtime {
             }),
         };
 
-        runtime.inner.owners.borrow_mut().push(Some(OwnerSlot {
-            generation: 0,
-            parent: None,
-            children: Vec::new(),
-            nodes: Vec::new(),
-            observers: Vec::new(),
-            tasks: Vec::new(),
-            cleanups: Vec::new(),
-            context: HashMap::new(),
-            scopes: HashMap::new(),
-            scope_pass: 0,
-            active: true,
-        }));
+        runtime
+            .inner
+            .owners
+            .borrow_mut()
+            .push(Some(OwnerSlot::new(0, None)));
 
         runtime
     }
@@ -367,26 +401,29 @@ impl Runtime {
     fn create_owner(&self, parent: OwnerKey) -> Owner {
         let key = {
             let mut owners = self.inner.owners.borrow_mut();
-            let slot = owners.len() as u32;
 
-            owners.push(Some(OwnerSlot {
-                generation: 0,
-                parent: Some(parent),
-                children: Vec::new(),
-                nodes: Vec::new(),
-                observers: Vec::new(),
-                tasks: Vec::new(),
-                cleanups: Vec::new(),
-                context: HashMap::new(),
-                scopes: HashMap::new(),
-                scope_pass: 0,
-                active: true,
-            }));
+            let (slot, generation) = match self.inner.free_owners.borrow_mut().pop() {
+                Some(slot) => {
+                    let entry = &mut owners[slot as usize];
+                    let generation = entry.as_ref().map_or(0, |entry| entry.generation);
+
+                    *entry = Some(OwnerSlot::new(generation, Some(parent)));
+
+                    (slot, generation)
+                }
+                None => {
+                    let slot = owners.len() as u32;
+
+                    owners.push(Some(OwnerSlot::new(0, Some(parent))));
+
+                    (slot, 0)
+                }
+            };
 
             OwnerKey {
                 runtime: self.inner.identity,
                 slot,
-                generation: 0,
+                generation,
             }
         };
 
@@ -405,6 +442,10 @@ impl Runtime {
             let mut owners = self.inner.owners.borrow_mut();
             let key = owner.key;
 
+            if key.runtime != self.inner.identity {
+                return;
+            }
+
             let Some(slot) = owners
                 .get_mut(key.slot as usize)
                 .and_then(Option::as_mut)
@@ -413,8 +454,9 @@ impl Runtime {
                 return;
             };
 
+            // Inert from here on; the generation advances in `release_owner`,
+            // after the subtree's cleanups have run and read their context.
             slot.active = false;
-            slot.generation = slot.generation.wrapping_add(1);
 
             (
                 std::mem::take(&mut slot.children),
@@ -445,6 +487,58 @@ impl Runtime {
                 not_send: PhantomData,
             });
         }
+
+        self.release_owner(owner.key);
+    }
+
+    /// Frees a disposed owner's remaining storage and makes its slot reusable.
+    fn release_owner(&self, key: OwnerKey) {
+        // Context and scope values are dropped after the borrows end, because
+        // their destructors may use the runtime.
+        let (_context, _scopes) = {
+            let mut owners = self.inner.owners.borrow_mut();
+
+            let Some(slot) = owners
+                .get_mut(key.slot as usize)
+                .and_then(Option::as_mut)
+                .filter(|slot| slot.generation == key.generation)
+            else {
+                return;
+            };
+
+            slot.generation = slot.generation.saturating_add(1);
+
+            // A slot with an exhausted generation is retired, never reissued.
+            if slot.generation != u32::MAX {
+                self.inner.free_owners.borrow_mut().push(key.slot);
+            }
+
+            let context = std::mem::take(&mut slot.context);
+            let scopes = std::mem::take(&mut slot.scopes);
+
+            if let Some(parent) = slot.parent.take()
+                && let Some(entry) = owners
+                    .get_mut(parent.slot as usize)
+                    .and_then(Option::as_mut)
+                    .filter(|entry| entry.active && entry.generation == parent.generation)
+            {
+                let mut children = std::mem::take(&mut entry.children);
+                let mut dead = entry.dead_children;
+
+                forget_dead(&mut children, &mut dead, |child| {
+                    owners[child.slot as usize]
+                        .as_ref()
+                        .is_some_and(|slot| slot.generation == child.generation)
+                });
+
+                if let Some(entry) = owners[parent.slot as usize].as_mut() {
+                    entry.children = children;
+                    entry.dead_children = dead;
+                }
+            }
+
+            (context, scopes)
+        };
     }
 
     fn dispose_node(&self, key: NodeKey) {
@@ -452,18 +546,37 @@ impl Runtime {
             return;
         }
 
-        if let Some(slot) = self
-            .inner
-            .nodes
-            .borrow_mut()
-            .get_mut(key.slot as usize)
-            .and_then(Option::as_mut)
-            .filter(|slot| slot.generation == key.generation)
-        {
-            slot.value = None;
+        let (_value, owner) = {
+            let mut nodes = self.inner.nodes.borrow_mut();
+
+            let Some(slot) = nodes
+                .get_mut(key.slot as usize)
+                .and_then(Option::as_mut)
+                .filter(|slot| slot.generation == key.generation)
+            else {
+                return;
+            };
+
             slot.observers.clear();
-            slot.generation = slot.generation.wrapping_add(1);
-        }
+            slot.generation = slot.generation.saturating_add(1);
+
+            if slot.generation != u32::MAX {
+                self.inner.free_nodes.borrow_mut().push(key.slot);
+            }
+
+            (slot.value.take(), slot.owner)
+        };
+
+        // Absent while `owner` itself is being disposed.
+        let _ = self.owner_slot_mut(owner, |owner| {
+            let nodes = self.inner.nodes.borrow();
+
+            forget_dead(&mut owner.nodes, &mut owner.dead_nodes, |node| {
+                nodes[node.slot as usize]
+                    .as_ref()
+                    .is_some_and(|slot| slot.generation == node.generation)
+            });
+        });
     }
 
     fn insert_node<T: 'static>(&self, owner: OwnerKey, value: T) -> Option<NodeKey> {
@@ -473,19 +586,39 @@ impl Runtime {
 
         let key = {
             let mut nodes = self.inner.nodes.borrow_mut();
-            let slot = nodes.len() as u32;
+            let value: Box<dyn Any> = Box::new(value);
 
-            nodes.push(Some(NodeSlot {
-                generation: 0,
-                type_id: TypeId::of::<T>(),
-                value: Some(Box::new(value)),
-                observers: Vec::new(),
-            }));
+            let (slot, generation) = match self.inner.free_nodes.borrow_mut().pop() {
+                Some(slot) => {
+                    let entry = nodes[slot as usize]
+                        .as_mut()
+                        .expect("freed node slots stay allocated");
+
+                    entry.owner = owner;
+                    entry.type_id = TypeId::of::<T>();
+                    entry.value = Some(value);
+
+                    (slot, entry.generation)
+                }
+                None => {
+                    let slot = nodes.len() as u32;
+
+                    nodes.push(Some(NodeSlot {
+                        generation: 0,
+                        owner,
+                        type_id: TypeId::of::<T>(),
+                        value: Some(value),
+                        observers: Vec::new(),
+                    }));
+
+                    (slot, 0)
+                }
+            };
 
             NodeKey {
                 runtime: self.inner.identity,
                 slot,
-                generation: 0,
+                generation,
             }
         };
 
@@ -570,7 +703,11 @@ impl Runtime {
         let observers = {
             let nodes = self.inner.nodes.borrow();
 
-            let Some(slot) = nodes.get(key.slot as usize).and_then(Option::as_ref) else {
+            let Some(slot) = nodes
+                .get(key.slot as usize)
+                .and_then(Option::as_ref)
+                .filter(|slot| slot.generation == key.generation)
+            else {
                 return;
             };
 
@@ -665,6 +802,7 @@ impl Runtime {
                 .borrow_mut()
                 .get_mut(key.slot as usize)
                 .and_then(Option::as_mut)
+                .filter(|slot| slot.generation == key.generation)
             {
                 slot.observers.retain(|candidate| *candidate != observer);
             }
@@ -680,6 +818,7 @@ impl Runtime {
                 .borrow_mut()
                 .get_mut(key.slot as usize)
                 .and_then(Option::as_mut)
+                .filter(|slot| slot.generation == key.generation)
                 && !slot.observers.contains(&observer)
             {
                 slot.observers.push(observer);
@@ -703,6 +842,7 @@ impl Runtime {
                 .borrow_mut()
                 .get_mut(key.slot as usize)
                 .and_then(Option::as_mut)
+                .filter(|slot| slot.generation == key.generation)
             {
                 slot.observers.retain(|candidate| *candidate != id);
             }
@@ -1096,7 +1236,10 @@ impl Cx {
         let owners = self.runtime.inner.owners.borrow();
 
         while let Some(key) = owner {
-            let slot = owners.get(key.slot as usize).and_then(Option::as_ref)?;
+            let slot = owners
+                .get(key.slot as usize)
+                .and_then(Option::as_ref)
+                .filter(|slot| slot.generation == key.generation)?;
 
             if let Some(value) = slot.context.get(&TypeId::of::<T>()) {
                 return value.downcast_ref::<T>().cloned();
@@ -1123,7 +1266,8 @@ impl Cx {
 
         let slot = owners
             .get(self.owner.key.slot as usize)
-            .and_then(Option::as_ref)?;
+            .and_then(Option::as_ref)
+            .filter(|slot| slot.generation == self.owner.key.generation)?;
 
         slot.context
             .get(&TypeId::of::<T>())
@@ -1781,5 +1925,186 @@ mod tests {
         assert!(first.removed.is_empty());
         assert_eq!(second.added, [3]);
         assert_eq!(second.removed, [1]);
+    }
+
+    /// Physical node slots, owner slots, and the longest owner-side key list.
+    fn storage(runtime: &Runtime) -> (usize, usize, usize) {
+        let owners = runtime.inner.owners.borrow();
+
+        let longest = owners
+            .iter()
+            .flatten()
+            .map(|owner| owner.children.len().max(owner.nodes.len()))
+            .max()
+            .unwrap_or(0);
+
+        (runtime.inner.nodes.borrow().len(), owners.len(), longest)
+    }
+
+    #[test]
+    fn storage_stays_bounded_across_mount_and_dispose_cycles() {
+        let runtime = Runtime::new();
+        let root = runtime.root_cx();
+        let dropped = Rc::new(Cell::new(0));
+        let mut first = None;
+
+        struct Probe(Rc<Cell<usize>>);
+
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                self.0.set(self.0.get() + 1);
+            }
+        }
+
+        for _ in 0..200 {
+            let mut list = root.child();
+
+            for row in 0..10 {
+                let mut cx = list.scope_child(row);
+                let value = cx.signal(row);
+                let doubled = cx.memo(move |cx| value.get(cx) * 2);
+
+                cx.provide(Rc::new(Probe(dropped.clone())));
+                cx.effect(move |cx| {
+                    doubled.get(cx);
+                });
+            }
+
+            // Short-lived owners and signals under an owner that stays mounted.
+            list.child().owner().dispose(&root);
+            list.signal(0).dispose(&root);
+            runtime.flush();
+            list.owner().dispose(&root);
+
+            let counts = storage(&runtime);
+
+            assert_eq!(*first.get_or_insert(counts), counts);
+        }
+
+        assert_eq!(dropped.get(), 2000, "disposal releases provided context");
+
+        for _ in 0..1000 {
+            root.child().owner().dispose(&root);
+            root.clone().signal(0).dispose(&root);
+        }
+
+        let (nodes, owners, longest) = storage(&runtime);
+
+        assert!(
+            nodes < 40 && owners < 20 && longest < 8,
+            "{nodes} {owners} {longest}"
+        );
+        assert!(runtime.inner.observers.borrow().is_empty());
+    }
+
+    #[test]
+    fn stale_handles_never_reach_a_reused_slot() {
+        let runtime = Runtime::new();
+        let root = runtime.root_cx();
+        let mut old = root.child();
+        let stale = old.signal(1_u32);
+
+        old.provide(1_u32);
+        old.owner().dispose(&root);
+
+        let mut new = root.child();
+        let fresh = new.signal(2_u32);
+
+        new.provide(2_u32);
+
+        assert_eq!(stale.key.slot, fresh.key.slot, "node slot is reused");
+        assert_eq!(
+            old.owner.key.slot, new.owner.key.slot,
+            "owner slot is reused"
+        );
+        assert!(stale != fresh);
+        assert!(old.owner().id() != new.owner().id());
+        assert!(!stale.is_alive(&root));
+        assert!(!old.owner().is_alive(&root));
+        assert!(!old.owner().id().is_alive(&root));
+        assert_eq!(old.context::<u32>(), None);
+        assert_eq!(old.owner_context::<u32>(), None);
+        assert_eq!(old.pass_serial(), 0);
+
+        stale.set(&root, 9);
+        stale.set_if_changed(&root, 9);
+        assert_eq!(stale.update(&root, |value| *value += 1), None);
+        stale.dispose(&root);
+        old.owner().dispose(&root);
+        old.provide(9_u32);
+        old.begin_pass();
+
+        assert_eq!(fresh.get(&root), 2);
+        assert_eq!(new.context::<u32>(), Some(2));
+        assert_eq!(new.pass_serial(), 0);
+        assert!(new.owner().is_alive(&root));
+
+        let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| stale.get(&root)));
+
+        assert!(read.is_err(), "reads through a stale handle are diagnosed");
+    }
+
+    #[test]
+    fn dropping_a_stale_dependency_keeps_the_reused_slot_subscribed() {
+        let runtime = Runtime::new();
+        let mut root = runtime.root_cx();
+        let current = Rc::new(Cell::new(None::<Signal<u32>>));
+        let seen = Rc::new(Cell::new(0));
+        let swap = root.signal(true);
+
+        current.set(Some(root.signal(1)));
+
+        root.effect({
+            let current = current.clone();
+            let seen = seen.clone();
+
+            move |cx| {
+                let first = current.get().expect("set above");
+
+                first.get(cx);
+
+                if swap.get(cx) {
+                    // Read, dispose, and replace within one run.
+                    first.dispose(cx);
+                    current.set(Some(cx.signal(2)));
+                }
+
+                seen.set(current.get().expect("set above").get(cx));
+            }
+        });
+
+        runtime.flush();
+        swap.set(&root, false);
+        runtime.flush();
+
+        let second = current.get().expect("set above");
+
+        second.set(&root, 7);
+        runtime.flush();
+
+        assert_eq!(seen.get(), 7);
+    }
+
+    #[test]
+    fn cleanups_still_see_context_while_the_subtree_is_disposed() {
+        let runtime = Runtime::new();
+        let root = runtime.root_cx();
+        let mut parent = root.child();
+        let mut child = parent.child();
+        let seen = Rc::new(RefCell::new(Vec::new()));
+
+        parent.provide(5_u32);
+
+        for mut cx in [parent.clone(), child.clone()] {
+            let probe = cx.clone();
+            let seen = seen.clone();
+
+            cx.on_cleanup(move || seen.borrow_mut().push(probe.context::<u32>()));
+        }
+
+        child.provide(6_u8);
+        parent.owner().dispose(&root);
+
+        assert_eq!(*seen.borrow(), [Some(5), Some(5)]);
     }
 }
