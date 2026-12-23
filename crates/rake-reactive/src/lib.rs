@@ -1928,6 +1928,7 @@ mod tests {
     /// Physical node slots, owner slots, and the longest owner-side key list.
     fn storage(runtime: &Runtime) -> (usize, usize, usize) {
         let owners = runtime.inner.owners.borrow();
+
         let longest = owners
             .iter()
             .flatten()
