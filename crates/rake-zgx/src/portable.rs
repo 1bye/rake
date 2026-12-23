@@ -735,8 +735,14 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
         view = match theme_signal(cx, zgx) {
             Some(ZgxThemeSignal(signal)) => {
                 let props = themed;
+                // As for bound text, the node keeps its runtime.
+                let holder = cx.clone();
 
-                view.reactive_style(move || themed_styles(&signal.get(), &props))
+                view.reactive_style(move || {
+                    let _ = &holder;
+
+                    themed_styles(&signal.get(), &props)
+                })
             }
             None => themed.iter().fold(view, |view, prop| {
                 themed_view(view, &rake_theme::resolve(cx), *prop)
@@ -862,7 +868,15 @@ impl Backend for ZgxBackend {
 
         cx.cx().runtime().flush();
 
-        compose::text_signal(move || out.get())
+        // The mounted node keeps the runtime that updates it; a view built
+        // without [`Backend::root`] has nothing else that does.
+        let holder = cx.cx().clone();
+
+        compose::text_signal(move || {
+            let _ = &holder;
+
+            out.get()
+        })
     }
 
     fn button(

@@ -2,6 +2,7 @@
 
 use portable_counter::{Counter, CounterControl, CounterProps};
 use rake_reactive::{Runtime, WeakRuntime};
+use rake_view_core::portable::{Backend, Setup, SourceLocation};
 use rake_zgx::portable::theme::{self, ModePreference};
 use rake_zgx::portable::{ZgxBackend, ZgxHooks, mount};
 use rake_zgx::zgx::compose::View;
@@ -117,6 +118,39 @@ fn closing_the_window_frees_the_runtime() {
     executor.tick();
 
     assert!(weak.upgrade().is_none(), "the runtime outlived its window");
+}
+
+#[test]
+fn a_view_without_a_root_keeps_the_runtime_while_mounted() {
+    let mut window = Window::new();
+    let runtime = ZgxHooks::headless(&window.executor).runtime();
+    let weak = runtime.downgrade();
+    let mut setup = Setup::<ZgxBackend>::new(runtime.root_cx(), window.zgx.clone());
+    let value = setup.signal(1_u32);
+
+    let view = ZgxBackend::bound_text(&mut setup, SourceLocation::new("test", 0, 0), move |cx| {
+        value.get(cx).to_string()
+    });
+
+    drop(setup);
+    drop(runtime);
+
+    let handle = window.ui.mount(view);
+
+    window.settle();
+
+    assert!(
+        weak.upgrade().is_some(),
+        "a mounted bound text must keep its runtime alive"
+    );
+
+    handle.unmount();
+    window.settle();
+
+    assert!(
+        weak.upgrade().is_none(),
+        "the runtime outlived its only node"
+    );
 }
 
 #[test]

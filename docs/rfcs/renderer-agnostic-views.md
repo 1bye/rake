@@ -1129,11 +1129,38 @@ Leaks remaining:
 - `view!` selectors name `gpui`, `zgx` and `portable`, and the macros resolve a
   fixed list of facade crates. A third backend crate cannot re-export the macros
   under its own name; applications depend on `rake-view-core` directly.
-- The GPUI and zgx hooks still hold their runtime strongly. Moving them to
-  `WeakRuntime` changes who must keep a runtime alive, so it is left for its own
-  change.
 - The suite reads painted geometry, so even a test backend needs a layout
   engine.
+
+### Runtime ownership (fixed)
+
+The GPUI and zgx hooks held their runtime strongly, so a runtime and all it
+retained were never freed. Both now hold a `WeakRuntime`, and a flush that
+finds its runtime gone does nothing. The rule is: **whatever renders a runtime
+owns it; nothing the runtime itself retains does.**
+
+| Owner of the runtime | Held for |
+| --- | --- |
+| Any `Runtime`, `Cx` or `Subscription` an application keeps | As long as it keeps it. |
+| `DirectRoot` and `PortableRoot` entities | Until GPUI releases them. |
+| `rake::portable::gpui::setup` registry | The application. |
+| GPUI `theme::install` | Until another install replaces it. |
+| zgx root, event handler, bound text, themed and keyed nodes | Until zgx removes the node. |
+
+A GPUI tree's `GpuiAmbient` follows the same rule: its host owns it, and the
+node registry, retained entities and effects hold it weakly. A caller of
+`portable::mount` with the GPUI direct backend must keep the ambient it passes
+for as long as the view is drawn.
+
+Hooks were not the only cycle. `effect`, `memo` and `resource` captured a `Cx`
+in callbacks the runtime stores, GPUI keyed lists and conditionals owned their
+own entities, and the zgx keyed list and theme bridge held contexts. All now
+follow the rule.
+
+Dropping the last handle frees signals and cancels tasks without running the
+cleanups of owners that were never disposed; a `DirectRoot` still does not
+dispose its owner on release. An application closure or future that captures a
+`Cx` and is stored in the same runtime keeps it alive until it is dropped.
 
 Not exercised: text measurement and drawing, text input and pointer events
 (outside the vocabulary), a platform accessibility tree, a native widget system
