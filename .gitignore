@@ -1,5 +1,4 @@
-/target/
-crates/rake-zgx/target/
+target/
 /dist/
 __pycache__/
 .DS_Store
