@@ -12,9 +12,12 @@
 mod app;
 mod driver;
 mod host;
+mod keyed;
 mod mount;
 
 pub use app::{App, AppBuilder, Error};
+#[doc(hidden)]
+pub use keyed::keyed_view;
 pub use mount::{ZgxMountContext, ZgxRouteMount};
 
 pub use zgx;

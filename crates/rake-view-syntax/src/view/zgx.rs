@@ -417,31 +417,28 @@ fn keyed(
     let key_identifier = format_ident!("__rake_zgx_key");
     let row = lower_element_with_key(row, rake, Some(&key_identifier))?;
 
-    Ok(quote!({
-        let __rake_zgx_items = ::std::rc::Rc::new(::std::cell::RefCell::new(::std::collections::HashMap::new()));
-        #rake::zgx::compose::keyed({
-            let __rake_zgx_items = ::std::rc::Rc::clone(&__rake_zgx_items);
+    // Checked on the iterator, so an item type that cannot be keyed is
+    // reported on the loop.
+    let items = quote_spanned! {iterator.span()=>
+        #rake::portable::portable::keyed_items(::core::iter::Iterator::collect::<::std::vec::Vec<_>>(
+            ::core::iter::IntoIterator::into_iter(#iterator),
+        ))
+    };
+
+    Ok(quote!(
+        #rake::keyed_view(
             move || {
-                let mut __rake_zgx_keys = ::std::vec::Vec::new();
-                __rake_zgx_items.borrow_mut().clear();
-                for #item in (#iterator) {
+                let mut __rake_zgx_rows = ::std::vec::Vec::new();
+                for __rake_zgx_item in #items {
+                    let #item = ::core::clone::Clone::clone(&__rake_zgx_item);
                     let #key_identifier = (#key);
-                    __rake_zgx_items.borrow_mut().insert(#key_identifier.clone(), #item);
-                    __rake_zgx_keys.push(#key_identifier);
+                    __rake_zgx_rows.push((#key_identifier, __rake_zgx_item));
                 }
-                __rake_zgx_keys
-            }
-        }, {
-            let __rake_zgx_items = ::std::rc::Rc::clone(&__rake_zgx_items);
-            move |#key_identifier, _cx| {
-                let #item = __rake_zgx_items
-                    .borrow_mut()
-                    .remove(&#key_identifier)
-                    .expect("rake zgx keyed row value missing for a new key");
-                #row
-            }
-        }).contents()
-    }))
+                __rake_zgx_rows
+            },
+            move |#key_identifier, #item, _cx| #row,
+        ).contents()
+    ))
 }
 
 fn component(
@@ -973,10 +970,8 @@ mod tests {
         let keyed =
             expansion(r#"<div>for row in rows.get() { <div id={row.id}>{row.name}</div> }</div>"#);
 
-        assert!(keyed.contains("keyed"));
-        assert!(keyed.contains("HashMap"));
-        assert!(keyed.contains("clear ()"));
-        assert!(keyed.contains("remove (& __rake_zgx_key)"));
+        assert!(keyed.contains("keyed_view"));
+        assert!(keyed.contains("keyed_items"));
     }
 
     #[test]
