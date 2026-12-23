@@ -27,6 +27,9 @@ pub trait TaskCancellation {}
 impl TaskCancellation for () {}
 
 /// Backend-provided scheduling and task primitives.
+///
+/// A runtime owns its hooks, so hooks must not own the runtime: whatever a
+/// scheduled flush needs to reach it holds a [`WeakRuntime`].
 pub trait BackendHooks {
     /// Requests one reactive flush. Repeated requests may be coalesced.
     fn schedule_flush(&self);
@@ -216,6 +219,15 @@ fn next_identity() -> u64 {
 ///
 /// The runtime is deliberately `!Send` and `!Sync`. Backend executors supply
 /// their local thread affinity through [`BackendHooks`].
+///
+/// # Lifetime
+///
+/// `Runtime` handles, [`Cx`] contexts and [`Subscription`]s own the runtime.
+/// Its hooks do not, and neither do the effects, memos and resources it runs,
+/// so whatever renders a view must keep one of those handles. Dropping the
+/// last one frees every signal and cancels every task, without running the
+/// cleanups of owners that were never disposed. A closure or future of your
+/// own that captures a `Cx` is an owner too, until it is dropped.
 pub struct Runtime {
     inner: Rc<RuntimeInner>,
 }
@@ -238,7 +250,8 @@ impl Default for Runtime {
 ///
 /// A runtime owns its [`BackendHooks`], so hooks that schedule a later flush
 /// must hold this instead of a `Runtime`: a strong handle would keep the
-/// runtime, and everything its owners retain, alive forever.
+/// runtime, and everything its owners retain, alive forever. The same applies
+/// to anything else the runtime itself retains.
 #[derive(Clone)]
 pub struct WeakRuntime {
     inner: Weak<RuntimeInner>,
@@ -1257,15 +1270,14 @@ impl Cx {
         let mut cx = self.clone();
         let (initial, dependencies) = self.runtime.collect(|cx| compute(cx), &mut cx);
         let output = self.signal(initial);
-        let owner = self.owner.key;
-        let observer_cx = self.clone();
+        let owner = self.owner;
 
+        // Observers are stored in the runtime, so they take it as an argument
+        // rather than capturing a context, which would keep it alive.
         let callback = Rc::new(RefCell::new(move |runtime: &mut Runtime| {
-            let _ = runtime;
+            let observer_cx = Cx::new(runtime.clone(), owner);
 
-            let (value, dependencies) = observer_cx
-                .runtime
-                .collect(|cx| compute(cx), &mut observer_cx.clone());
+            let (value, dependencies) = runtime.collect(|cx| compute(cx), &mut observer_cx.clone());
 
             let _ = output.update_internal(&observer_cx, value, suppress_equal);
 
@@ -1273,7 +1285,7 @@ impl Cx {
         }));
 
         self.runtime
-            .register_observer(owner, callback, dependencies, false);
+            .register_observer(owner.key, callback, dependencies, false);
 
         Memo { signal: output }
     }
@@ -1283,30 +1295,24 @@ impl Cx {
     where
         F: FnMut(&mut Cx) + 'static,
     {
-        let owner = self.owner.key;
-        let effect_cx = self.clone();
+        let owner = self.owner;
         let cleanups = Rc::new(RefCell::new(Vec::<Box<dyn FnOnce()>>::new()));
         let effect_cleanups = Rc::clone(&cleanups);
 
         let callback = Rc::new(RefCell::new(move |runtime: &mut Runtime| {
-            let _ = runtime;
-
             for cleanup in cleanups.borrow_mut().drain(..).rev() {
                 cleanup();
             }
 
-            effect_cx
-                .runtime
+            runtime
                 .inner
                 .cleanups
                 .borrow_mut()
-                .push((effect_cx.owner.key, Vec::new()));
-            let ((), dependencies) = effect_cx
-                .runtime
-                .collect(|cx| callback(cx), &mut effect_cx.clone());
+                .push((owner.key, Vec::new()));
+            let ((), dependencies) =
+                runtime.collect(|cx| callback(cx), &mut Cx::new(runtime.clone(), owner));
 
-            let registered = effect_cx
-                .runtime
+            let registered = runtime
                 .inner
                 .cleanups
                 .borrow_mut()
@@ -1321,7 +1327,7 @@ impl Cx {
 
         let _ = self
             .runtime
-            .register_observer(owner, callback, Vec::new(), true);
+            .register_observer(owner.key, callback, Vec::new(), true);
 
         // Disposal runs whatever cleanups the latest effect run registered,
         // exactly once; re-runs drain the same slot before re-executing.
@@ -1346,20 +1352,17 @@ impl Cx {
     {
         let state = self.signal(ResourceState::new());
         let retry = self.signal(0_u64);
-        let owner = self.owner.key;
-        let resource_cx = self.clone();
+        let owner = self.owner;
 
         let run = Rc::new(RefCell::new(move |runtime: &mut Runtime| {
-            let _ = runtime;
-
-            let ((), dependencies) = resource_cx.runtime.collect(
+            let ((), dependencies) = runtime.collect(
                 |cx| {
                     retry.get(cx);
                     let future = factory(cx);
 
                     start_resource(cx, state, future);
                 },
-                &mut resource_cx.clone(),
+                &mut Cx::new(runtime.clone(), owner),
             );
 
             dependencies
@@ -1368,7 +1371,7 @@ impl Cx {
         let dependencies = (run.borrow_mut())(&mut self.runtime.clone());
 
         self.runtime
-            .register_observer(owner, run, dependencies, false);
+            .register_observer(owner.key, run, dependencies, false);
 
         Resource { state, retry }
     }
@@ -1465,17 +1468,15 @@ where
     };
 
     let runtime = cx.runtime();
-    let completion_runtime = runtime.clone();
+    // The task's token is stored in the runtime, so the task must not own it.
+    let completion_runtime = runtime.downgrade();
 
     let token = runtime.spawn_task(Box::pin(async move {
         let result = future.await;
 
-        let cx = Cx {
-            runtime: completion_runtime.clone(),
-            owner: completion_runtime.root_owner(),
-        };
-
-        complete_resource(&cx, state, generation, result);
+        if let Some(runtime) = completion_runtime.upgrade() {
+            complete_resource(&runtime.root_cx(), state, generation, result);
+        }
     }));
 
     let cx = Cx {
@@ -2181,6 +2182,53 @@ mod tests {
         drop(runtime);
 
         assert!(weak.upgrade().is_none());
+    }
+
+    /// Holds submitted futures outside the runtime, as an executor does.
+    #[derive(Clone, Default)]
+    struct QueuedHooks(Rc<RefCell<Vec<LocalBoxFuture>>>);
+
+    impl BackendHooks for QueuedHooks {
+        fn schedule_flush(&self) {}
+
+        fn spawn_local(&self, future: LocalBoxFuture) -> Box<dyn TaskCancellation> {
+            self.0.borrow_mut().push(future);
+
+            Box::new(())
+        }
+    }
+
+    #[test]
+    fn effects_memos_and_resources_do_not_keep_the_runtime_alive() {
+        let hooks = QueuedHooks::default();
+        let runtime = Runtime::with_hooks(hooks.clone());
+        let weak = runtime.downgrade();
+        let mut root = runtime.root_cx();
+        let value = root.signal(1_u32);
+        let doubled = root.memo(move |cx| value.get(cx) * 2);
+
+        root.effect(move |cx| {
+            let _ = doubled.get(cx);
+        });
+
+        let _resource = root.resource(move |cx| {
+            let value = value.get(cx);
+
+            async move { Ok::<_, std::fmt::Error>(value) }
+        });
+
+        runtime.flush();
+        drop(root);
+        drop(runtime);
+
+        assert!(weak.upgrade().is_none());
+
+        // The load finishes after the runtime is gone.
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+
+        for mut future in hooks.0.take() {
+            assert!(future.as_mut().poll(&mut cx).is_ready());
+        }
     }
 
     #[test]

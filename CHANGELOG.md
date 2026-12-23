@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Portable runtimes are now freed once nothing that renders them is left. The
+  GPUI and zgx hooks hold their runtime weakly, as do effects, memos and
+  resources, so code that only creates a runtime must keep a `Runtime` or `Cx`
+  for as long as it needs it. See "Runtime ownership" in
+  `docs/rfcs/renderer-agnostic-views.md`.
+
 ## 0.1.0-alpha.7 — 2026-11-23
 
 - Aligned every published Rake crate on one workspace version,
