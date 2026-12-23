@@ -313,9 +313,11 @@ fn tasks<B: Backend>(items: Signal<Vec<Task>>, log: Log, cx: &mut Setup<B>) -> B
 /// conditionals and nested lists. State held in the row survives.
 pub fn changed_rows_update_and_keep_their_state<H: Harness>(h: &mut H) -> Outcome {
     let cx = h.cx();
+
     let items = cx
         .clone()
         .signal(vec![Task::new(1, "draft"), Task::new(2, "other")]);
+
     let log = Log::default();
     let mounted = log.clone();
 

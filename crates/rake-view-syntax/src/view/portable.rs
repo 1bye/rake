@@ -509,6 +509,7 @@ impl<'a> Lower<'a> {
     fn native(&mut self, element: &Element) -> syn::Result<Expanded> {
         let rake = self.rake;
         let param = self.param;
+
         let expression =
             element.native_expression("backend-specific", "the backend-native view")?;
 
@@ -770,6 +771,7 @@ impl<'a> Lower<'a> {
         let param = self.param;
         let cx = self.cx;
         let rake = self.rake;
+
         Ok(Expanded::single(quote! {
             <#param as #rake::portable::Backend>::keyed(
                 &mut *#cx,

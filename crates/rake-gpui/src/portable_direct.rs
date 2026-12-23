@@ -639,6 +639,7 @@ where
 
         // Set by the enclosing row, which draws before this list does.
         let revision = row_revision(&self.ncx);
+
         let stale = {
             let state = keyed.state.borrow();
 
