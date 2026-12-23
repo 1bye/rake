@@ -151,12 +151,14 @@ pub trait HarnessExt: Harness {
     fn click_marked(&mut self, role: ThemeColor, index: usize) -> Result<(), String> {
         let boxes = self.marked(role);
         let found = boxes.len();
+
         let Some(painted) = boxes.get(index).copied() else {
             return Err(format!(
                 "no clickable box {index} marked {}; painted {found}",
                 role.name()
             ));
         };
+
         let (x, y) = painted.center();
 
         self.click_at(x, y, Modifiers::default());

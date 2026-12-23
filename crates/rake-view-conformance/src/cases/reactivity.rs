@@ -84,15 +84,20 @@ pub fn memo_chain_updates_and_suppresses_equal_values<H: Harness>(h: &mut H) -> 
 #[rake::component]
 fn Ordered<B: Backend>(source: Signal<u32>, log: Log, cx: &mut Setup<B>) -> B::View {
     let memo_log = log.clone();
+
     let doubled = cx.memo(move |cx| {
         let value = source.get(cx) * 2;
+
         memo_log.push(format!("memo {value}"));
+
         value
     });
+
     let first_log = log.clone();
 
     cx.cx().effect(move |cx| {
         let value = source.get(cx);
+
         first_log.push(format!("first {value} {}", doubled.get(cx)));
     });
 
@@ -100,6 +105,7 @@ fn Ordered<B: Backend>(source: Signal<u32>, log: Log, cx: &mut Setup<B>) -> B::V
 
     cx.cx().effect(move |cx| {
         let value = source.get(cx);
+
         second_log.push(format!("second {value} {}", doubled.get(cx)));
     });
 

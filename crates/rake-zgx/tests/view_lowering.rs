@@ -30,6 +30,7 @@ fn text_of_first_child(ui: &Ui, node: rake_zgx::zgx::scene::NodeId) -> String {
 #[test]
 fn fraction_utilities_take_that_share_of_the_parent() {
     let mut ui = Ui::new(300., 200.);
+
     let handle = ui.mount(rake::view!(zgx =>
         <div class="flex-col items-start w-[200px]">
             <div class="w-1/2 h-4" />
@@ -40,6 +41,7 @@ fn fraction_utilities_take_that_share_of_the_parent() {
     ui.prepare_frame();
 
     let scene = ui.scene.borrow();
+
     let widths = scene
         .children(handle.node())
         .iter()

@@ -711,6 +711,7 @@ fn length_method(method: &str, length: LengthValue, percent: bool) -> Option<Tok
         LengthValue::Px(_) => value,
         LengthValue::Percent(_) => value * 100.,
     };
+
     let method = format_ident!("{method}");
     let value = proc_macro2::Literal::f32_suffixed(value);
 

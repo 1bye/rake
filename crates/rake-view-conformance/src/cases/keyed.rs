@@ -208,6 +208,7 @@ fn titles<B: Backend>(items: Signal<Vec<Item>>, cx: &mut Setup<B>) -> B::View {
 
 pub fn retained_rows_receive_new_item_data<H: Harness>(h: &mut H) -> Outcome {
     let cx = h.cx();
+
     let items = cx.clone().signal(vec![Item {
         key: 1,
         title: "draft",

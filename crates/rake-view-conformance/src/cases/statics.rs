@@ -89,6 +89,7 @@ pub fn button_accessible_names<H: Harness>(h: &mut H) -> Outcome {
     h.mount(buttons::<H::Backend>);
 
     let nodes = nodes(h)?;
+
     let mut names = nodes
         .iter()
         .filter(|node| node.role == "button")

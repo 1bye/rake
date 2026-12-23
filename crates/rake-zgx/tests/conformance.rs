@@ -194,6 +194,7 @@ impl Harness for Zgx {
         }
 
         boxes.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+
         boxes
     }
 

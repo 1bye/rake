@@ -60,12 +60,15 @@ fn mount_clickable<H: Harness>(h: &mut H) -> (Clicks, Log) {
 
 pub fn click_reports_position_modifiers_and_button<H: Harness>(h: &mut H) -> Outcome {
     let (button, area) = mount_clickable(h);
+
     let target = h
         .marked(ThemeColor::Accent)
         .first()
         .copied()
         .ok_or("the button did not paint")?;
+
     let (x, y) = (target.x + 5., target.y + 7.);
+
     let modifiers = Modifiers {
         shift: true,
         alt: true,
@@ -94,6 +97,7 @@ pub fn click_reports_position_modifiers_and_button<H: Harness>(h: &mut H) -> Out
 
 pub fn secondary_click_reports_secondary_button<H: Harness>(h: &mut H) -> Outcome {
     let (button, _area) = mount_clickable(h);
+
     let (x, y) = h
         .marked(ThemeColor::Accent)
         .first()
@@ -170,10 +174,12 @@ fn mount_typing<H: Harness>(h: &mut H) -> Result<(Keys, Log), String> {
 
 pub fn keys_bubble_from_a_focused_button<H: Harness>(h: &mut H) -> Outcome {
     let (keys, _clicks) = mount_typing(h)?;
+
     let shift = Modifiers {
         shift: true,
         ..Modifiers::default()
     };
+
     let chord = Modifiers {
         control: true,
         meta: true,
@@ -191,6 +197,7 @@ pub fn keys_bubble_from_a_focused_button<H: Harness>(h: &mut H) -> Outcome {
         h.key_up(key.clone(), modifiers);
 
         let events = std::mem::take(&mut *keys.borrow_mut());
+
         let seen = events
             .iter()
             .map(|event| (event.kind, event.key.clone(), event.modifiers, event.repeat))

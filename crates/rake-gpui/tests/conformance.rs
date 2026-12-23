@@ -14,6 +14,7 @@ use rake_gpui::gpui::{
     RenderGlyphParams, Rgba, Size, Styled as _, TestAppContext, TestDispatcher, TextRenderingMode,
     VisualTestContext, Window, div, point, px, size,
 };
+
 use rake_gpui::portable::GpuiHooks;
 use rake_gpui::portable::theme::{self, ModePreference};
 use rake_gpui::portable_direct::{DirectRoot, GpuiAmbient, GpuiDirectBackend};
@@ -88,6 +89,7 @@ impl PlatformTextSystem for RecordingText {
         }
 
         drop(shaped);
+
         self.inner.layout_line(text, font_size, runs)
     }
 
@@ -144,6 +146,7 @@ fn gpui_modifiers(modifiers: Modifiers) -> gpui::Modifiers {
 
 fn keystroke(key: &Key, modifiers: Modifiers) -> Keystroke {
     let plain = !(modifiers.control || modifiers.alt || modifiers.meta);
+
     let (name, key_char) = match key {
         Key::Tab => ("tab".to_owned(), None),
         Key::Enter => ("enter".to_owned(), None),
@@ -205,6 +208,7 @@ impl Harness for Gpui {
 
     fn new() -> Self {
         let shaped = Arc::new(Mutex::new(Shaped::default()));
+
         let mut app = TestAppContext::build_with_text_system(
             TestDispatcher::new(0),
             None,
@@ -213,12 +217,14 @@ impl Harness for Gpui {
                 shaped: Arc::clone(&shaped),
             }),
         );
+
         let (ambient, runtime) = app.update(|app| {
             let hooks = GpuiHooks::new(app);
             let ambient = hooks.ambient();
 
             (ambient, hooks.runtime())
         });
+
         let handle = app.open_window(window_size(), |_, _| Host { root: None });
         let host = handle.root(&mut app).expect("window has a root");
         let window = VisualTestContext::from_window(handle.into(), &app);
@@ -314,8 +320,11 @@ impl Harness for Gpui {
         let (quads, scale) = self
             .window
             .update(|window, _| (window.painted_quads(), window.scale_factor()));
-        let theme =
+
+        // The only border colour a case authors.
+        let borders =
             [rake_theme::Theme::light().color(rake_view_core::portable::ThemeColor::Danger)];
+
         let mut boxes = quads
             .iter()
             .filter(|quad| {
@@ -336,12 +345,13 @@ impl Harness for Gpui {
                     height: quad.bounds.size.height.0 / scale,
                     radius: quad.corner_radii.top_left.0 / scale,
                     border_width: border.map_or(0., |border| border.border_widths.top.0 / scale),
-                    border_color: border.map(|border| authored(border.border_color, &theme)),
+                    border_color: border.map(|border| authored(border.border_color, &borders)),
                 }
             })
             .collect::<Vec<_>>();
 
         boxes.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+
         boxes
     }
 

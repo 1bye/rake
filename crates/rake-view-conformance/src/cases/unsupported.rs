@@ -22,6 +22,7 @@ fn probe<B: Backend>(rows: Signal<Vec<u32>>, cx: &mut Setup<B>) -> B::View {
 pub fn unsupported_utilities_warn_once_per_site<H: Harness>(h: &mut H) -> Outcome {
     let cx = h.cx();
     let rows = cx.clone().signal(vec![1_u32, 2, 3]);
+
     let (texts, warnings) = capture_warnings(|| {
         h.mount(move |setup| probe::<H::Backend>(rows, setup));
 
@@ -43,6 +44,7 @@ pub fn unsupported_utilities_warn_once_per_site<H: Harness>(h: &mut H) -> Outcom
         .iter()
         .map(|warning| warning.item.as_str())
         .collect::<Vec<_>>();
+
     let mut expected = H::skipped_utilities().to_vec();
 
     skipped.sort_unstable();
@@ -84,13 +86,16 @@ fn fallback<B: Backend>(cx: &mut Setup<B>) -> B::View {
 pub fn capability_queries_choose_a_branch_without_warnings<H: Harness>(h: &mut H) -> Outcome {
     let (texts, warnings) = capture_warnings(|| {
         h.mount(fallback::<H::Backend>);
+
         h.texts()
     });
+
     let shadow = if H::Backend::supports(Capability::Shadow) {
         "shadowed"
     } else {
         "outlined"
     };
+
     let inspection = if H::Backend::supports(Capability::Inspection) {
         "inspectable"
     } else {
