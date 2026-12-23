@@ -164,7 +164,9 @@ fn hosted_row(
 
     let mut setup = rake::portable::gpui::setup(window, cx);
 
-    rake::view!(gpui setup => <div class="w-12 h-4">{value.to_string()}</div>)
+    rake::view!(gpui setup =>
+        <div class="w-12 h-4">{value.to_string()}</div>
+    )
 }
 
 #[rake::component(cached = false)]
