@@ -1,16 +1,21 @@
 //! One screen of `rake-ui-core` widgets, shared by the GPUI and zgx examples.
 
 use rake::portable::{Backend, Setup, Signal};
+
 use rake_ui_core::{
     Button, ButtonOptions, ButtonProps, ButtonVariant, Checkbox, CheckboxOptions, CheckboxProps,
-    Divider, DividerProps, ListOptions, Orientation, SpacingStep, Stack, StackOptions, StackProps, Surface,
-    Text, TextOptions, TextProps, TextRole, button, list, stack, text,
+    Divider, DividerProps, ListOptions, Orientation, SpacingStep, Stack, StackOptions, StackProps,
+    Surface, Text, TextOptions, TextProps, TextRole, button, list, stack, text,
 };
 
 /// The notes, one keyed row each. The generic list is not a tag, so it is
 /// wrapped in a component of its own.
 #[rake::component]
-pub fn Notes<B: Backend>(notes: Signal<Vec<u32>>, locked: Signal<bool>, cx: &mut Setup<B>) -> B::View {
+pub fn Notes<B: Backend>(
+    notes: Signal<Vec<u32>>,
+    locked: Signal<bool>,
+    cx: &mut Setup<B>,
+) -> B::View {
     list(
         cx,
         ListOptions::new("notes").named("Notes"),
@@ -18,6 +23,7 @@ pub fn Notes<B: Backend>(notes: Signal<Vec<u32>>, locked: Signal<bool>, cx: &mut
         |note| *note,
         move |note, cx| {
             let title = text(cx, TextOptions::new(format!("Note {note}")));
+
             let remove = button(
                 cx,
                 ButtonOptions::icon(
@@ -86,8 +92,8 @@ pub fn Gallery<B: Backend>(cx: &mut Setup<B>) -> B::View {
                             notes.update(cx, |notes| notes.push(note));
                             next.set(cx, note + 1);
                         })
-                            .variant(ButtonVariant::Primary)
-                            .disabled(locked)
+                        .variant(ButtonVariant::Primary)
+                        .disabled(locked)
                     }
                 />
                 <Button
@@ -102,8 +108,8 @@ pub fn Gallery<B: Backend>(cx: &mut Setup<B>) -> B::View {
                         ButtonOptions::new("clear", "Remove all", move |cx| {
                             notes.set(cx, Vec::new());
                         })
-                            .variant(ButtonVariant::Danger)
-                            .disabled(empty)
+                        .variant(ButtonVariant::Danger)
+                        .disabled(empty)
                     }
                 />
             </Stack>

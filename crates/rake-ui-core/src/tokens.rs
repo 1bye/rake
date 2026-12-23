@@ -151,9 +151,7 @@ mod tests {
             ]
             .map(TextRole::classes),
         );
-        classes.extend(
-            [Tone::Default, Tone::Muted, Tone::Accent, Tone::Danger].map(Tone::classes),
-        );
+        classes.extend([Tone::Default, Tone::Muted, Tone::Accent, Tone::Danger].map(Tone::classes));
         classes.extend([Surface::Page, Surface::Card].map(Surface::classes));
         classes.extend(STEPS.map(gap));
         classes.extend(STEPS.map(padding));
@@ -177,11 +175,7 @@ mod tests {
                 panic!("{step:?} is not a gap utility");
             };
 
-            assert_eq!(
-                length.logical_px(16.),
-                Some(spacing.get(step)),
-                "{step:?}"
-            );
+            assert_eq!(length.logical_px(16.), Some(spacing.get(step)), "{step:?}");
 
             let [StyleProperty::Padding(edges)] = properties(padding(step))[..] else {
                 panic!("{step:?} is not a padding utility");

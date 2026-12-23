@@ -137,6 +137,7 @@ impl TextOptions {
 #[track_caller]
 pub fn text<B: Backend>(cx: &mut Setup<B>, options: TextOptions) -> B::View {
     let location = tokens::caller();
+
     let classes = format!(
         "{} {}",
         options.role.classes(),

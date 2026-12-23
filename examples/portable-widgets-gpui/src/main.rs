@@ -3,10 +3,12 @@
 use std::error::Error;
 
 use portable_widgets::{Gallery, GalleryProps};
+
 use rake::gpui::{
     AppContext as _, Bounds, Context, IntoElement, Render, Window, WindowBounds, WindowOptions,
     point, px, size,
 };
+
 use rake::portable::theme::{self, ModePreference};
 
 const APPLICATION_ID: &str = "example.portable-widgets-gpui";

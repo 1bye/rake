@@ -7,6 +7,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use rake::portable::{Backend, Key, Modifiers, Setup, Signal, ThemeColor};
+
 use rake_ui_core::{
     Button, ButtonOptions, ButtonProps, ButtonVariant, Checkbox, CheckboxOptions, CheckboxProps,
     Divider, DividerProps, ListOptions, Orientation, SpacingStep, Stack, StackOptions, StackProps,
@@ -91,11 +92,7 @@ pub fn button_variants_paint_theme_tokens_and_press<H: Harness>(harness: &mut H)
         )
     });
 
-    ensure_eq!(
-        harness.marked(ThemeColor::Accent).len(),
-        1,
-        "primary paint"
-    );
+    ensure_eq!(harness.marked(ThemeColor::Accent).len(), 1, "primary paint");
     ensure_eq!(
         harness.marked(ThemeColor::SurfaceRaised).len(),
         1,
@@ -128,9 +125,11 @@ pub fn disabled_button_ignores_pointer_and_keyboard<H: Harness>(harness: &mut H)
     harness.mount(move |cx| {
         button(
             cx,
-            ButtonOptions::new("off", "Off", move |cx| { count.update(cx, |n| *n += 1); })
-                .variant(ButtonVariant::Primary)
-                .disabled(true),
+            ButtonOptions::new("off", "Off", move |cx| {
+                count.update(cx, |n| *n += 1);
+            })
+            .variant(ButtonVariant::Primary)
+            .disabled(true),
         )
     });
 
@@ -155,9 +154,11 @@ pub fn reactive_disabled_button_follows_its_flag<H: Harness>(harness: &mut H) ->
     harness.mount(move |cx| {
         button(
             cx,
-            ButtonOptions::new("save", "Save", move |cx| { count.update(cx, |n| *n += 1); })
-                .variant(ButtonVariant::Primary)
-                .disabled(disabled),
+            ButtonOptions::new("save", "Save", move |cx| {
+                count.update(cx, |n| *n += 1);
+            })
+            .variant(ButtonVariant::Primary)
+            .disabled(disabled),
         )
     });
 
@@ -190,8 +191,10 @@ pub fn button_activates_from_the_keyboard<H: Harness>(harness: &mut H) -> Outcom
     harness.mount(move |cx| {
         button(
             cx,
-            ButtonOptions::new("add", "Add", move |cx| { count.update(cx, |n| *n += 1); })
-                .variant(ButtonVariant::Primary),
+            ButtonOptions::new("add", "Add", move |cx| {
+                count.update(cx, |n| *n += 1);
+            })
+            .variant(ButtonVariant::Primary),
         )
     });
 
@@ -211,6 +214,7 @@ pub fn button_activates_from_the_keyboard<H: Harness>(harness: &mut H) -> Outcom
 pub fn buttons_expose_accessible_names<H: Harness>(harness: &mut H) -> Outcome {
     harness.mount(|cx| {
         let close = button(cx, ButtonOptions::icon("close", "×", "Close", |_| {}));
+
         let remove = button(
             cx,
             ButtonOptions::new("remove", "Remove", |_| {}).context("Notes"),
@@ -244,10 +248,12 @@ pub fn text_presents_fixed_and_bound_content<H: Harness>(harness: &mut H) -> Out
     harness.mount(move |cx| {
         let title = text(cx, TextOptions::new("Title").role(TextRole::Heading(2)));
         let label = text(cx, TextOptions::new("Name").role(TextRole::Label));
+
         let body = text(
             cx,
             TextOptions::bound(move |cx| format!("count {}", count.get(cx))),
         );
+
         let caption = text(
             cx,
             TextOptions::new("Note")
@@ -255,7 +261,11 @@ pub fn text_presents_fixed_and_bound_content<H: Harness>(harness: &mut H) -> Out
                 .tone(Tone::Danger),
         );
 
-        stack(cx, StackOptions::column(), vec![title, label, body, caption])
+        stack(
+            cx,
+            StackOptions::column(),
+            vec![title, label, body, caption],
+        )
     });
 
     for expected in ["Title", "Name", "count 0", "Note"] {
@@ -280,15 +290,18 @@ pub fn stacks_lay_out_rows_and_columns<H: Harness>(harness: &mut H) -> Outcome {
             cx,
             ButtonOptions::new("a", "a", |_| {}).variant(ButtonVariant::Primary),
         );
+
         let second = button(
             cx,
             ButtonOptions::new("b", "b", |_| {}).variant(ButtonVariant::Primary),
         );
+
         let row = stack(
             cx,
             StackOptions::row().gap(SpacingStep::Sm),
             vec![first, second],
         );
+
         let third = button(
             cx,
             ButtonOptions::new("c", "c", |_| {}).variant(ButtonVariant::Danger),
@@ -324,6 +337,7 @@ pub fn dividers_paint_hairlines<H: Harness>(harness: &mut H) -> Outcome {
         let left = text(cx, TextOptions::new("left"));
         let down = divider(cx, Orientation::Vertical);
         let right = text(cx, TextOptions::new("right"));
+
         let row = stack(
             cx,
             StackOptions::row().gap(SpacingStep::Sm),
@@ -344,9 +358,15 @@ pub fn dividers_paint_hairlines<H: Harness>(harness: &mut H) -> Outcome {
     };
 
     ensure_eq!(across.height, 1., "horizontal thickness");
-    ensure!(across.width > 100., "horizontal length: {across:?}");
+
+    let spans_width = across.width > 100.;
+
+    ensure!(spans_width, "horizontal length: {across:?}");
     ensure_eq!(down.width, 1., "vertical thickness");
-    ensure!(down.height > 1., "vertical length: {down:?}");
+
+    let has_length = down.height > 1.;
+
+    ensure!(has_length, "vertical length: {down:?}");
 
     Ok(())
 }
@@ -358,6 +378,7 @@ pub fn checkbox_toggles_from_box_label_and_keyboard<H: Harness>(harness: &mut H)
 
     harness.mount(move |cx| {
         let log = Rc::clone(&log);
+
         let option = checkbox(
             cx,
             CheckboxOptions::new("wrap", "Wrap lines", checked)
@@ -453,6 +474,7 @@ fn item_list<B: Backend>(cx: &mut Setup<B>, items: Signal<Vec<u32>>) -> B::View 
         |item| *item,
         move |item, cx| {
             let name = text(cx, TextOptions::new(format!("item {item}")));
+
             let remove = button(
                 cx,
                 ButtonOptions::new(format!("remove-{item}"), "Remove", move |cx| {
@@ -507,13 +529,21 @@ pub fn list_follows_keys_and_rows_act_on_their_item<H: Harness>(harness: &mut H)
 
 fn tagged<B: Backend>(cx: &mut Setup<B>, count: Signal<u32>, checked: Signal<bool>) -> B::View {
     rake::view! { portable cx =>
-        <Stack props={StackOptions::column().gap(SpacingStep::Sm).surface(Surface::Card)}>
+        <Stack
+            props={
+                StackOptions::column()
+                    .gap(SpacingStep::Sm)
+                    .surface(Surface::Card)
+            }
+        >
             <Text props={TextOptions::new("Tagged")} />
             <Divider orientation={Orientation::Horizontal} />
             <Button
                 props={
-                    ButtonOptions::new("tag", "Tag", move |cx| { count.update(cx, |n| *n += 1); })
-                        .variant(ButtonVariant::Primary)
+                    ButtonOptions::new("tag", "Tag", move |cx| {
+                        count.update(cx, |n| *n += 1);
+                    })
+                    .variant(ButtonVariant::Primary)
                 }
             />
             <Checkbox props={CheckboxOptions::new("tag-check", "Tagged box", checked)} />
@@ -546,6 +576,7 @@ pub fn widgets_follow_theme_replacement<H: Harness>(harness: &mut H) -> Outcome 
             cx,
             ButtonOptions::new("go", "Go", |_| {}).variant(ButtonVariant::Primary),
         );
+
         let rule = divider(cx, Orientation::Horizontal);
 
         stack(cx, StackOptions::column(), vec![primary, rule])
@@ -580,16 +611,19 @@ pub fn widgets_use_only_supported_utilities<H: Harness>(harness: &mut H) -> Outc
     let ((), warnings) = capture_warnings(|| {
         harness.mount(move |cx| {
             let tags = tagged(cx, count, checked);
+
             let ghost = button(
                 cx,
                 ButtonOptions::new("ghost", "Ghost", |_| {})
                     .variant(ButtonVariant::Ghost)
                     .disabled(disabled),
             );
+
             let locked = checkbox(
                 cx,
                 CheckboxOptions::new("locked", "Locked", checked).disabled(true),
             );
+
             let upright = divider(cx, Orientation::Vertical);
             let rows = item_list(cx, items);
 

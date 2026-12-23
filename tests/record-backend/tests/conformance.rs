@@ -3,7 +3,10 @@
 
 use rake_record_backend::{Host, Node, NodeKind, RecordBackend, View};
 use rake_theme::{Mode, Theme};
-use rake_view_conformance::{Accessible, Harness, KnownGap, Painted, ViewOf, conformance_suite, widget_suite};
+
+use rake_view_conformance::{
+    Accessible, Harness, KnownGap, Painted, ViewOf, conformance_suite, widget_suite,
+};
 
 use rake_view_core::portable::{
     Color, Cx, ElementKind, Key, KeyEvent, KeyEventKind, Modifiers, PointerButton, Setup, Signal,

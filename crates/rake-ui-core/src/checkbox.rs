@@ -46,7 +46,10 @@ impl CheckboxOptions {
 
     /// Reports each change the user makes, after `checked` is written.
     #[must_use]
-    pub fn on_change(mut self, handler: impl FnMut(bool, &mut rake::portable::Cx) + 'static) -> Self {
+    pub fn on_change(
+        mut self,
+        handler: impl FnMut(bool, &mut rake::portable::Cx) + 'static,
+    ) -> Self {
         self.on_change = Some(Change::new(handler));
 
         self
@@ -123,6 +126,7 @@ fn indicator<B: Backend>(
                 (false, true) => format!("{} {}", tokens::CHECK_ON, tokens::ACTIVATABLE),
                 (false, false) => format!("{} {}", tokens::CHECK_OFF, tokens::ACTIVATABLE),
             };
+
             let classes = format!("{} {paint}", tokens::CHECK_BOX);
             let state = if checked { "checked" } else { "not checked" };
 
@@ -165,11 +169,7 @@ fn label<B: Backend>(
     let classes = if disabled {
         format!("{} text-ink-muted", tokens::CHECK_LABEL)
     } else {
-        format!(
-            "{} text-ink {}",
-            tokens::CHECK_LABEL,
-            tokens::ACTIVATABLE
-        )
+        format!("{} text-ink {}", tokens::CHECK_LABEL, tokens::ACTIVATABLE)
     };
 
     let spec = ButtonSpec {

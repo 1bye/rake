@@ -32,13 +32,7 @@ pub fn divider<B: Backend>(cx: &mut Setup<B>, orientation: Orientation) -> B::Vi
         ..ContainerSpec::default()
     };
 
-    B::container(
-        cx,
-        spec,
-        Vec::new(),
-        Default::default(),
-        Default::default(),
-    )
+    B::container(cx, spec, Vec::new(), Default::default(), Default::default())
 }
 
 /// [`divider`] as a tag: `<Divider orientation={Orientation::Vertical} />`.

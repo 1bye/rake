@@ -9,11 +9,17 @@ use std::rc::Rc;
 
 use rake::portable::{Cx, Memo, Signal};
 
+/// A shared activation handler.
+type SharedAction = Rc<RefCell<dyn FnMut(&mut Cx)>>;
+
+/// A shared handler for a changed value.
+type SharedChange<T> = Rc<RefCell<dyn FnMut(T, &mut Cx)>>;
+
 /// What a control does when it is activated.
 ///
 /// Clones share one handler, so widget options can be cloned per render.
 #[derive(Clone)]
-pub struct Action(Rc<RefCell<dyn FnMut(&mut Cx)>>);
+pub struct Action(SharedAction);
 
 impl Action {
     /// Wraps a handler.
@@ -30,7 +36,7 @@ impl fmt::Debug for Action {
 
 /// What a control reports when the user changes its value.
 #[derive(Clone)]
-pub struct Change<T>(Rc<RefCell<dyn FnMut(T, &mut Cx)>>);
+pub struct Change<T>(SharedChange<T>);
 
 impl<T> Change<T> {
     /// Wraps a handler for the new value.
@@ -173,7 +179,9 @@ mod tests {
         let checked = cx.signal(false);
         let reported = Rc::new(Cell::new(None));
         let seen = Rc::clone(&reported);
-        let on_change = Change::new(move |next, cx: &mut Cx| seen.set(Some((next, checked.get(cx)))));
+
+        let on_change =
+            Change::new(move |next, cx: &mut Cx| seen.set(Some((next, checked.get(cx)))));
 
         assert_eq!(
             toggle(checked, Flag::Fixed(false), Some(&on_change), &mut cx),

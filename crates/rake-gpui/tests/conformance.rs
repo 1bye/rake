@@ -19,7 +19,11 @@ use rake_gpui::portable::GpuiHooks;
 use rake_gpui::portable::theme::{self, ModePreference};
 use rake_gpui::portable_direct::{DirectRoot, GpuiAmbient, GpuiDirectBackend};
 use rake_reactive::{Cx, Runtime};
-use rake_view_conformance::{Accessible, Harness, KnownGap, Painted, ViewOf, conformance_suite, widget_suite};
+
+use rake_view_conformance::{
+    Accessible, Harness, KnownGap, Painted, ViewOf, conformance_suite, widget_suite,
+};
+
 use rake_view_core::portable::{Color, Key, Modifiers, Setup, UnsupportedOperation};
 
 /// Strings handed to the shaper, split by which window was drawing.
