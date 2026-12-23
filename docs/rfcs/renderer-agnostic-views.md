@@ -1072,7 +1072,8 @@ Open gaps:
   accessibility tree, so a fix needs a new way to observe it.
 - GPUI: dropping a `DirectRoot` does not dispose the owner it was given; its
   effects and tasks live until the caller disposes it.
-- zgx: a retained keyed row keeps the item value it was first built from.
+- zgx: a retained keyed row keeps the item value it was first built from
+  (fixed in step 9, see below).
 - GPUI: a focused portable button draws no focus ring, and GPUI does not move
   focus on Tab by itself; the app has to bind it.
 
@@ -1112,7 +1113,7 @@ Leaks found and fixed:
 | The portable example's text named GPUI and zgx. | Neutral wording. |
 | What `button` must do for focus and keyboard activation was written only in the conformance cases. | Documented on `Backend::button`. |
 
-Leaks remaining:
+Leaks remaining (both closed by step 9, see below):
 
 - `keyed` items have no `PartialEq`, so a backend that keeps rows cannot tell
   which changed. It either rebuilds every row when the list changes, losing
@@ -1173,3 +1174,31 @@ public APIs, as an experiment pinned to this repository. It is not ready to be
 promised as stable. Decide the `keyed` item shape first, since it is a
 signature change that every backend has to follow, and add the region retention
 helper before a second retained backend outside this repository copies it.
+
+## Step 9 status (t3/step9-cleanup)
+
+Decisions 5 and 6 above settle what step 9 deletes and how keyed lists treat
+item data.
+
+Deleted: `PortableView`, `PortableRoot`, the Backend v1 `GpuiBackend` with its
+runtime adapters and event helpers, and the `native_view!` codemod. The GPUI,
+zgx and portable emitters stay separate and share the context identifier, the
+`<native>` child rule, the `for`-row checks and the hook source locations.
+
+Keyed lists: `Backend::keyed` items implement `KeyedItem`
+(`Clone + PartialEq + 'static`), and `view!` reports a missing implementation
+on the loop. A row with an equal item keeps its owner and what was built for
+it. A changed item rebuilds or updates the row under the same owner:
+
+- GPUI keeps its reactive node entities and re-runs their effects.
+- zgx mounts a new row node and disposes the replaced one; owners of the row,
+  and of the components, lists and branches inside it, carry over.
+- The record backend builds the row again under its retained owner.
+
+This closes the two keyed leaks phase 9 listed. `Setup::region` (hidden) is the
+retention helper a retained or eager backend uses. The zgx item-data gap is
+gone from its conformance list, and `changed_rows_update_and_keep_their_state`
+covers component props, conditionals and nested lists on every backend.
+
+The concrete `view!(zgx => …)` lowering is unchanged: it calls `compose::keyed`
+directly, needs no `PartialEq`, and a retained row keeps its first item value.

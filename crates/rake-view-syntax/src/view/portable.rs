@@ -770,14 +770,15 @@ impl<'a> Lower<'a> {
         let param = self.param;
         let cx = self.cx;
         let rake = self.rake;
-
         Ok(Expanded::single(quote! {
             <#param as #rake::portable::Backend>::keyed(
                 &mut *#cx,
                 #location,
                 move |#cx| {
                     let _ = &#cx;
-                    #iterator
+                    // Checked here, so an item type that cannot be keyed is
+                    // reported on the loop rather than on the whole view.
+                    #rake::portable::keyed_items(#iterator)
                 },
                 move |__rake_item| {
                     let #pattern = ::core::clone::Clone::clone(__rake_item);

@@ -279,9 +279,12 @@ GpuiNodeExt`; `Ambient = GpuiAmbient`.
   notifications — the same protocol `attach_events` uses today minus
   `PortableRoot`.
 - `keyed` → `Entity<KeyedRowsNode<T, K>>`. State: `entries:
-  HashMap<K, (Owner, Cx)>`, `order: Vec<K>`, `items: Vec<T>`. A neutral effect
-  re-evaluates `items`, diffs keys, disposes removed row owners (purging their
-  registry entries), creates child owners for new keys, and notifies. `Render`
+  HashMap<K, KeyedRow<T>>` (owner, context, item, change count) and `order:
+  Vec<K>`. A neutral effect re-evaluates `items`, diffs keys, disposes removed
+  row owners (purging their registry entries), creates child owners for new
+  keys, counts changed items, and notifies. Each row provides a revision
+  signal that advances with its item; node effects inside the row read it, so
+  they rerun against refreshed closures. `Render`
   rebuilds row elements per draw: for each key it resets nothing (location-keyed
   registry needs no ordinals) and calls `row(item, &mut Setup::new(row_cx))`,
   collecting `AnyElement`s into `.children(...)`. Row markup is rebuilt per

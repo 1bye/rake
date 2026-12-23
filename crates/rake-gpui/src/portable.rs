@@ -16,10 +16,11 @@ use rake_reactive::WeakRuntime;
 pub use rake_view_core::portable::{
     Align, Backend, BackendHooks, ButtonSpec, Capabilities, Capability, Children, ClickEvent,
     Color, ContainerSpec, Cursor, Cx, Direction, Display, Edges, ElementKind, EventHandlers,
-    FlexWrap, InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, Length,
-    LocalBoxFuture, Memo, Modifiers, Overflow, Owner, OwnerId, Point, PointerButton, Resource,
-    ResourceStatus, Runtime, Setup, Signal, SourceLocation, Style, StyleItem, StyleProperty,
-    TaskCancellation, TextAlign, UnsupportedOperation, UtilityUse, Visibility, warn_unsupported,
+    FlexWrap, InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, KeyedItem,
+    Length, LocalBoxFuture, Memo, Modifiers, Overflow, Owner, OwnerId, Point, PointerButton,
+    Resource, ResourceStatus, Runtime, Setup, Signal, SourceLocation, Style, StyleItem,
+    StyleProperty, TaskCancellation, TextAlign, UnsupportedOperation, UtilityUse, Visibility,
+    keyed_items, warn_unsupported,
 };
 
 pub mod gpui;

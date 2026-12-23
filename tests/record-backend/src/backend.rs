@@ -1,13 +1,13 @@
 //! The [`Backend`] implementation.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::Hash;
 use std::rc::{Rc, Weak};
 
 use rake_view_core::portable::{
     Backend, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Cx, ElementKind,
-    EventHandlers, Owner, Setup, SourceLocation, Style,
+    EventHandlers, KeyedItem, Owner, Setup, SourceLocation, Style,
 };
 
 use crate::host::Window;
@@ -34,29 +34,6 @@ impl<K> Default for Branch<K> {
     fn default() -> Self {
         Self(None)
     }
-}
-
-/// The owner and state a reactive region keeps while the markup around it is
-/// rebuilt, identified by `(owner, location, occurrence)`.
-fn retained<T: Default + 'static>(
-    cx: &mut Setup<RecordBackend>,
-    location: &SourceLocation,
-) -> (Cx, Rc<RefCell<T>>) {
-    let occurrence = cx.occurrence(location);
-
-    let mut scope = cx
-        .cx()
-        .scope_child(("record-region", location.clone(), occurrence));
-
-    let state = scope.owner_context::<Rc<RefCell<T>>>().unwrap_or_else(|| {
-        let state = Rc::<RefCell<T>>::default();
-
-        scope.provide(Rc::clone(&state));
-
-        state
-    });
-
-    (scope, state)
 }
 
 /// Builds a row or branch under its own retained owner.
@@ -265,10 +242,10 @@ impl Backend for RecordBackend {
         mut row: impl FnMut(T, &mut Setup<Self>) -> Self::View + 'static,
     ) -> Self::View
     where
-        T: Clone + 'static,
+        T: KeyedItem,
         K: Eq + Hash + Clone + 'static,
     {
-        let (scope, rows) = retained::<Rows<K>>(cx, &location);
+        let (scope, rows) = cx.region::<Rows<K>>(&location);
         let mut watcher = scope.child();
         let window = Rc::clone(cx.ambient());
 
@@ -279,40 +256,50 @@ impl Backend for RecordBackend {
         });
 
         let region = Rc::downgrade(&node);
+        // Rows built by this call's `row`. Rebuilding the markup around the
+        // list calls `keyed` again with new closures, which builds every row
+        // anew under its retained owner.
+        let mut built = HashMap::<K, (T, View)>::new();
 
         watcher.effect(move |cx| {
             let values = items(cx);
 
-            // Without `PartialEq` on the items there is no telling which rows
-            // changed, so every row is built again under its retained owner.
             cx.untracked(|| {
-                let mut seen = HashSet::with_capacity(values.len());
+                let mut next = HashMap::with_capacity(values.len());
                 let mut children = Vec::with_capacity(values.len());
 
                 for value in values {
                     let key = key(&value);
 
                     assert!(
-                        seen.insert(key.clone()),
+                        !next.contains_key(&key),
                         "duplicate key in a record keyed list at {}",
                         location.display()
                     );
 
-                    let owner = *rows
-                        .borrow_mut()
-                        .0
-                        .entry(key)
-                        .or_insert_with(|| scope.child().owner());
+                    let view = match built.remove(&key) {
+                        Some((item, view)) if item == value => view,
+                        _ => {
+                            let owner = *rows
+                                .borrow_mut()
+                                .0
+                                .entry(key.clone())
+                                .or_insert_with(|| scope.child().owner());
 
-                    children.push(build_under(&scope, owner, &window, |setup| {
-                        row(value, setup)
-                    }));
+                            build_under(&scope, owner, &window, |setup| row(value.clone(), setup))
+                        }
+                    };
+
+                    children.push(Rc::clone(&view));
+                    next.insert(key, (value, view));
                 }
+
+                built = next;
 
                 let removed = rows
                     .borrow_mut()
                     .0
-                    .extract_if(|key, _| !seen.contains(key))
+                    .extract_if(|key, _| !built.contains_key(key))
                     .map(|(_, owner)| owner)
                     .collect::<Vec<_>>();
 
@@ -336,7 +323,7 @@ impl Backend for RecordBackend {
     where
         K: PartialEq + Clone + 'static,
     {
-        let (scope, current) = retained::<Branch<K>>(cx, &location);
+        let (scope, current) = cx.region::<Branch<K>>(&location);
         let mut watcher = scope.child();
         let window = Rc::clone(cx.ambient());
 

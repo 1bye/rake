@@ -44,11 +44,11 @@ use gpui::{
     SharedString, Stateful, ViewElement, Window, div, prelude::*,
 };
 
-use rake_reactive::{Cx, Owner, OwnerId, Runtime};
+use rake_reactive::{Cx, Owner, OwnerId, Runtime, Signal};
 
 use rake_view_core::portable::{
     Backend, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Direction,
-    ElementKind, EventHandlers, KeyEventKind, Setup, SourceLocation, warn_unsupported,
+    ElementKind, EventHandlers, KeyEventKind, KeyedItem, Setup, SourceLocation, warn_unsupported,
 };
 
 use super::portable::{DirtySink, DirtyThunk, apply_style, portable_click, portable_key};
@@ -517,6 +517,21 @@ fn schedule_notify<V: 'static>(ambient: &GpuiAmbient, entity: Entity<V>) {
     }));
 }
 
+/// Advances when the item of the enclosing keyed row does.
+///
+/// Node closures capture row items by value, so an effect cannot see them
+/// change. Effects inside a row read this to run again, and to track what
+/// their refreshed closure reads.
+#[derive(Clone, Copy)]
+struct RowRevision(Signal<u64>);
+
+/// Reads the revision of the enclosing row, zero outside a keyed list.
+/// Inside an effect this subscribes it.
+fn row_revision(cx: &Cx) -> u64 {
+    cx.context::<RowRevision>()
+        .map_or(0, |RowRevision(revision)| revision.get(cx))
+}
+
 fn register_bound_text_effect(slot: &Rc<BoundTextSlot>, ncx: &Cx, ambient: &GpuiAmbient) {
     // The registry owns the slot; the effect only follows it.
     let slot = Rc::downgrade(slot);
@@ -532,6 +547,8 @@ fn register_bound_text_effect(slot: &Rc<BoundTextSlot>, ncx: &Cx, ambient: &Gpui
 
         #[cfg(test)]
         slot.effect_runs.set(slot.effect_runs.get() + 1);
+
+        row_revision(ncx);
 
         // Recompute to (re)track reactive dependencies.
         let text = {
@@ -566,13 +583,25 @@ fn keyed_state<T, K>() -> KeyedState<T, K> {
         entries: HashMap::new(),
         order: Vec::new(),
         evaluated: false,
+        revision: 0,
     }
 }
 
 struct KeyedState<T, K> {
-    entries: HashMap<K, (Owner, Cx, T)>,
+    entries: HashMap<K, KeyedRow<T>>,
     order: Vec<K>,
     evaluated: bool,
+    /// The enclosing row's revision `order` was evaluated at.
+    revision: u64,
+}
+
+struct KeyedRow<T> {
+    owner: Owner,
+    cx: Cx,
+    item: T,
+    /// How often `item` changed.
+    changes: u64,
+    revision: Signal<u64>,
 }
 
 struct KeyedShared<T, K> {
@@ -592,7 +621,7 @@ struct KeyedRowsNode<T, K> {
 
 impl<T, K> Render for KeyedRowsNode<T, K>
 where
-    T: Clone + 'static,
+    T: KeyedItem,
     K: Eq + Hash + Clone + 'static,
 {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
@@ -608,7 +637,15 @@ where
             return gpui::Empty.into_any_element();
         };
 
-        if !keyed.state.borrow().evaluated {
+        // Set by the enclosing row, which draws before this list does.
+        let revision = row_revision(&self.ncx);
+        let stale = {
+            let state = keyed.state.borrow();
+
+            !state.evaluated || state.revision != revision
+        };
+
+        if stale {
             let mut ncx = self.ncx.clone();
 
             keyed_evaluate(&keyed, &mut ncx);
@@ -618,13 +655,16 @@ where
         let mut element = div().flex().flex_col();
 
         for key in &state.order {
-            let Some((_, row_cx, item)) = state
-                .entries
-                .get(key)
-                .map(|(owner, row_cx, item)| (*owner, row_cx.clone(), item.clone()))
-            else {
+            let Some(entry) = state.entries.get(key) else {
                 continue;
             };
+
+            // Both terms only grow, so their sum does when either does.
+            entry
+                .revision
+                .set_if_changed(&entry.cx, revision + entry.changes);
+
+            let (row_cx, item) = (entry.cx.clone(), entry.item.clone());
 
             let mut setup = Setup::<GpuiDirectBackend>::new(row_cx, ambient.clone());
 
@@ -651,7 +691,7 @@ struct LazyKeyedRows<T, K> {
 
 impl<T, K> RenderOnce for LazyKeyedRows<T, K>
 where
-    T: Clone + 'static,
+    T: KeyedItem,
     K: Eq + Hash + Clone + 'static,
 {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
@@ -678,7 +718,7 @@ where
 
 fn keyed_materialized<T, K>(keyed: &Rc<KeyedShared<T, K>>, ncx: Cx) -> AnyElement
 where
-    T: Clone + 'static,
+    T: KeyedItem,
     K: Eq + Hash + Clone + 'static,
 {
     ViewElement::new(LazyKeyedRows {
@@ -690,9 +730,12 @@ where
 
 fn keyed_evaluate<T, K>(keyed: &KeyedShared<T, K>, ncx: &mut Cx)
 where
-    T: Clone + 'static,
+    T: KeyedItem,
     K: Eq + Hash + Clone + 'static,
 {
+    // Read before `items`, so the effect subscribes to the enclosing row.
+    let revision = row_revision(ncx);
+
     let values = {
         let mut items = keyed.items.borrow_mut();
 
@@ -718,13 +761,28 @@ where
         let mut state = keyed.state.borrow_mut();
 
         match state.entries.get_mut(&item_key) {
-            Some((_, _, stored)) => *stored = value,
+            Some(row) => {
+                if row.item != value {
+                    row.item = value;
+                    row.changes += 1;
+                }
+            }
             None => {
-                let row_cx = ncx.child();
+                let mut row_cx = ncx.child();
+                let row_signal = row_cx.signal(revision);
 
-                state
-                    .entries
-                    .insert(item_key, (row_cx.owner(), row_cx, value));
+                row_cx.provide(RowRevision(row_signal));
+
+                state.entries.insert(
+                    item_key,
+                    KeyedRow {
+                        owner: row_cx.owner(),
+                        cx: row_cx,
+                        item: value,
+                        changes: 0,
+                        revision: row_signal,
+                    },
+                );
             }
         }
     }
@@ -741,7 +799,7 @@ where
     };
 
     for item_key in removed {
-        let (owner, row_cx, _) = keyed
+        let row = keyed
             .state
             .borrow_mut()
             .entries
@@ -751,10 +809,10 @@ where
         #[cfg(test)]
         bump(|stats| stats.keyed_rows_disposed += 1);
 
-        owner.dispose(&row_cx);
+        row.owner.dispose(&row.cx);
 
         if let Some(ambient) = keyed.ambient.upgrade() {
-            purge_owner(&ambient, owner.id());
+            purge_owner(&ambient, row.owner.id());
         }
     }
 
@@ -763,6 +821,7 @@ where
 
         state.order = order;
         state.evaluated = true;
+        state.revision = revision;
     }
 
     if let Some(entity) = keyed.entity.borrow().clone()
@@ -774,7 +833,7 @@ where
 
 fn register_keyed_effect<T, K>(keyed: &Rc<KeyedShared<T, K>>, ncx: &Cx)
 where
-    T: Clone + 'static,
+    T: KeyedItem,
     K: Eq + Hash + Clone + 'static,
 {
     let keyed = Rc::downgrade(keyed);
@@ -793,6 +852,8 @@ struct ConditionalShared<K> {
     branch: Rc<RefCell<BranchCompute<K>>>,
     current: RefCell<Option<(K, Owner, Cx)>>,
     evaluated: Cell<bool>,
+    /// The enclosing row's revision `current` was selected at.
+    revision: Cell<u64>,
     ambient: WeakAmbient,
 }
 
@@ -819,7 +880,8 @@ where
             return gpui::Empty.into_any_element();
         };
 
-        if !conditional.evaluated.get() {
+        // Set by the enclosing row, which draws before this branch does.
+        if !conditional.evaluated.get() || conditional.revision.get() != row_revision(&self.ncx) {
             let mut ncx = self.ncx.clone();
 
             conditional_evaluate(&conditional, &mut ncx);
@@ -885,6 +947,9 @@ fn conditional_evaluate<K>(conditional: &ConditionalShared<K>, ncx: &mut Cx) -> 
 where
     K: PartialEq + Clone + 'static,
 {
+    // Read before `select`, so the effect subscribes to the enclosing row.
+    conditional.revision.set(row_revision(ncx));
+
     let selected = {
         let mut select = conditional.select.borrow_mut();
 
@@ -1224,7 +1289,7 @@ impl Backend for GpuiDirectBackend {
         row: impl FnMut(T, &mut Setup<Self>) -> Self::View + 'static,
     ) -> Self::View
     where
-        T: Clone + 'static,
+        T: KeyedItem,
         K: Eq + Hash + Clone + 'static,
     {
         let ncx = cx.cx().clone();
@@ -1299,6 +1364,7 @@ impl Backend for GpuiDirectBackend {
             branch: Rc::new(RefCell::new(branch)),
             current: RefCell::new(None),
             evaluated: Cell::new(false),
+            revision: Cell::new(0),
             ambient: ambient.downgrade(),
         });
 

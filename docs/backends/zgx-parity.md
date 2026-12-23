@@ -87,10 +87,11 @@ fold" marks what would have to close if that is revisited.
   style. `Capability::Scroll` is not advertised.
 - **Non-uniform border widths with mixed units** and percent font sizes,
   gaps, radii warn once (zgx setters are px-only outside the mapped cases).
-- **Retained-row prop freshness**: like `expand_zgx`, a retained keyed row
-  keeps the item value it was built with; updated item data must flow through
-  signals inside the row. GPUI direct re-reads stored values per render — a
-  mount-once vs re-render asymmetry already accepted by the RFC.
+- **Retained-row prop freshness**: `ZgxBackend` rebuilds a row whose item
+  changed under the same key, keeping the row owner and the state of its
+  components. zgx-native state of the replaced node (scroll, pointer capture)
+  starts over. The concrete `expand_zgx` lowering still keeps the item value a
+  row was first built with; there, updated data flows through signals.
 - **Key-event `text`**: mapped from `Key::Character` only; zgx delivers
   committed text as separate `InputEvent::Text`/`ImeCommit` events which the
   portable vocabulary does not surface.

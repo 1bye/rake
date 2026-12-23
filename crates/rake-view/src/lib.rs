@@ -12,8 +12,10 @@ pub mod portable {
         Signal, TaskCancellation, WeakRuntime,
     };
 
+    use std::cell::RefCell;
     use std::collections::{HashMap, HashSet};
     use std::hash::Hash;
+    use std::rc::Rc;
     use std::sync::{Mutex, OnceLock};
 
     use rake_view_values as values;
@@ -142,6 +144,35 @@ pub mod portable {
             let mut setup = Self::without_pass(scoped, ambient);
 
             build(&mut setup)
+        }
+
+        /// The context and state a backend's reactive region keeps while the
+        /// markup around it is rebuilt, identified by `(owner, location,
+        /// occurrence)`.
+        ///
+        /// Backends that construct eagerly call their constructors again when
+        /// a keyed row or branch is rebuilt. Owners and caches kept here
+        /// survive that; the region is disposed with a pass that skips it.
+        #[doc(hidden)]
+        pub fn region<T>(&mut self, location: &SourceLocation) -> (Cx, Rc<RefCell<T>>)
+        where
+            T: Default + 'static,
+        {
+            let occurrence = self.occurrence(location);
+
+            let mut scope = self
+                .cx
+                .scope_child(("rake-region", location.clone(), occurrence));
+
+            let state = scope.owner_context::<Rc<RefCell<T>>>().unwrap_or_else(|| {
+                let state = Rc::<RefCell<T>>::default();
+
+                scope.provide(Rc::clone(&state));
+
+                state
+            });
+
+            (scope, state)
         }
 
         /// Creates a child setup scope whose owner is a child of this owner.
@@ -1614,6 +1645,27 @@ pub mod portable {
         }
     }
 
+    /// What [`Backend::keyed`] needs from an item: `Clone + PartialEq + 'static`.
+    ///
+    /// Every such type implements it. A backend compares items to tell whether
+    /// a retained key's row is out of date.
+    #[diagnostic::on_unimplemented(
+        message = "keyed list items must implement `Clone` and `PartialEq`, but `{Self}` does not",
+        label = "not a keyed list item",
+        note = "a row with an unchanged key and an equal item is retained untouched; add `#[derive(Clone, PartialEq)]` to the item type"
+    )]
+    pub trait KeyedItem: Clone + PartialEq + 'static {}
+
+    #[diagnostic::do_not_recommend]
+    impl<T: Clone + PartialEq + 'static> KeyedItem for T {}
+
+    /// Returns `items`. `view!` passes each keyed loop's iterator through it
+    /// so the [`KeyedItem`] bound is checked where the loop was written.
+    #[doc(hidden)]
+    pub fn keyed_items<T: KeyedItem>(items: Vec<T>) -> Vec<T> {
+        items
+    }
+
     /// A renderer backend for the portable vocabulary.
     ///
     /// Backend dispatch is deliberately static: portable components instantiate
@@ -1718,7 +1770,14 @@ pub mod portable {
         ///
         /// Identity is `(parent path, key, row component type)`, never loop
         /// position. A retained key keeps its row owner, cleanups, tasks, and
-        /// local subscriptions. Removing a key disposes that owner exactly once;
+        /// local subscriptions.
+        ///
+        /// A retained key whose item compares equal to the one it was built
+        /// from is left untouched. A retained key with a different item is
+        /// rebuilt or updated under the same row owner, so no row shows stale
+        /// item data and state held by the row's components survives.
+        ///
+        /// Removing a key disposes that owner exactly once;
         /// reinserting the key constructs a fresh owner. Duplicate keys are
         /// authoring errors and may be diagnosed by either the lowering or backend.
         ///
@@ -1732,7 +1791,7 @@ pub mod portable {
             row: impl FnMut(T, &mut Setup<Self>) -> Self::View + 'static,
         ) -> Self::View
         where
-            T: Clone + 'static,
+            T: KeyedItem,
             K: Eq + Hash + Clone + 'static;
 
         /// Builds a conditional or match region selected by a reactive key.
@@ -1951,8 +2010,8 @@ pub use rake_macros::{component, view};
 pub use portable::{
     Align, Backend, ButtonSpec, Capabilities, Capability, Children, ClickEvent, Color,
     ContainerSpec, Cursor, Direction, Display, Edges, ElementKind, EventHandlers, FlexWrap,
-    InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, Length, Modifiers,
-    Overflow, Point, PointerButton, Setup, SourceLocation, Style, StyleItem, StyleProperty,
-    TextAlign, ThemeColor, ThemeRadius, ThemeText, UnsupportedOperation, UtilityUse, Visibility,
-    warn_unsupported,
+    InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, KeyedItem, Length,
+    Modifiers, Overflow, Point, PointerButton, Setup, SourceLocation, Style, StyleItem,
+    StyleProperty, TextAlign, ThemeColor, ThemeRadius, ThemeText, UnsupportedOperation, UtilityUse,
+    Visibility, warn_unsupported,
 };

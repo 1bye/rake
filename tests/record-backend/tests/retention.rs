@@ -4,7 +4,7 @@
 use rake_record_backend::{Host, RecordBackend};
 use rake_view_core::portable::{Modifiers, PointerButton, Setup, Signal};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Item {
     key: u32,
     title: &'static str,

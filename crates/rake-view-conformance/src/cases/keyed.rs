@@ -188,7 +188,7 @@ pub fn buttons_in_keyed_rows_act_on_their_own_row<H: Harness>(h: &mut H) -> Outc
     Ok(())
 }
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Item {
     key: u32,
     title: &'static str,
@@ -228,6 +228,153 @@ pub fn retained_rows_receive_new_item_data<H: Harness>(h: &mut H) -> Outcome {
     ensure!(
         h.has_text("published"),
         "a retained row still shows its first item value"
+    );
+
+    Ok(())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+struct Task {
+    key: u32,
+    title: &'static str,
+    done: bool,
+    tags: u32,
+}
+
+impl Task {
+    fn new(key: u32, title: &'static str) -> Self {
+        Self {
+            key,
+            title,
+            done: false,
+            tags: 1,
+        }
+    }
+}
+
+/// State of its own, beside a tracked and an untracked prop taken from the row.
+#[rake::component]
+fn Counter<B: Backend>(
+    number: u32,
+    #[prop(track)] title: &'static str,
+    log: Log,
+    cx: &mut Setup<B>,
+) -> B::View {
+    let clicks = cx.signal(0_u32);
+
+    log.push(format!("setup {number}"));
+
+    rake::view! { cx =>
+        <div class="flex flex-row">
+            <button
+                id="bump"
+                aria-label="Bump"
+                class="bg-accent w-20 h-6"
+                on:click={
+                    move |_event: ClickEvent, cx: &mut Cx| {
+                        clicks.update(cx, |clicks| *clicks += 1);
+                    }
+                }
+            >
+                "Bump"
+            </button>
+            <p>{format!("{}: {}", title.get(cx), clicks.get(cx))}</p>
+        </div>
+    }
+}
+
+fn tasks<B: Backend>(items: Signal<Vec<Task>>, log: Log, cx: &mut Setup<B>) -> B::View {
+    rake::view! { portable cx =>
+        <ul class="flex flex-col">
+            for task in items.get(cx) {
+                <li id={task.key} class="flex flex-col">
+                    <Counter number={task.key} title={task.title} log={log.clone()} />
+                    if task.done {
+                        <p>{format!("done {}", task.key)}</p>
+                    } else {
+                        <p>{format!("open {}", task.key)}</p>
+                    }
+                    <ul class="flex flex-col">
+                        for tag in (0..task.tags)
+                            .map(|tag| task.key * 10 + tag)
+                            .collect::<Vec<_>>() {
+                            <li id={tag}>
+                                <span>{format!("tag {tag} of {}", task.title)}</span>
+                            </li>
+                        }
+                    </ul>
+                </li>
+            }
+        </ul>
+    }
+}
+
+/// A changed item reaches everything its row shows: component props,
+/// conditionals and nested lists. State held in the row survives.
+pub fn changed_rows_update_and_keep_their_state<H: Harness>(h: &mut H) -> Outcome {
+    let cx = h.cx();
+    let items = cx
+        .clone()
+        .signal(vec![Task::new(1, "draft"), Task::new(2, "other")]);
+    let log = Log::default();
+    let mounted = log.clone();
+
+    h.mount(move |setup| tasks::<H::Backend>(items, mounted.clone(), setup));
+    h.click_marked(ThemeColor::Accent, 0)?;
+
+    for expected in ["draft: 1", "open 1", "tag 10 of draft", "other: 0"] {
+        ensure!(
+            h.has_text(expected),
+            "missing {expected:?} before the change"
+        );
+    }
+
+    log.take();
+
+    // Twice, so what the first change rebuilt is what the second one updates.
+    for (title, done, tags) in [("review", true, 2), ("published", false, 1)] {
+        items.set(
+            &cx,
+            vec![
+                Task {
+                    key: 1,
+                    title,
+                    done,
+                    tags,
+                },
+                Task::new(2, "other"),
+            ],
+        );
+        h.settle();
+
+        let status = if done { "done 1" } else { "open 1" };
+
+        for expected in [
+            format!("{title}: 1"),
+            status.to_owned(),
+            format!("tag 10 of {title}"),
+            "other: 0".to_owned(),
+        ] {
+            ensure!(h.has_text(&expected), "missing {expected:?} after a change");
+        }
+
+        ensure_eq!(
+            h.has_text(&format!("tag 11 of {title}")),
+            tags > 1,
+            "the nested list follows the item"
+        );
+        ensure!(!h.has_text("draft: 1"), "stale row content is still shown");
+    }
+
+    ensure!(
+        log.take().is_empty(),
+        "changing an item must not set its row up again"
+    );
+
+    h.click_marked(ThemeColor::Accent, 0)?;
+    ensure!(
+        h.has_text("published: 2"),
+        "the changed row lost its handler or state"
     );
 
     Ok(())

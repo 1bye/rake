@@ -1,0 +1,45 @@
+error[E0277]: keyed list items must implement `Clone` and `PartialEq`, but `Item` does not
+  --> tests/ui/view/keyed_item_not_partial_eq.rs:11:25
+   |
+11 |             for item in items.get(cx) {
+   |                         ^^^^^^^^^^^^^ not a keyed list item
+   |
+help: the trait `KeyedItem` is not implemented for `Item`
+  --> tests/ui/view/keyed_item_not_partial_eq.rs:4:1
+   |
+ 4 | struct Item {
+   | ^^^^^^^^^^^
+   = note: a row with an unchanged key and an equal item is retained untouched; add `#[derive(Clone, PartialEq)]` to the item type
+note: required by a bound in `rake::portable::keyed_items`
+  --> $WORKSPACE/crates/rake-view/src/lib.rs
+   |
+   |     pub fn keyed_items<T: KeyedItem>(items: Vec<T>) -> Vec<T> {
+   |                           ^^^^^^^^^ required by this bound in `keyed_items`
+
+error[E0277]: keyed list items must implement `Clone` and `PartialEq`, but `Item` does not
+  --> tests/ui/view/keyed_item_not_partial_eq.rs:9:5
+   |
+ 9 | /     rake::view! { portable cx =>
+10 | |         <ul>
+11 | |             for item in items.get(cx) {
+12 | |                 <li id={item.key}>"row"</li>
+13 | |             }
+14 | |         </ul>
+15 | |     }
+   | |_____^ not a keyed list item
+   |
+help: the trait `KeyedItem` is not implemented for `Item`
+  --> tests/ui/view/keyed_item_not_partial_eq.rs:4:1
+   |
+ 4 | struct Item {
+   | ^^^^^^^^^^^
+   = note: a row with an unchanged key and an equal item is retained untouched; add `#[derive(Clone, PartialEq)]` to the item type
+note: required by a bound in `keyed`
+  --> $WORKSPACE/crates/rake-view/src/lib.rs
+   |
+   |         fn keyed<T, K>(
+   |            ----- required by a bound in this associated function
+...
+   |             T: KeyedItem,
+   |                ^^^^^^^^^ required by this bound in `Backend::keyed`
+   = note: this error originates in the macro `rake::view` (in Nightly builds, run with -Z macro-backtrace for more info)
