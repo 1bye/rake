@@ -157,9 +157,9 @@ pub fn Counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
                 <Badge text={badge_text} emphasized={badge_emphasized} />
             </article>
             if B::supports(Capability::Inspection) {
-                <p class="text-accent">"GPUI inspection capability is enabled"</p>
+                <p class="text-accent">"Inspection capability is enabled"</p>
             } else {
-                <p class="text-ink-muted">"zgx exposes no inspection capability yet"</p>
+                <p class="text-ink-muted">"Inspection capability is not available"</p>
             }
             <ActionBar>
                 <button

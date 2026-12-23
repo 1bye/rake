@@ -1073,3 +1073,74 @@ Open gaps:
 - zgx: a retained keyed row keeps the item value it was first built from.
 - GPUI: a focused portable button draws no focus ring, and GPUI does not move
   focus on Tab by itself; the app has to bind it.
+
+## Phase 9 status (t3/test-backend)
+
+Third-backend readiness check. `tests/record-backend` (unpublished) is a
+backend whose view is a plain in-memory tree, written against the public APIs of
+`rake-view-core`, `rake-reactive` and `rake-theme` only, as an out-of-tree
+author would write one. It lays the tree out with `taffy`, records what a window
+would paint, delivers pointer and key events and schedules on a pumped
+executor. CI runs it in the `portable` job.
+
+Results:
+
+- Conformance suite: 42 cases, 41 pass. One known gap,
+  `context_reaches_children_passed_as_markup`, which every backend has.
+- `examples/portable-counter` (the component, the leaf component and the view
+  helper) mounts and responds unchanged. Its only skipped utility is
+  `overflow-y-scroll`.
+- The GPUI and zgx gaps in keyed layout, secondary click and inspection records
+  did not recur, so they are limits of those backends, not of the contract. The
+  zgx item-data gap is different; see below.
+
+Leaks found and fixed:
+
+| Leak | Fix |
+| --- | --- |
+| A crate depending on both `rake-core` and `rake-view-core` could not expand portable `view!` or `#[component]`: `rake-core` shadowed the portable facade. | The portable facade lookup prefers `rake-view-core`. |
+| A runtime owns its `BackendHooks`, and hooks had only a strong `Runtime` to flush with, so every backend built a reference cycle. | `Runtime::downgrade` and `WeakRuntime`. |
+| Building inside an effect, as a retained backend must, subscribed the effect to every value read while building. | `Cx::untracked`, documented on `Backend`. |
+| `on_cleanup` on a child owner inside an effect attached to the effect, so component cleanups ran at the wrong time. | Effect cleanup scopes now match their owner. |
+| An effect created inside an effect of the same owner handed its cleanups to the outer one. | It registers on its owner directly. |
+| `Cx::scope_child` returned a dead owner after that scope was disposed directly. | A fresh owner is created. |
+| Each backend copied the name of a skipped style item. | `StyleItem::name`. |
+| The default flow direction of an element was private to GPUI and copied by zgx. | `ContainerSpec::base_direction`. |
+| `portable::mount` returns no owner, so nothing but dropping the runtime unmounts. | `mount_owned`. |
+| The portable example's text named GPUI and zgx. | Neutral wording. |
+| What `button` must do for focus and keyboard activation was written only in the conformance cases. | Documented on `Backend::button`. |
+
+Leaks remaining:
+
+- `keyed` items have no `PartialEq`, so a backend that keeps rows cannot tell
+  which changed. It either rebuilds every row when the list changes, losing
+  focus and native state (the record backend does this), or keeps stale item
+  data (zgx). Passing `row` a per-item signal, or bounding `T: PartialEq`, fixes
+  it and changes the trait.
+- Keeping a region's owner and state across rebuilds has no helper. The record
+  backend builds it from `scope_child`, `provide` and `owner_context`;
+  rake-gpui has a private node registry. Owner-disposing guards are likewise
+  written again in each retained backend.
+- `{children}` markup is built under the caller's owner.
+- `embed_native` receives no `cx`, so a native view cannot read signals or tie
+  its lifetime to an owner.
+- `Capability::Inspection` can be declared, but the trait has no way to return
+  what was inspected. Skipped items are read through backend-specific APIs.
+- `view!` selectors name `gpui`, `zgx` and `portable`, and the macros resolve a
+  fixed list of facade crates. A third backend crate cannot re-export the macros
+  under its own name; applications depend on `rake-view-core` directly.
+- The GPUI and zgx hooks still hold their runtime strongly. Moving them to
+  `WeakRuntime` changes who must keep a runtime alive, so it is left for its own
+  change.
+- The suite reads painted geometry, so even a test backend needs a layout
+  engine.
+
+Not exercised: text measurement and drawing, text input and pointer events
+(outside the vocabulary), a platform accessibility tree, a native widget system
+behind `embed_native`, `RouteMount`/`WindowHost`, and checkpoint/reload.
+
+Recommendation: the contract is ready for a third backend to be written on
+public APIs, as an experiment pinned to this repository. It is not ready to be
+promised as stable. Decide the `keyed` item shape first, since it is a
+signature change that every backend has to follow, and add the region retention
+helper before a second retained backend outside this repository copies it.

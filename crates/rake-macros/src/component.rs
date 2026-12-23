@@ -596,7 +596,7 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
         ));
     }
 
-    let rake = crate::facade()?;
+    let rake = crate::portable_facade()?;
     let name = function.sig.ident.clone();
     let vis = function.vis.clone();
     let attrs = function.attrs.clone();

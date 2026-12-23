@@ -467,10 +467,8 @@ fn color(color: rake_view_core::portable::Color) -> ::gpui::Hsla {
     .into()
 }
 
-fn unsupported(item: &StyleProperty, style_item: &rake_view_core::portable::StyleItem) {
-    let name = style_item.utility.clone().unwrap_or_else(|| item.name());
-
-    warn_unsupported("gpui", &name, &style_item.location);
+fn unsupported(item: &rake_view_core::portable::StyleItem) {
+    warn_unsupported("gpui", &item.name(), &item.location);
 }
 
 fn apply_edges(mut element: Div, edges: rake_view_core::portable::Edges, margin: bool) -> Div {
@@ -629,7 +627,7 @@ pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::T
             StyleProperty::Radius(length) => match length.logical_px(16.) {
                 Some(value) => element.rounded(::gpui::px(value)),
                 None => {
-                    unsupported(&item.property, item);
+                    unsupported(item);
 
                     element
                 }
@@ -643,7 +641,7 @@ pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::T
                 Length::Px(value) => element.text_size(::gpui::px(*value)),
                 Length::Rem(value) => element.text_size(::gpui::rems(*value)),
                 _ => {
-                    unsupported(&item.property, item);
+                    unsupported(item);
 
                     element
                 }
@@ -676,7 +674,7 @@ pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::T
             StyleProperty::SelectedTextColor(_)
             | StyleProperty::Shadow
             | StyleProperty::Unsupported(_) => {
-                unsupported(&item.property, item);
+                unsupported(item);
 
                 element
             }
@@ -831,16 +829,6 @@ fn attach_events(
     element.into_any_element()
 }
 
-pub(crate) fn base_direction(spec: &ContainerSpec) -> Direction {
-    spec.direction.unwrap_or(match spec.kind {
-        Some(ElementKind::Paragraph)
-        | Some(ElementKind::Span)
-        | Some(ElementKind::Strong)
-        | Some(ElementKind::Emphasis) => Direction::Row,
-        _ => Direction::Column,
-    })
-}
-
 fn render_node(
     node: &PortableView,
     ncx: &Cx,
@@ -860,7 +848,7 @@ fn render_node(
 
             let mut element = div().flex();
 
-            match base_direction(spec) {
+            match spec.base_direction() {
                 Direction::Row => element = element.flex_row(),
                 Direction::Column => element = element.flex_col(),
                 _ => {}
@@ -986,7 +974,7 @@ fn collect_unsupported(view: &PortableView, output: &mut Vec<UnsupportedOperatio
                 ) {
                     output.push(UnsupportedOperation {
                         backend: "gpui".into(),
-                        item: item.utility.clone().unwrap_or_else(|| item.property.name()),
+                        item: item.name(),
                         location: item.location.clone(),
                     });
                 }
@@ -1006,7 +994,7 @@ fn collect_unsupported(view: &PortableView, output: &mut Vec<UnsupportedOperatio
                 ) {
                     output.push(UnsupportedOperation {
                         backend: "gpui".into(),
-                        item: item.utility.clone().unwrap_or_else(|| item.property.name()),
+                        item: item.name(),
                         location: item.location.clone(),
                     });
                 }

@@ -45,9 +45,7 @@ use rake_view_core::portable::{
     ElementKind, EventHandlers, KeyEventKind, Setup, SourceLocation, warn_unsupported,
 };
 
-use super::portable::{
-    DirtySink, DirtyThunk, apply_style, base_direction, portable_click, portable_key,
-};
+use super::portable::{DirtySink, DirtyThunk, apply_style, portable_click, portable_key};
 
 /// Per-node extension payload built from `gpui:`-namespaced attributes.
 ///
@@ -949,7 +947,7 @@ pub(crate) fn add_events(
 pub(crate) fn base_container(cx: &mut Setup<GpuiDirectBackend>, spec: &ContainerSpec) -> Div {
     let mut element = div().flex();
 
-    match base_direction(spec) {
+    match spec.base_direction() {
         Direction::Row => element = element.flex_row(),
         Direction::Column => element = element.flex_col(),
         _ => {}

@@ -9,7 +9,7 @@
 pub mod portable {
     pub use rake_reactive::{
         BackendHooks, Cx, LocalBoxFuture, Memo, Owner, OwnerId, Resource, ResourceStatus, Runtime,
-        Signal, TaskCancellation,
+        Signal, TaskCancellation, WeakRuntime,
     };
 
     use std::collections::{HashMap, HashSet};
@@ -755,6 +755,14 @@ pub mod portable {
         pub utility: Option<String>,
     }
 
+    impl StyleItem {
+        /// The name diagnostics and inspection report: the authored utility,
+        /// or the property name for directly constructed styles.
+        pub fn name(&self) -> String {
+            self.utility.clone().unwrap_or_else(|| self.property.name())
+        }
+    }
+
     /// A sparse, ordered portable style.
     #[derive(Clone, Debug, Default, PartialEq)]
     pub struct Style {
@@ -1208,6 +1216,23 @@ pub mod portable {
         pub location: SourceLocation,
     }
 
+    impl ContainerSpec {
+        /// The layout direction before style utilities apply: the requested
+        /// one, else a row for paragraphs and inline kinds and a column for
+        /// everything else.
+        pub fn base_direction(&self) -> Direction {
+            self.direction.unwrap_or(match self.kind {
+                Some(
+                    ElementKind::Paragraph
+                    | ElementKind::Span
+                    | ElementKind::Strong
+                    | ElementKind::Emphasis,
+                ) => Direction::Row,
+                _ => Direction::Column,
+            })
+        }
+    }
+
     /// A neutral button description.
     #[derive(Clone, Debug, Default)]
     pub struct ButtonSpec {
@@ -1594,6 +1619,11 @@ pub mod portable {
     /// Backend dispatch is deliberately static: portable components instantiate
     /// these methods through a concrete type parameter and no retained shadow
     /// tree or object dispatch is required by the contract.
+    ///
+    /// A backend that builds `keyed` rows or `conditional` branches inside a
+    /// reactive effect must do it under a child owner and inside
+    /// [`Cx::untracked`]. `rake-view-conformance` checks the behaviour these
+    /// signatures cannot express.
     pub trait Backend: Sized + 'static {
         /// The backend's portable view handle.
         type View: 'static;
@@ -1673,6 +1703,10 @@ pub mod portable {
         ) -> Self::View;
 
         /// Builds a button; the handler receives normalized click data and the reactive context.
+        ///
+        /// A button takes focus when activated by pointer, and Enter or Space
+        /// on a focused button activate it. Key events bubble from it through
+        /// the enclosing containers' handlers.
         fn button(
             cx: &mut Setup<Self>,
             spec: ButtonSpec,
@@ -1738,6 +1772,26 @@ pub mod portable {
         runtime.flush();
 
         view
+    }
+
+    /// Like [`mount`], under a child owner of the runtime root.
+    ///
+    /// Dispose the returned owner to unmount: its effects, tasks, scoped
+    /// component instances and cleanups go with it, and the runtime stays
+    /// usable. After [`mount`], only dropping the runtime releases them.
+    pub fn mount_owned<B: Backend>(
+        runtime: &Runtime,
+        ambient: B::Ambient,
+        build: impl FnMut(&mut Setup<B>) -> B::View + 'static,
+    ) -> (B::View, Owner) {
+        let cx = runtime.root_cx().child();
+        let owner = cx.owner();
+        let mut setup = Setup::<B>::new(cx, ambient);
+        let view = B::root(&mut setup, build);
+
+        runtime.flush();
+
+        (view, owner)
     }
 
     #[cfg(test)]

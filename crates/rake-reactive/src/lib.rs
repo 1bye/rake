@@ -12,7 +12,7 @@ use std::future::Future;
 use std::hash::{Hash, Hasher};
 use std::marker::PhantomData;
 use std::pin::Pin;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// A local future submitted to a backend executor.
 pub type LocalBoxFuture = Pin<Box<dyn Future<Output = ()> + 'static>>;
@@ -159,7 +159,8 @@ struct RuntimeInner {
     next_observer: Cell<u64>,
     dirty: RefCell<BTreeSet<u64>>,
     tracking: RefCell<Vec<Vec<NodeKey>>>,
-    cleanups: RefCell<Vec<CleanupStack>>,
+    /// Cleanups registered by the running effects, with each effect's owner.
+    cleanups: RefCell<Vec<(OwnerKey, CleanupStack)>>,
     flushing: Cell<bool>,
     batch_depth: Cell<usize>,
     hooks: Rc<dyn BackendHooks>,
@@ -233,6 +234,23 @@ impl Default for Runtime {
     }
 }
 
+/// A non-owning handle to a [`Runtime`].
+///
+/// A runtime owns its [`BackendHooks`], so hooks that schedule a later flush
+/// must hold this instead of a `Runtime`: a strong handle would keep the
+/// runtime, and everything its owners retain, alive forever.
+#[derive(Clone)]
+pub struct WeakRuntime {
+    inner: Weak<RuntimeInner>,
+}
+
+impl WeakRuntime {
+    /// Returns the runtime while any strong handle to it is still alive.
+    pub fn upgrade(&self) -> Option<Runtime> {
+        self.inner.upgrade().map(|inner| Runtime { inner })
+    }
+}
+
 impl Runtime {
     /// Creates a runtime with no asynchronous or scheduling backend.
     /// Signal writes mark observers dirty; call [`Runtime::flush`] explicitly.
@@ -269,6 +287,13 @@ impl Runtime {
             .push(Some(OwnerSlot::new(0, None)));
 
         runtime
+    }
+
+    /// Returns a handle that does not keep the runtime alive.
+    pub fn downgrade(&self) -> WeakRuntime {
+        WeakRuntime {
+            inner: Rc::downgrade(&self.inner),
+        }
     }
 
     /// Returns the application-root owner.
@@ -1031,6 +1056,32 @@ impl Cx {
         }
     }
 
+    /// Runs `run` without tracking the signals and memos it reads.
+    ///
+    /// A retained backend builds rows and branches from inside an effect; the
+    /// reads made while building them are not dependencies of that effect.
+    pub fn untracked<R>(&self, run: impl FnOnce() -> R) -> R {
+        struct Restore<'a> {
+            inner: &'a RuntimeInner,
+            outer: Vec<Vec<NodeKey>>,
+        }
+
+        impl Drop for Restore<'_> {
+            fn drop(&mut self) {
+                *self.inner.tracking.borrow_mut() = std::mem::take(&mut self.outer);
+            }
+        }
+
+        let outer = std::mem::take(&mut *self.runtime.inner.tracking.borrow_mut());
+
+        let _restore = Restore {
+            inner: &self.runtime.inner,
+            outer,
+        };
+
+        run()
+    }
+
     /// Whether signal reads are currently being collected for a subscriber.
     pub fn is_tracking(&self) -> bool {
         !self.runtime.inner.tracking.borrow().is_empty()
@@ -1138,7 +1189,9 @@ impl Cx {
             })
             .flatten();
 
-        if let Some(child) = existing {
+        // A disposed scope stays in the table until the parent's next pass;
+        // asking for it again starts a fresh one.
+        if let Some(child) = existing.filter(|child| self.runtime.owner_alive(*child)) {
             return Cx {
                 runtime: self.runtime.clone(),
                 owner: Owner {
@@ -1247,7 +1300,7 @@ impl Cx {
                 .inner
                 .cleanups
                 .borrow_mut()
-                .push(Vec::new());
+                .push((effect_cx.owner.key, Vec::new()));
             let ((), dependencies) = effect_cx
                 .runtime
                 .collect(|cx| callback(cx), &mut effect_cx.clone());
@@ -1258,6 +1311,7 @@ impl Cx {
                 .cleanups
                 .borrow_mut()
                 .pop()
+                .map(|(_, registered)| registered)
                 .unwrap_or_default();
 
             *cleanups.borrow_mut() = registered;
@@ -1271,10 +1325,14 @@ impl Cx {
 
         // Disposal runs whatever cleanups the latest effect run registered,
         // exactly once; re-runs drain the same slot before re-executing.
-        self.on_cleanup(move || {
-            for cleanup in effect_cleanups.borrow_mut().drain(..).rev() {
-                cleanup();
-            }
+        // Registered on the owner directly: `on_cleanup` would hand it to an
+        // enclosing effect when this one is created inside another's run.
+        let _ = self.owner_slot_write(move |owner| {
+            owner.cleanups.push(Box::new(move || {
+                for cleanup in effect_cleanups.borrow_mut().drain(..).rev() {
+                    cleanup();
+                }
+            }));
         });
     }
 
@@ -1372,8 +1430,14 @@ impl Cx {
 
     /// Runs cleanup when this owner is disposed, or before the running effect's
     /// next execution when called inside that effect.
+    ///
+    /// "That effect" is one registered on this same owner: a context for
+    /// another owner, such as a child built inside an effect, keeps its
+    /// cleanups with its own owner.
     pub fn on_cleanup(&mut self, cleanup: impl FnOnce() + 'static) {
-        if let Some(effect) = self.runtime.inner.cleanups.borrow_mut().last_mut() {
+        if let Some((owner, effect)) = self.runtime.inner.cleanups.borrow_mut().last_mut()
+            && *owner == self.owner.key
+        {
             effect.push(Box::new(cleanup));
 
             return;
@@ -2091,6 +2155,129 @@ mod tests {
             "{nodes} {owners} {longest}"
         );
         assert!(runtime.inner.observers.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_disposed_scope_is_replaced_by_a_live_one() {
+        let runtime = Runtime::new();
+        let root = runtime.root_cx();
+        let first = root.scope_child("row");
+
+        first.owner().dispose(&root);
+
+        let second = root.scope_child("row");
+
+        assert!(second.owner().is_alive(&root));
+        assert!(root.scope_child("row").owner() == second.owner());
+    }
+
+    #[test]
+    fn a_weak_runtime_does_not_keep_the_runtime_alive() {
+        let runtime = Runtime::new();
+        let weak = runtime.downgrade();
+
+        assert!(weak.upgrade().is_some());
+
+        drop(runtime);
+
+        assert!(weak.upgrade().is_none());
+    }
+
+    #[test]
+    fn a_cleanup_registered_on_another_owner_waits_for_that_owner() {
+        let runtime = Runtime::new();
+        let root = runtime.root_cx();
+        let owner = root.child();
+        let source = root.clone().signal(0_u32);
+        let cleanups = Rc::new(Cell::new(0));
+        let mut effects = root.child();
+
+        effects.effect({
+            let owner = owner.clone();
+            let cleanups = Rc::clone(&cleanups);
+
+            move |cx| {
+                if source.get(cx) == 0 {
+                    let cleanups = Rc::clone(&cleanups);
+
+                    owner
+                        .clone()
+                        .on_cleanup(move || cleanups.set(cleanups.get() + 1));
+                }
+            }
+        });
+        runtime.flush();
+        source.set(&root, 1);
+        runtime.flush();
+
+        assert_eq!(cleanups.get(), 0, "the effect run does not own it");
+
+        owner.owner().dispose(&root);
+
+        assert_eq!(cleanups.get(), 1);
+    }
+
+    #[test]
+    fn an_effect_created_inside_an_effect_keeps_its_cleanups() {
+        let runtime = Runtime::new();
+        let root = runtime.root_cx();
+        let outer = root.clone().signal(0_u32);
+        let cleanups = Rc::new(Cell::new(0));
+        let mut owner = root.child();
+
+        owner.effect({
+            let cleanups = Rc::clone(&cleanups);
+
+            move |cx| {
+                if outer.get(cx) == 0 {
+                    let cleanups = Rc::clone(&cleanups);
+
+                    cx.effect(move |cx| {
+                        let cleanups = Rc::clone(&cleanups);
+
+                        cx.on_cleanup(move || cleanups.set(cleanups.get() + 1));
+                    });
+                }
+            }
+        });
+        runtime.flush();
+        outer.set(&root, 1);
+        runtime.flush();
+
+        assert_eq!(cleanups.get(), 0, "the outer effect does not own them");
+
+        owner.owner().dispose(&root);
+
+        assert_eq!(cleanups.get(), 1);
+    }
+
+    #[test]
+    fn untracked_reads_do_not_subscribe() {
+        let runtime = Runtime::new();
+        let mut root = runtime.root_cx();
+        let tracked = root.signal(0_u32);
+        let ignored = root.signal(0_u32);
+        let runs = Rc::new(Cell::new(0));
+
+        root.effect({
+            let runs = Rc::clone(&runs);
+
+            move |cx| {
+                tracked.get(cx);
+                let reader = cx.clone();
+
+                cx.untracked(|| ignored.get(&reader));
+                runs.set(runs.get() + 1);
+            }
+        });
+        runtime.flush();
+        ignored.set(&runtime.root_cx(), 1);
+        runtime.flush();
+        assert_eq!(runs.get(), 1);
+
+        tracked.set(&runtime.root_cx(), 1);
+        runtime.flush();
+        assert_eq!(runs.get(), 2);
     }
 
     #[test]

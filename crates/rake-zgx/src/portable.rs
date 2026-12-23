@@ -176,10 +176,8 @@ fn logical_px(length: Length) -> Option<f32> {
     length.logical_px(16.)
 }
 
-fn unsupported(item: &StyleProperty, style_item: &rake_view_core::portable::StyleItem) {
-    let name = style_item.utility.clone().unwrap_or_else(|| item.name());
-
-    warn_unsupported("zgx", &name, &style_item.location);
+fn unsupported(item: &rake_view_core::portable::StyleItem) {
+    warn_unsupported("zgx", &item.name(), &item.location);
 }
 
 fn with_length(
@@ -191,7 +189,7 @@ fn with_length(
     match logical_px(length) {
         Some(value) => apply(view, value),
         None => {
-            unsupported(&item.property, item);
+            unsupported(item);
             view
         }
     }
@@ -262,27 +260,11 @@ fn with_padding_edge(
         Some(Length::Rem(value)) => px(view, value * 16.),
         Some(Length::Fraction(value)) => percent(view, zgx_percent(value)),
         Some(Length::Auto) => {
-            unsupported(&item.property, item);
+            unsupported(item);
             view
         }
         None => view,
     }
-}
-
-/// The layout direction a container defaults to when neither
-/// `spec.direction` nor a flex-direction style item overrides it. Inline-ish
-/// kinds flow in a row, matching `GpuiDirectBackend::base_direction`;
-/// everything else stacks in a column.
-fn base_direction(spec: &ContainerSpec) -> Direction {
-    spec.direction.unwrap_or(match spec.kind.as_ref() {
-        Some(
-            ElementKind::Paragraph
-            | ElementKind::Span
-            | ElementKind::Strong
-            | ElementKind::Emphasis,
-        ) => Direction::Row,
-        _ => Direction::Column,
-    })
 }
 
 fn portable_modifiers(modifiers: zgx::input::Modifiers) -> Modifiers {
@@ -646,7 +628,7 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
             StyleProperty::Overflow(Overflow::Scroll)
             | StyleProperty::OverflowX(Overflow::Scroll)
             | StyleProperty::OverflowY(Overflow::Scroll) => {
-                unsupported(&item.property, item);
+                unsupported(item);
                 view
             }
             StyleProperty::Visibility(Visibility::Hidden) => view.invisible(),
@@ -682,7 +664,7 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
                         left: widths[3],
                     })
                 } else {
-                    unsupported(&item.property, item);
+                    unsupported(item);
                     view
                 }
             }
@@ -736,7 +718,7 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
             StyleProperty::SelectedTextColor(_)
             | StyleProperty::Shadow
             | StyleProperty::Unsupported(_) => {
-                unsupported(&item.property, item);
+                unsupported(item);
                 view
             }
         };
@@ -815,7 +797,7 @@ impl Backend for ZgxBackend {
             return compose::text("\n");
         }
 
-        let mut view = match base_direction(&spec) {
+        let mut view = match spec.base_direction() {
             Direction::Row => compose::row(),
             Direction::Overlay => compose::overlay(),
             Direction::RowReverse => compose::row().flex_row_reverse(),
