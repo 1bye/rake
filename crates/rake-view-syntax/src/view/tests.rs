@@ -1030,10 +1030,7 @@ fn gpui_selector_diagnostics_name_the_problem() {
             "setup => <div>for row in rows { <p>{row}</p> }</div>",
             "keyed rows require a stable id expression",
         ),
-        (
-            "setup => <Card gpui:tooltip={hint}/>",
-            "not component tags",
-        ),
+        ("setup => <Card gpui:tooltip={hint}/>", "not component tags"),
     ] {
         let error = expand_gpui(source).expect_err(source);
 
@@ -1047,7 +1044,10 @@ fn gpui_hooks_are_rejected_outside_a_gpui_render() {
 
     let generic = expand_portable(source).expect_err("generic markup rejects hooks");
 
-    assert!(generic.to_string().contains("view!(gpui setup"), "{generic}");
+    assert!(
+        generic.to_string().contains("view!(gpui setup"),
+        "{generic}"
+    );
 
     let plain = expand(source).expect_err("plain view! rejects hooks");
 

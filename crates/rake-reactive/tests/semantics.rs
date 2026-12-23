@@ -682,6 +682,7 @@ fn tracked_reads_notify_once_until_the_subscription_drops() {
     let signal = cx.signal(1);
     let unread = cx.signal(1);
     let changes = Rc::new(Cell::new(0));
+
     let notify = || {
         let changes = changes.clone();
 
@@ -694,14 +695,14 @@ fn tracked_reads_notify_once_until_the_subscription_drops() {
 
     let subscription = tracking.subscribe(notify()).expect("a signal was read");
 
-    unread.set(&mut cx, 2);
+    unread.set(&cx, 2);
     runtime.flush();
 
     assert_eq!(changes.get(), 0, "unread signals do not notify");
 
-    signal.set(&mut cx, 2);
+    signal.set(&cx, 2);
     runtime.flush();
-    signal.set(&mut cx, 3);
+    signal.set(&cx, 3);
     runtime.flush();
 
     assert_eq!(changes.get(), 1, "a subscription is one-shot");
@@ -712,7 +713,7 @@ fn tracked_reads_notify_once_until_the_subscription_drops() {
 
     signal.get(&cx);
     drop(tracking.subscribe(notify()));
-    signal.set(&mut cx, 4);
+    signal.set(&cx, 4);
     runtime.flush();
 
     assert_eq!(changes.get(), 1, "dropping removes the subscriber");

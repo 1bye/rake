@@ -7,9 +7,11 @@ use std::rc::Rc;
 
 use portable_counter::{Counter, CounterControl, CounterProps};
 use rake::control::CommandError;
+
 use rake::gpui::{
     Bounds, Context, IntoElement, Render, Window, WindowBounds, WindowOptions, point, px, size,
 };
+
 use rake::portable::portable::{Cx, Runtime};
 
 const APPLICATION_ID: &str = "example.portable-counter-gpui";
@@ -63,7 +65,9 @@ impl Render for CounterHost {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut setup = rake::portable::gpui::setup(window, cx);
 
-        rake::view!(gpui setup => <Counter />)
+        rake::view!(gpui setup =>
+            <Counter/>
+        )
     }
 }
 

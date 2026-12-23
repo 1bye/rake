@@ -28,7 +28,8 @@ fn Tracked<B: Backend>(name: u32, log: Log, cx: &mut Setup<B>) -> B::View {
 
     cx.cx().on_cleanup(move || cleanups.set(cleanups.get() + 1));
 
-    rake::view! { cx => <div class="h-4">{name.to_string()}</div> }
+    rake::view! { cx => <div class="h-4">{name.to_string()}</div>
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -84,28 +85,39 @@ impl Render for Host {
                 gpui:on-key-down={cx.listener(Self::key)}
             >
                 if let Some(selected) = self.selected {
-                    <div class="h-4" gpui:style={move |element| {
-                        element.debug_selector(move || format!("selected-{selected}"))
-                    }}/>
+                    <div
+                        class="h-4"
+                        gpui:style={
+                            move |element| {
+                                element.debug_selector(move || format!("selected-{selected}"))
+                            }
+                        }
+                    />
                 } else {
-                    <div class="h-4" gpui:style={|element| {
-                        element.debug_selector(|| "nothing-selected".into())
-                    }}/>
+                    <div
+                        class="h-4"
+                        gpui:style={|element| { element.debug_selector(|| "nothing-selected".into())}}
+                    />
                 }
                 match self.mode {
                     Mode::Narrow => {
-                        <div class="h-4" gpui:style={|element| {
-                            element.w(px(10.)).debug_selector(|| "mode".into())
-                        }}/>
+                        <div
+                            class="h-4"
+                            gpui:style={|element| { element.w(px(10.)).debug_selector(|| "mode".into())}}
+                        />
                     }
                     Mode::Wide => {
-                        <div class="h-4" gpui:style={|element| {
-                            element.w(px(90.)).debug_selector(|| "mode".into())
-                        }}/>
+                        <div
+                            class="h-4"
+                            gpui:style={|element| { element.w(px(90.)).debug_selector(|| "mode".into())}}
+                        />
                     }
                 }
                 if count.get(setup).is_multiple_of(2) {
-                    <div class="h-4" gpui:style={|element| element.debug_selector(|| "even".into())}/>
+                    <div
+                        class="h-4"
+                        gpui:style={|element| element.debug_selector(|| "even".into())}
+                    />
                 }
                 <div class="h-4" gpui:style={|element| element.debug_selector(|| "count".into())}>
                     {count.get(setup).to_string()}
@@ -122,11 +134,13 @@ impl Render for Host {
                                 cx.notify();
                             })
                         }
-                        gpui:style={|element| {
-                            let row = *row;
+                        gpui:style={
+                            |element| {
+                                let row = *row;
 
-                            element.debug_selector(move || format!("row-{row}"))
-                        }}
+                                element.debug_selector(move || format!("row-{row}"))
+                            }
+                        }
                     >
                         <Tracked name={*row} log={self.log.clone()} />
                     </div>

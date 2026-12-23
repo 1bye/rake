@@ -675,6 +675,46 @@ rake::view! {
 }
 ```
 
+## Portable markup in a GPUI view
+
+`view!(gpui setup => …)` builds the portable vocabulary and portable
+`#[rake::component]` tags inside an ordinary `Render` implementation:
+
+```rust
+impl Render for Toolbar {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut setup = rake::portable::gpui::setup(window, cx);
+
+        rake::view!(gpui setup =>
+            <div class="flex flex-row gap-2">
+                for tool in &self.tools {
+                    <button id={tool.id} gpui:on-click={cx.listener(Self::pick)}>
+                        {tool.label.clone()}
+                    </button>
+                }
+                <Status />
+            </div>
+        )
+    }
+}
+```
+
+Signals and memos read during the render make the entity render again. Use
+`setup.signal` and `setup.memo` for state owned by this view; each call site
+keeps its value across renders. `rake::portable::gpui::runtime(cx)` returns the
+shared runtime, for example to provide context to hosted components. `for`
+rows need one child element with a stable `id`.
+
+GPUI-only hooks take the `gpui:` prefix: `gpui:focus`, `gpui:key-context`,
+`gpui:style`, `gpui:role`, `gpui:aria-label`, `gpui:aria-description`,
+`gpui:aria-keyshortcuts`, `gpui:aria-expanded`, `gpui:scroll`, `gpui:tooltip`,
+`gpui:tab-navigation` and `gpui:on-<event>`.
+
+This is the portable subset, not the full syntax above: it has no semantic
+heading, list or landmark roles, `a`, `img`, `svg`, `<view>`, action handlers,
+class variants or inspection metadata, and its buttons are not yet keyboard
+focusable. Use plain `view!` when a view needs those.
+
 ## Current limits
 
 Unknown tags, attributes, duplicate attributes, invalid utilities and malformed markup are compile errors.

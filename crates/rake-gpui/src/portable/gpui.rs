@@ -39,7 +39,9 @@ use ::gpui::{
     App, AsyncApp, Context, Div, ElementId, EntityId, FocusHandle, Global, KeyContext, Role,
     ScrollHandle, SharedString, Stateful, Window, div, prelude::*,
 };
+
 use rake_reactive::{Cx, Memo, Runtime, Signal, Subscription, Tracking};
+
 use rake_view_core::portable::{
     Backend, ButtonSpec, ContainerSpec, ElementKind, EventHandlers, Setup, SourceLocation,
     warn_unsupported,
@@ -140,6 +142,7 @@ pub fn setup<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> HostSetup 
     super::theme::sync(cx, window, runtime);
 
     let state = &hosts(cx).entities[&entity];
+
     let (ncx, ambient, changes) = (
         state.cx.clone(),
         state.ambient.clone(),

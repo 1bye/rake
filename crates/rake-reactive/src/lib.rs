@@ -734,6 +734,7 @@ impl Tracking {
         self.open = false;
 
         let runtime = self.cx.runtime.clone();
+
         let dependencies = runtime
             .inner
             .tracking
