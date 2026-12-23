@@ -28,3 +28,4 @@ members = ["../../examples/zgx-hello", "../../examples/portable-counter-zgx"]
 portable-counter = { version = "=0.1.0", path = "../../examples/portable-counter" }
 rake-app = { version = "=0.1.0-alpha.7", path = "../rake", default-features = false }
 trybuild = "1"
+rake-view-conformance = { path = "../rake-view-conformance" }

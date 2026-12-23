@@ -1,0 +1,18 @@
+[package]
+name = "rake-view-conformance"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Shared headless conformance suite for Rake portable view backends"
+
+[lints]
+workspace = true
+
+[dependencies]
+futures = "0.3"
+rake = { package = "rake-view-core", version = "=0.1.0-alpha.7", path = "../rake-view", features = ["portable-macros"] }
+rake-theme = { version = "=0.1.0-alpha.7", path = "../rake-theme" }
+tracing = "0.1"

@@ -7729,6 +7729,7 @@ dependencies = [
  "rake-tray",
  "rake-ui",
  "rake-updates",
+ "rake-view-conformance",
  "rake-view-core",
  "raw-window-handle",
  "schemars 1.2.3",
@@ -7963,6 +7964,16 @@ name = "rake-view"
 version = "0.1.0"
 dependencies = [
  "rake-app",
+]
+
+[[package]]
+name = "rake-view-conformance"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "futures",
+ "rake-theme",
+ "rake-view-core",
+ "tracing",
 ]
 
 [[package]]

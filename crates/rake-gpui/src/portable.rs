@@ -1089,6 +1089,21 @@ pub mod theme {
         let theme = Theme::for_preference(preference, system_dark(appearance));
         let mut ncx = runtime.root_cx();
         let signal = rake_theme::install(&mut ncx, theme);
+        let app = cx.to_async();
+        let executor = cx.foreground_executor().clone();
+
+        // Direct roots read the theme while drawing and are not tracked, so a
+        // change redraws every window. Deferred, because a flush may run
+        // inside an app update.
+        ncx.effect(move |ncx| {
+            signal.with(ncx, |_| {});
+
+            let app = app.clone();
+
+            executor
+                .spawn(async move { app.update(App::refresh_windows) })
+                .detach();
+        });
 
         cx.set_global(Selection {
             preference,

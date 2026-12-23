@@ -440,6 +440,12 @@ struct LazyBoundText {
 
 impl RenderOnce for LazyBoundText {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let existing = self.slot.entity.borrow().clone();
+
+        if let Some(entity) = existing {
+            return entity.into_any_element();
+        }
+
         #[cfg(test)]
         bump(|stats| stats.bound_text_created += 1);
 
@@ -456,11 +462,12 @@ impl RenderOnce for LazyBoundText {
     }
 }
 
+/// The element of a retained node.
+///
+/// Every `*_materialized` function returns its `Lazy*` wrapper on every draw,
+/// not only the one that creates the entity: the wrapper is part of the GPUI
+/// element id path below it.
 fn bound_text_materialized(slot: &Rc<BoundTextSlot>, ncx: Cx) -> AnyElement {
-    if let Some(entity) = slot.entity.borrow().clone() {
-        return entity.into_any_element();
-    }
-
     ViewElement::new(LazyBoundText {
         slot: Rc::clone(slot),
         ncx,
@@ -595,6 +602,12 @@ where
     K: Eq + Hash + Clone + 'static,
 {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let existing = self.keyed.entity.borrow().clone();
+
+        if let Some(entity) = existing {
+            return entity.into_any_element();
+        }
+
         #[cfg(test)]
         bump(|stats| stats.keyed_created += 1);
 
@@ -615,10 +628,6 @@ where
     T: Clone + 'static,
     K: Eq + Hash + Clone + 'static,
 {
-    if let Some(entity) = keyed.entity.borrow().clone() {
-        return entity.into_any_element();
-    }
-
     ViewElement::new(LazyKeyedRows {
         keyed: Rc::clone(keyed),
         ncx,
@@ -774,6 +783,12 @@ where
     K: PartialEq + Clone + 'static,
 {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let existing = self.conditional.entity.borrow().clone();
+
+        if let Some(entity) = existing {
+            return entity.into_any_element();
+        }
+
         #[cfg(test)]
         bump(|stats| stats.conditional_created += 1);
 
@@ -793,10 +808,6 @@ fn conditional_materialized<K>(conditional: &Rc<ConditionalShared<K>>, ncx: Cx) 
 where
     K: PartialEq + Clone + 'static,
 {
-    if let Some(entity) = conditional.entity.borrow().clone() {
-        return entity.into_any_element();
-    }
-
     ViewElement::new(LazyConditional {
         conditional: Rc::clone(conditional),
         ncx,
@@ -1118,6 +1129,9 @@ impl Backend for GpuiDirectBackend {
 
         element
             .id(gpui::ElementId::Name(id.into()))
+            // Focusable, so the keyboard can reach and activate it.
+            .focusable()
+            .tab_stop(true)
             .on_click(move |event, _window, app| {
                 let mut handler_cx = ncx.clone();
 
@@ -1226,10 +1240,6 @@ impl Backend for GpuiDirectBackend {
 }
 
 fn root_materialized(slot: &Rc<RootSlot>, ncx: Cx, ambient: GpuiAmbient) -> AnyElement {
-    if let Some(entity) = slot.entity.borrow().clone() {
-        return entity.into_any_element();
-    }
-
     ViewElement::new(LazyDirectRoot {
         slot: Rc::clone(slot),
         ncx,
@@ -1249,6 +1259,12 @@ struct LazyDirectRoot {
 
 impl RenderOnce for LazyDirectRoot {
     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let existing = self.slot.entity.borrow().clone();
+
+        if let Some(entity) = existing {
+            return entity.into_any_element();
+        }
+
         let build = Rc::clone(&self.slot.build);
         // rake-lint: allow(gpui-render-new) Deferred materialization: Backend::root has no &mut App, so the DirectRoot entity is created once here when the element materializes.
         let entity = cx.new(|_cx| DirectRoot::shared(self.ncx, self.ambient, build));
