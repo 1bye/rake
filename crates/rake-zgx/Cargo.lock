@@ -3128,6 +3128,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "rake-view-conformance"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "futures",
+ "rake-theme",
+ "rake-view-core",
+ "tracing",
+]
+
+[[package]]
 name = "rake-view-core"
 version = "0.1.0-alpha.7"
 dependencies = [
@@ -3162,6 +3172,7 @@ dependencies = [
  "rake-core",
  "rake-reactive",
  "rake-theme",
+ "rake-view-conformance",
  "rake-view-core",
  "thiserror 2.0.21",
  "tracing",

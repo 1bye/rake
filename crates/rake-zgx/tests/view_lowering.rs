@@ -28,6 +28,30 @@ fn text_of_first_child(ui: &Ui, node: rake_zgx::zgx::scene::NodeId) -> String {
 }
 
 #[test]
+fn fraction_utilities_take_that_share_of_the_parent() {
+    let mut ui = Ui::new(300., 200.);
+
+    let handle = ui.mount(rake::view!(zgx =>
+        <div class="flex-col items-start w-[200px]">
+            <div class="w-1/2 h-4" />
+            <div class="w-[25%] h-4" />
+        </div>
+    ));
+
+    ui.prepare_frame();
+
+    let scene = ui.scene.borrow();
+
+    let widths = scene
+        .children(handle.node())
+        .iter()
+        .map(|child| scene.bounds(*child).width)
+        .collect::<Vec<_>>();
+
+    assert_eq!(widths, vec![100., 50.]);
+}
+
+#[test]
 fn keyed_reorder_retains_row_node_identity() {
     let mut ui = Ui::new(300., 200.);
     let rows = ui.signal(vec![(1_u32, "alpha"), (2, "beta")]);

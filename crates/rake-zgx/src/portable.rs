@@ -51,6 +51,33 @@ impl ZgxSpawn for DesktopSpawn {
     }
 }
 
+/// Scheduling on an executor the caller ticks, without a window.
+struct HeadlessSpawn {
+    spawner: zgx::task::LocalSpawner,
+    detached: RefCell<Vec<zgx::task::TaskHandle>>,
+}
+
+impl ZgxSpawn for HeadlessSpawn {
+    fn spawn(&self, future: LocalBoxFuture) {
+        let mut detached = self.detached.borrow_mut();
+
+        detached.retain(|task| !task.is_finished());
+        detached.extend(self.spawner.spawn_scoped(future));
+    }
+
+    fn spawn_scoped(&self, future: LocalBoxFuture) -> Box<dyn TaskCancellation> {
+        Box::new(HeadlessToken {
+            _task: self.spawner.spawn_scoped(future),
+        })
+    }
+}
+
+struct HeadlessToken {
+    _task: Option<zgx::task::TaskHandle>,
+}
+
+impl TaskCancellation for HeadlessToken {}
+
 /// zgx task-runner scheduling for the neutral runtime.
 pub struct ZgxHooks {
     runtime: Rc<OnceCell<Runtime>>,
@@ -65,6 +92,20 @@ impl ZgxHooks {
             runtime: Rc::new(OnceCell::new()),
             scheduled: Rc::new(Cell::new(false)),
             spawner: Rc::new(DesktopSpawn { spawner }),
+        }
+    }
+
+    /// Creates hooks bound to a caller-ticked executor, so tests can run the
+    /// same scheduling as a window without an event loop.
+    #[doc(hidden)]
+    pub fn headless(executor: &zgx::task::LocalExecutor) -> Self {
+        Self {
+            runtime: Rc::new(OnceCell::new()),
+            scheduled: Rc::new(Cell::new(false)),
+            spawner: Rc::new(HeadlessSpawn {
+                spawner: executor.spawner(),
+                detached: RefCell::new(Vec::new()),
+            }),
         }
     }
 
@@ -167,6 +208,12 @@ fn zgx_length(length: Length) -> zgx::layout::Length {
     }
 }
 
+/// zgx's `*_percent` setters take 0 to 100; portable fractions are 0 to 1.
+/// (`zgx::layout::Length::Percent` itself is a fraction.)
+fn zgx_percent(fraction: f32) -> f32 {
+    fraction * 100.
+}
+
 /// Applies a sized dimension that zgx expresses as separate pixel and
 /// percent setters. `Auto` is the layout default and maps to no setter.
 fn with_dimension(
@@ -178,7 +225,7 @@ fn with_dimension(
     match length {
         Length::Px(value) => px(view, value),
         Length::Rem(value) => px(view, value * 16.),
-        Length::Fraction(value) => percent(view, value),
+        Length::Fraction(value) => percent(view, zgx_percent(value)),
         Length::Auto => view,
     }
 }
@@ -195,7 +242,7 @@ fn with_margin_edge(
     match edge {
         Some(Length::Px(value)) => px(view, value),
         Some(Length::Rem(value)) => px(view, value * 16.),
-        Some(Length::Fraction(value)) => percent(view, value),
+        Some(Length::Fraction(value)) => percent(view, zgx_percent(value)),
         Some(Length::Auto) => auto(view),
         None => view,
     }
@@ -213,7 +260,7 @@ fn with_padding_edge(
     match edge {
         Some(Length::Px(value)) => px(view, value),
         Some(Length::Rem(value)) => px(view, value * 16.),
-        Some(Length::Fraction(value)) => percent(view, value),
+        Some(Length::Fraction(value)) => percent(view, zgx_percent(value)),
         Some(Length::Auto) => {
             unsupported(&item.property, item);
             view
@@ -517,7 +564,9 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
                 with_length(view, *length, item, |view, value| view.gap_y(value))
             }
             StyleProperty::Size(length) => match length {
-                Length::Fraction(value) => view.w_percent(*value).h_percent(*value),
+                Length::Fraction(value) => view
+                    .w_percent(zgx_percent(*value))
+                    .h_percent(zgx_percent(*value)),
                 Length::Auto => view,
                 _ => with_length(view, *length, item, |view, value| view.w(value).h(value)),
             },
@@ -866,14 +915,25 @@ impl Backend for ZgxBackend {
 
         view = apply_zgx_style(cx.cx(), &zgx, view, &spec.style);
 
-        if let Some(id) = spec.id.clone() {
-            view = view.id(id);
-        }
-        if let Some(label) = spec.aria_label.clone().or(spec.id) {
-            view = view.accessible_label(label);
+        let authored_background = spec.style.items.iter().any(|item| {
+            matches!(
+                item.property,
+                StyleProperty::Background(_) | StyleProperty::ThemedBackground(_)
+            )
+        });
+
+        // zgx's default button styles repaint the background on hover and
+        // press. As on the web, an authored background wins over them.
+        if authored_background {
+            view = view.hover(|styles| styles).active(|styles| styles);
         }
 
-        view
+        if let Some(id) = spec.id {
+            view = view.id(id);
+        }
+
+        // The id is an identity, never the accessible name.
+        view.accessible_label(spec.aria_label.unwrap_or(spec.label))
     }
 
     fn keyed<T, K>(

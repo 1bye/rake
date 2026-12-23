@@ -81,7 +81,8 @@ backend flush:
 - **GPUI**: every flush notifies all tracked `PortableRoot`s, so the whole
   portable tree re-renders and every theme-token style re-resolves. This is
   whole-root invalidation; granular per-element style invalidation is a later
-  optimization.
+  optimization. Direct roots (`DirectRoot`) are not tracked, so a change of the
+  installed theme also redraws every window.
 - **zgx**: the copy-out effect rewrites the bridged zgx signal, which
   re-evaluates the `reactive_style` closures on affected views only.
 
