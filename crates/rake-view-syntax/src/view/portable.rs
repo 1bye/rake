@@ -193,7 +193,7 @@ fn style_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream
     let utilities = classes.split_whitespace().map(|class| {
         let class = LitStr::new(class, Span::call_site());
 
-        quote!(#rake::portable::UtilityUse::new(#class, #location.clone()))
+        quote!(#rake::portable::UtilityUse::new(#class, #location))
     });
 
     Ok(quote! {

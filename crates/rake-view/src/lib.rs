@@ -72,12 +72,17 @@ pub mod portable {
         /// the source location. Counters reset when a new [`Setup`] begins a
         /// pass for the same owner, keeping identities stable across rebuilds.
         pub fn occurrence(&mut self, location: &SourceLocation) -> u32 {
-            let occurrence = self.occurrences.entry(location.clone()).or_insert(0);
-            let index = *occurrence;
+            if let Some(occurrence) = self.occurrences.get_mut(location) {
+                let index = *occurrence;
 
-            *occurrence += 1;
+                *occurrence += 1;
 
-            index
+                return index;
+            }
+
+            self.occurrences.insert(location.clone(), 1);
+
+            0
         }
 
         /// Backend services shared by every setup in this tree.
@@ -812,17 +817,25 @@ pub mod portable {
         Some(Length::parsed(parsed))
     }
 
-    fn length_utility(
+    /// Returns the value of a `{prefix}-{value}` utility without allocating.
+    ///
+    /// Class styles are interpreted on every construction pass, so matching a
+    /// prefix must not build a temporary `"{prefix}-"` string.
+    fn utility_value<'a>(class: &'a str, prefix: &str) -> Option<&'a str> {
+        class.strip_prefix(prefix)?.strip_prefix('-')
+    }
+
+    fn length_utility<'p>(
         class: &str,
-        prefixes: &[&str],
+        prefixes: &[&'p str],
         fraction_allowed: bool,
         pixels: bool,
-    ) -> Option<(String, Length)> {
+    ) -> Option<(&'p str, Length)> {
         let negative = class.starts_with('-');
         let unsigned = class.strip_prefix('-').unwrap_or(class);
 
         for prefix in prefixes {
-            if let Some(raw) = unsigned.strip_prefix(&format!("{prefix}-")) {
+            if let Some(raw) = utility_value(unsigned, prefix) {
                 let mut length = parse_scaled(raw, fraction_allowed, pixels)?;
 
                 if negative {
@@ -834,7 +847,7 @@ pub mod portable {
                     };
                 }
 
-                return Some(((*prefix).to_owned(), length));
+                return Some((prefix, length));
             }
         }
 
@@ -1002,9 +1015,7 @@ pub mod portable {
         }
 
         for (prefix, property) in [("text", 0), ("bg", 1), ("border", 2)] {
-            if let Some(raw) = class
-                .strip_prefix(&format!("{prefix}-["))
-                .and_then(|raw| raw.strip_suffix(']'))
+            if let Some(raw) = utility_value(class, prefix).and_then(arbitrary)
                 && raw.starts_with('#')
                 && let Some(color) = parse_color(raw)
             {
@@ -1065,7 +1076,7 @@ pub mod portable {
         ];
 
         if let Some((prefix, length)) = length_utility(class, SPACING, false, false) {
-            return match prefix.as_str() {
+            return match prefix {
                 "gap" => StyleProperty::Gap(length),
                 "gap-x" => StyleProperty::GapX(length),
                 "gap-y" => StyleProperty::GapY(length),
@@ -1079,7 +1090,7 @@ pub mod portable {
         ];
 
         if let Some((prefix, length)) = length_utility(class, SIZING, true, false) {
-            return match prefix.as_str() {
+            return match prefix {
                 "w" => StyleProperty::Width(length),
                 "h" => StyleProperty::Height(length),
                 "size" => StyleProperty::Size(length),
@@ -1095,7 +1106,7 @@ pub mod portable {
         const BORDER: &[&str] = &["border-t", "border-r", "border-b", "border-l", "border"];
 
         if let Some((prefix, length)) = length_utility(class, BORDER, false, true) {
-            return StyleProperty::BorderWidth(border_edges(&prefix, length));
+            return StyleProperty::BorderWidth(border_edges(prefix, length));
         }
 
         if let Some(raw) = class.strip_prefix("bg-")

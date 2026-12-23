@@ -85,7 +85,7 @@ struct OwnerSlot {
 }
 
 /// Type-erased equality over two scope keys of the same concrete type.
-type ScopeKeyEquals = Rc<dyn Fn(&dyn Any, &dyn Any) -> bool>;
+type ScopeKeyEquals = fn(&dyn Any, &dyn Any) -> bool;
 
 /// A type-erased scoped-child key stored in an owner slot.
 #[derive(Clone)]
@@ -104,13 +104,15 @@ impl ScopeKey {
         Self {
             hash: hasher.finish(),
             value: Rc::new(key),
-            equals: Rc::new(|left, right| {
-                left.downcast_ref::<K>()
-                    .zip(right.downcast_ref::<K>())
-                    .is_some_and(|(left, right)| left == right)
-            }),
+            equals: scope_key_equals::<K>,
         }
     }
+}
+
+fn scope_key_equals<K: Eq + 'static>(left: &dyn Any, right: &dyn Any) -> bool {
+    left.downcast_ref::<K>()
+        .zip(right.downcast_ref::<K>())
+        .is_some_and(|(left, right)| left == right)
 }
 
 impl PartialEq for ScopeKey {

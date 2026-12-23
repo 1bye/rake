@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use rake::gpui::{self, WindowHandle};
@@ -128,9 +128,13 @@ impl PortableControl {
     }
 }
 
+/// Row text computations, by both draws and reactive effects.
+static COMPUTES: AtomicUsize = AtomicUsize::new(0);
+
 /// Records the rendered value into `rendered` and returns it for display.
 fn record_render(cx: &PortableCx, rendered: PortableSignal<i32>, value: i32) -> i32 {
     rendered.set(cx, value);
+    COMPUTES.fetch_add(1, Ordering::Relaxed);
 
     value
 }
@@ -248,6 +252,7 @@ pub fn measure(scenario: &str, count: usize, signals: usize, samples: usize) {
     let mut allocations = 0;
 
     for iteration in 0..samples + 5 {
+        let computed = COMPUTES.load(Ordering::Relaxed);
         let before = ALLOCATIONS.load(Ordering::Relaxed);
         let start = Instant::now();
         let updated_rows = match scenario {
@@ -264,11 +269,20 @@ pub fn measure(scenario: &str, count: usize, signals: usize, samples: usize) {
             }
         };
 
+        // TestAppContext draws invalidated windows when the update flushes, so
+        // an explicit draw here would measure every frame twice.
         cx.run_until_parked();
-        draw(&mut cx, window);
 
         let elapsed = start.elapsed().as_secs_f64() * 1e6;
         let allocated = ALLOCATIONS.load(Ordering::Relaxed) - before;
+
+        if matches!(scenario, "parent" | "signals" | "leaf" | "all") {
+            assert_eq!(
+                COMPUTES.load(Ordering::Relaxed) - computed,
+                count + updated_rows.len(),
+                "expected one effect per write and one draw per update"
+            );
+        }
 
         for row in &updated_rows {
             assert_eq!(
