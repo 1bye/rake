@@ -62,6 +62,8 @@ jobs:
           cargo test -p rake-gpui --features experimental-reactive,view-test-support,devtools --lib --locked
       - name: Test consumer behavior
         run: cargo test -p rake-app --locked --features experimental-reactive,view-test-support,devtools --test function_components --test view --test view_components --test view_state
+      - name: Test reactive diagnostics and inspection
+        run: cargo test -p rake-app --locked --features experimental-reactive --test inspection_compiled_out --test view_ui
       - name: Check component consumers and targets
         run: |
           cargo clippy -p rake-app --locked --features experimental-reactive,view-test-support,devtools --lib --test function_components --bench function_components --example components -- -D warnings

@@ -4,14 +4,21 @@
 
 #![cfg(all(feature = "gpui", not(feature = "devtools")))]
 
-use rake::gpui::{self, IntoElement};
+use rake::gpui;
 use rake::inspection::InspectElement as _;
 
+// Reactive components are built through a props builder, so the struct-component
+// element-type contract below only applies without `experimental-reactive`.
+#[cfg(not(feature = "experimental-reactive"))]
+use rake::gpui::IntoElement;
+
+#[cfg(not(feature = "experimental-reactive"))]
 #[derive(gpui::IntoElement)]
 struct Panel {
     id: String,
 }
 
+#[cfg(not(feature = "experimental-reactive"))]
 impl gpui::RenderOnce for Panel {
     fn render(self, _: &mut gpui::Window, _: &mut gpui::App) -> impl IntoElement {
         rake::view! {
@@ -29,6 +36,7 @@ fn markup_returns_original_types_and_removes_metadata_tokens() {
         </div>
     };
 
+    #[cfg(not(feature = "experimental-reactive"))]
     let _: Panel = rake::view! {
         <Panel id={"owned".to_owned()} />
     };
