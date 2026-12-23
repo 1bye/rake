@@ -34,8 +34,8 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Div, Entity, IntoElement, Render, RenderOnce, SharedString,
-    ViewElement, Window, div, prelude::*,
+    AnyElement, App, AsyncApp, Context, Div, Entity, EntityId, IntoElement, Render, RenderOnce,
+    SharedString, Stateful, ViewElement, Window, div, prelude::*,
 };
 
 use rake_reactive::{Cx, Owner, OwnerId, Runtime};
@@ -347,13 +347,34 @@ impl GpuiAmbient {
         self.app.update(|app| self.drain_dirty(app));
     }
 
+    /// Schedules a re-render of `entity` for the next drain.
+    pub(crate) fn notify(&self, entity: EntityId) {
+        self.dirty
+            .borrow_mut()
+            .push(Rc::new(move |app| app.notify(entity)));
+    }
+
+    /// Drops the nodes of owners disposed since the last sweep.
+    pub(crate) fn sweep(&self, ncx: &Cx) {
+        let purged = self.nodes.borrow_mut().sweep(ncx);
+
+        drop(purged);
+    }
+
+    /// Drops every retained node.
+    pub(crate) fn clear(&self) {
+        let purged = self.nodes.borrow_mut().clear();
+
+        drop(purged);
+    }
+
     #[cfg(test)]
-    fn node_count(&self) -> usize {
+    pub(crate) fn node_count(&self) -> usize {
         self.nodes.borrow().len()
     }
 
     #[cfg(test)]
-    fn root_count(&self) -> usize {
+    pub(crate) fn root_count(&self) -> usize {
         self.nodes.borrow().roots.len()
     }
 }
@@ -854,20 +875,20 @@ where
     });
 }
 
-fn attach_direct_events(
-    element: Div,
+/// Wraps portable handlers in GPUI listeners that flush the runtime and drain
+/// the resulting notifications.
+pub(crate) fn add_events(
+    mut element: Stateful<Div>,
     events: EventHandlers,
     ncx: &Cx,
     ambient: &GpuiAmbient,
-    id: String,
-) -> AnyElement {
+) -> Stateful<Div> {
     let EventHandlers {
         on_click,
         on_key_down,
         on_key_up,
     } = events;
 
-    let mut element = element.id(gpui::ElementId::Name(id.into()));
     let runtime = ncx.runtime();
 
     if let Some(on_click) = on_click {
@@ -921,7 +942,30 @@ fn attach_direct_events(
         });
     }
 
-    element.into_any_element()
+    element
+}
+
+/// The flex container of one markup element, before ids and events.
+pub(crate) fn base_container(cx: &mut Setup<GpuiDirectBackend>, spec: &ContainerSpec) -> Div {
+    let mut element = div().flex();
+
+    match base_direction(spec) {
+        Direction::Row => element = element.flex_row(),
+        Direction::Column => element = element.flex_col(),
+        _ => {}
+    }
+
+    if spec.kind == Some(ElementKind::Strong) {
+        element = element.font_weight(gpui::FontWeight::BOLD);
+    }
+
+    if spec.kind == Some(ElementKind::Emphasis) {
+        element = element.italic();
+    }
+
+    let theme = rake_theme::resolve(cx.cx());
+
+    apply_style(element, &spec.style, &theme)
 }
 
 /// GPUI backend for direct backend-generic lowering: `View` is a ready GPUI
@@ -1003,25 +1047,7 @@ impl Backend for GpuiDirectBackend {
             return div().child("\n").into_any_element();
         }
 
-        let mut element = div().flex();
-
-        match base_direction(&spec) {
-            Direction::Row => element = element.flex_row(),
-            Direction::Column => element = element.flex_col(),
-            _ => {}
-        }
-
-        if spec.kind == Some(ElementKind::Strong) {
-            element = element.font_weight(gpui::FontWeight::BOLD);
-        }
-
-        if spec.kind == Some(ElementKind::Emphasis) {
-            element = element.italic();
-        }
-
-        let theme = rake_theme::resolve(cx.cx());
-
-        element = apply_style(element, &spec.style, &theme);
+        let mut element = base_container(cx, &spec);
 
         for child in children {
             element = element.child(child);
@@ -1033,8 +1059,9 @@ impl Backend for GpuiDirectBackend {
 
         let id = spec.id.unwrap_or_else(|| spec.location.display());
         let ambient = cx.ambient().clone();
+        let element = element.id(gpui::ElementId::Name(id.into()));
 
-        attach_direct_events(element, events, cx.cx(), &ambient, id)
+        add_events(element, events, cx.cx(), &ambient).into_any_element()
     }
 
     fn text(_cx: &mut Setup<Self>, text: &str) -> Self::View {
@@ -1344,6 +1371,42 @@ mod tests {
     use super::*;
     use crate::portable::GpuiHooks;
     use portable_counter::{direct_leaf_setup, twin_card};
+
+    #[gpui::test]
+    fn nodes_inside_an_explicit_scope_are_reused_across_passes(cx: &mut gpui::TestAppContext) {
+        reset_direct_stats();
+
+        let (ncx, ambient) = cx.update(|app| {
+            let hooks = GpuiHooks::new(app);
+            let ambient = hooks.ambient();
+
+            (hooks.runtime().root_cx(), ambient)
+        });
+
+        let label = {
+            let mut ncx = ncx.clone();
+
+            ncx.signal(1_u32)
+        };
+
+        let root_ambient = ambient.clone();
+
+        let (root, cx) = cx.add_window_view(move |_window, _cx| {
+            DirectRoot::new(ncx, root_ambient, move |setup| {
+                setup.scope("card", |setup| twin_card(setup, label))
+            })
+        });
+
+        cx.run_until_parked();
+
+        for _ in 0..3 {
+            cx.update(|_window, app| root.update(app, |_, cx| cx.notify()));
+            cx.run_until_parked();
+        }
+
+        assert_eq!(direct_stats().bound_text_created, 1);
+        assert_eq!(ambient.node_count(), 1);
+    }
 
     #[gpui::test]
     fn direct_leaf_builds_and_updates(cx: &mut gpui::TestAppContext) {

@@ -12,7 +12,7 @@ use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::rc::{Rc, Weak};
 
-use gpui::{
+use ::gpui::{
     AnyElement, App, Context, Div, Entity, IntoElement, Render, Styled, Window, div, prelude::*,
 };
 
@@ -24,6 +24,8 @@ pub use rake_view_core::portable::{
     ResourceStatus, Runtime, Setup, Signal, SourceLocation, Style, StyleItem, StyleProperty,
     TaskCancellation, TextAlign, UnsupportedOperation, UtilityUse, Visibility, warn_unsupported,
 };
+
+pub mod gpui;
 
 pub use rake_view_core::portable;
 pub use rake_view_core::portable::{Backend as PortableBackend, Setup as PortableSetup};
@@ -68,18 +70,18 @@ fn share_events(events: EventHandlers) -> SharedEvents {
 
 /// GPUI foreground scheduling for the neutral runtime.
 pub struct GpuiHooks {
-    executor: gpui::ForegroundExecutor,
-    app: gpui::AsyncApp,
+    executor: ::gpui::ForegroundExecutor,
+    app: ::gpui::AsyncApp,
     runtime: Rc<OnceCell<Runtime>>,
     scheduled: Rc<Cell<bool>>,
-    roots: Rc<RefCell<Vec<gpui::WeakEntity<PortableRoot>>>>,
+    roots: Rc<RefCell<Vec<::gpui::WeakEntity<PortableRoot>>>>,
     dirty_sinks: Rc<RefCell<Vec<DirtySink>>>,
 }
 
 /// A handle used by leaves to register portable roots for async invalidation.
 #[derive(Clone)]
 pub struct GpuiRuntimeHandle {
-    roots: Rc<RefCell<Vec<gpui::WeakEntity<PortableRoot>>>>,
+    roots: Rc<RefCell<Vec<::gpui::WeakEntity<PortableRoot>>>>,
 }
 
 impl GpuiRuntimeHandle {
@@ -132,7 +134,7 @@ impl GpuiHooks {
     dead_code,
     reason = "the token is held purely for cancel-on-drop semantics"
 )]
-struct TaskToken(gpui::Task<()>);
+struct TaskToken(::gpui::Task<()>);
 
 impl TaskCancellation for TaskToken {}
 
@@ -437,26 +439,26 @@ impl Backend for GpuiBackend {
     }
 }
 
-fn gpui_definite(length: Length) -> gpui::DefiniteLength {
+fn gpui_definite(length: Length) -> ::gpui::DefiniteLength {
     match length {
-        Length::Auto => gpui::px(0.0).into(),
-        Length::Px(value) => gpui::px(value).into(),
-        Length::Rem(value) => gpui::rems(value).into(),
-        Length::Fraction(value) => gpui::DefiniteLength::Fraction(value),
+        Length::Auto => ::gpui::px(0.0).into(),
+        Length::Px(value) => ::gpui::px(value).into(),
+        Length::Rem(value) => ::gpui::rems(value).into(),
+        Length::Fraction(value) => ::gpui::DefiniteLength::Fraction(value),
     }
 }
 
-fn gpui_length(length: Length) -> gpui::Length {
+fn gpui_length(length: Length) -> ::gpui::Length {
     match length {
-        Length::Auto => gpui::Length::Auto,
-        Length::Px(value) => gpui::px(value).into(),
-        Length::Rem(value) => gpui::rems(value).into(),
-        Length::Fraction(value) => gpui::relative(value).into(),
+        Length::Auto => ::gpui::Length::Auto,
+        Length::Px(value) => ::gpui::px(value).into(),
+        Length::Rem(value) => ::gpui::rems(value).into(),
+        Length::Fraction(value) => ::gpui::relative(value).into(),
     }
 }
 
-fn color(color: rake_view_core::portable::Color) -> gpui::Hsla {
-    gpui::rgba(
+fn color(color: rake_view_core::portable::Color) -> ::gpui::Hsla {
+    ::gpui::rgba(
         (u32::from(color.r) << 24)
             | (u32::from(color.g) << 16)
             | (u32::from(color.b) << 8)
@@ -511,25 +513,25 @@ fn apply_border(mut element: Div, edges: rake_view_core::portable::Edges) -> Div
     if let Some(length) = edges.top
         && let Some(value) = length.logical_px(16.)
     {
-        element = element.border_t(gpui::px(value));
+        element = element.border_t(::gpui::px(value));
     }
 
     if let Some(length) = edges.right
         && let Some(value) = length.logical_px(16.)
     {
-        element = element.border_r(gpui::px(value));
+        element = element.border_r(::gpui::px(value));
     }
 
     if let Some(length) = edges.bottom
         && let Some(value) = length.logical_px(16.)
     {
-        element = element.border_b(gpui::px(value));
+        element = element.border_b(::gpui::px(value));
     }
 
     if let Some(length) = edges.left
         && let Some(value) = length.logical_px(16.)
     {
-        element = element.border_l(gpui::px(value));
+        element = element.border_l(::gpui::px(value));
     }
 
     element
@@ -600,18 +602,18 @@ pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::T
             StyleProperty::OverflowX(Overflow::Hidden) => element.overflow_x_hidden(),
             StyleProperty::OverflowY(Overflow::Hidden) => element.overflow_y_hidden(),
             StyleProperty::Overflow(Overflow::Scroll) => {
-                element.style().overflow.x = Some(gpui::Overflow::Scroll);
-                element.style().overflow.y = Some(gpui::Overflow::Scroll);
+                element.style().overflow.x = Some(::gpui::Overflow::Scroll);
+                element.style().overflow.y = Some(::gpui::Overflow::Scroll);
 
                 element
             }
             StyleProperty::OverflowX(Overflow::Scroll) => {
-                element.style().overflow.x = Some(gpui::Overflow::Scroll);
+                element.style().overflow.x = Some(::gpui::Overflow::Scroll);
 
                 element
             }
             StyleProperty::OverflowY(Overflow::Scroll) => {
-                element.style().overflow.y = Some(gpui::Overflow::Scroll);
+                element.style().overflow.y = Some(::gpui::Overflow::Scroll);
 
                 element
             }
@@ -625,7 +627,7 @@ pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::T
             StyleProperty::BorderColor(value) => element.border_color(color(*value)),
             StyleProperty::BorderWidth(edges) => apply_border(element, *edges),
             StyleProperty::Radius(length) => match length.logical_px(16.) {
-                Some(value) => element.rounded(gpui::px(value)),
+                Some(value) => element.rounded(::gpui::px(value)),
                 None => {
                     unsupported(&item.property, item);
 
@@ -635,11 +637,11 @@ pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::T
             StyleProperty::Opacity(value) => element.opacity(*value),
             StyleProperty::FontFamily(family) => element.font_family(family.clone()),
             StyleProperty::FontWeight(weight) => {
-                element.font_weight(gpui::FontWeight(f32::from(*weight)))
+                element.font_weight(::gpui::FontWeight(f32::from(*weight)))
             }
             StyleProperty::FontSize(length) => match length {
-                Length::Px(value) => element.text_size(gpui::px(*value)),
-                Length::Rem(value) => element.text_size(gpui::rems(*value)),
+                Length::Px(value) => element.text_size(::gpui::px(*value)),
+                Length::Rem(value) => element.text_size(::gpui::rems(*value)),
                 _ => {
                     unsupported(&item.property, item);
 
@@ -662,14 +664,14 @@ pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::T
             StyleProperty::ThemedBorderColor(role) => {
                 element.border_color(color(theme.color(*role)))
             }
-            StyleProperty::ThemedRadius(role) => element.rounded(gpui::px(theme.radius(*role))),
+            StyleProperty::ThemedRadius(role) => element.rounded(::gpui::px(theme.radius(*role))),
             StyleProperty::ThemedText(role) => {
                 let style = theme.text_style(*role);
 
                 element
-                    .text_size(gpui::px(style.size))
-                    .line_height(gpui::px(style.line_height))
-                    .font_weight(gpui::FontWeight(f32::from(style.weight)))
+                    .text_size(::gpui::px(style.size))
+                    .line_height(::gpui::px(style.line_height))
+                    .font_weight(::gpui::FontWeight(f32::from(style.weight)))
             }
             StyleProperty::SelectedTextColor(_)
             | StyleProperty::Shadow
@@ -684,7 +686,7 @@ pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::T
     element
 }
 
-pub(crate) fn portable_click(event: &gpui::ClickEvent) -> ClickEvent {
+pub(crate) fn portable_click(event: &::gpui::ClickEvent) -> ClickEvent {
     let modifiers = event.modifiers();
     let position = event.position();
 
@@ -709,7 +711,7 @@ pub(crate) fn portable_click(event: &gpui::ClickEvent) -> ClickEvent {
 
 pub(crate) fn portable_key(
     kind: KeyEventKind,
-    keystroke: &gpui::Keystroke,
+    keystroke: &::gpui::Keystroke,
     repeat: bool,
 ) -> KeyEvent {
     let key = match keystroke.key.as_str() {
@@ -775,7 +777,7 @@ fn attach_events(
         return element.into_any_element();
     }
 
-    let mut element = element.id(gpui::ElementId::Name(fallback_id.to_owned().into()));
+    let mut element = element.id(::gpui::ElementId::Name(fallback_id.to_owned().into()));
 
     let (click, down, up) = {
         let events = events.borrow();
@@ -865,7 +867,7 @@ fn render_node(
             }
 
             if spec.kind == Some(ElementKind::Strong) {
-                element = element.font_weight(gpui::FontWeight::BOLD);
+                element = element.font_weight(::gpui::FontWeight::BOLD);
             }
 
             if spec.kind == Some(ElementKind::Emphasis) {
@@ -898,7 +900,7 @@ fn render_node(
             element = apply_style(element, &spec.style, theme);
 
             element
-                .id(gpui::ElementId::Name(id.into()))
+                .id(::gpui::ElementId::Name(id.into()))
                 .on_click(move |event, _window, app| {
                     let runtime = root.read(&*app).runtime.clone();
                     let mut ncx = runtime.root_cx();
@@ -1037,7 +1039,7 @@ impl Render for PortableRoot {
 /// portable renderer resolves theme-token styles from that signal on every
 /// render; replacing the signal schedules a flush that re-renders roots.
 pub mod theme {
-    use gpui::{App, Global, Window, WindowAppearance};
+    use ::gpui::{App, Global, Window, WindowAppearance};
 
     use super::{Runtime, Signal};
 
@@ -1135,6 +1137,29 @@ pub mod theme {
         signal
     }
 
+    /// Gives a hosted view's `runtime` the application's neutral theme,
+    /// installing one that follows the system when there is none.
+    pub(super) fn sync(cx: &mut App, window: &mut Window, runtime: Runtime) {
+        if !cx.has_global::<Selection>() {
+            install(cx, window, runtime, ModePreference::System);
+
+            return;
+        }
+
+        let selection = cx.global::<Selection>();
+        let selected = selection.runtime.root_cx();
+
+        let theme = rake_theme::resolve(&selected);
+        let mut ncx = runtime.root_cx();
+
+        match rake_theme::current(&ncx) {
+            Some(signal) => signal.set_if_changed(&ncx, theme),
+            None => {
+                rake_theme::install(&mut ncx, theme);
+            }
+        }
+    }
+
     /// Changes the appearance preference and re-resolves the theme.
     /// Returns false before [`install`].
     pub fn set_mode(cx: &mut App, preference: ModePreference) -> bool {
@@ -1152,10 +1177,12 @@ pub mod theme {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // The sibling `portable::gpui` module would otherwise shadow the crate.
+    use ::gpui;
     use std::cell::Cell;
 
     #[gpui::test]
-    fn theme_replacement_renders_registered_root(cx: &mut gpui::TestAppContext) {
+    fn theme_replacement_renders_registered_root(cx: &mut ::gpui::TestAppContext) {
         let (runtime, handle) = cx.update(|app| GpuiHooks::new(app).runtime_with_handle());
         let mut ncx = runtime.root_cx();
         let theme = rake_theme::install(&mut ncx, rake_theme::Theme::light());
@@ -1201,7 +1228,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn spawned_signal_write_renders_registered_root(cx: &mut gpui::TestAppContext) {
+    fn spawned_signal_write_renders_registered_root(cx: &mut ::gpui::TestAppContext) {
         let (runtime, handle) = cx.update(|app| GpuiHooks::new(app).runtime_with_handle());
         let mut ncx = runtime.root_cx();
         let value = ncx.signal(0_u32);

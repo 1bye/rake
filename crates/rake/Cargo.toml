@@ -78,6 +78,10 @@ wasm-bindgen = "0.2"
 name = "view_state"
 required-features = ["view-test-support"]
 
+[[test]]
+name = "view_gpui"
+required-features = ["view-test-support"]
+
 [[bench]]
 name = "control_queries"
 harness = false

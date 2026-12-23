@@ -1,0 +1,420 @@
+//! The `view!(gpui …)` lowering: the portable vocabulary built directly inside
+//! a GPUI render.
+//!
+//! Unlike the generic lowering, nothing here is retained or deferred. Control
+//! flow and expressions are ordinary Rust evaluated by the current render, so
+//! they may borrow `self` and the view's `Context`, and `gpui:` attributes can
+//! call GPUI builders directly. `for` rows run in a [`Setup::scope`] keyed by
+//! their `id`, which keeps component state with the row.
+
+use proc_macro2::{Span, TokenStream, TokenTree};
+use quote::{ToTokens, format_ident, quote};
+use syn::spanned::Spanned;
+use syn::{Expr, Ident, LitStr};
+
+use super::portable::{
+    Lower, adapt_click_handler, attribute, button_spec_tokens, events_tokens, location, spec_tokens,
+};
+
+use super::{Attribute, AttributeValue, Element, ElementKind, Node, View, events};
+
+const HOOKS: &str = "gpui:focus, gpui:key-context, gpui:style, gpui:role, gpui:aria-label, gpui:aria-description, gpui:aria-keyshortcuts, gpui:aria-expanded, gpui:scroll, gpui:tooltip, gpui:tab-navigation and gpui:on-<event>";
+
+impl View {
+    /// Lowers the portable vocabulary into the body of a GPUI render.
+    ///
+    /// The reactive context identifier names the `rake::portable::gpui::setup`
+    /// value.
+    ///
+    /// # Errors
+    /// Returns an error for markup outside the vocabulary.
+    pub fn expand_gpui(&self, rake: &TokenStream) -> syn::Result<TokenStream> {
+        self.validate_recovered()?;
+        let root = self.root();
+
+        let cx = root
+            .reactive_context()
+            .cloned()
+            .unwrap_or_else(|| Ident::new("cx", Span::call_site()));
+
+        let param = quote!(#rake::portable_direct::GpuiDirectBackend);
+
+        let mut lower = Lower::new(rake, &param, &cx, None);
+
+        lower.inline = true;
+
+        let view = lower.element(root)?.into_single()?;
+        let line = root.tag.span().start().line as u32;
+
+        Ok(quote!({
+            use #rake::gpui::prelude::FluentBuilder as _;
+            use #rake::gpui::{
+                InteractiveElement as _, IntoElement as _, ParentElement as _,
+                StatefulInteractiveElement as _, Styled as _,
+            };
+
+            #rake::portable::gpui::expect_observed(&mut *#cx, ::std::file!(), #line);
+            #view
+        }))
+    }
+}
+
+/// Whether `tokens` name `ident` anywhere.
+fn mentions(tokens: TokenStream, ident: &Ident) -> bool {
+    tokens.into_iter().any(|token| match token {
+        TokenTree::Ident(candidate) => candidate == *ident,
+        TokenTree::Group(group) => mentions(group.stream(), ident),
+        _ => false,
+    })
+}
+
+/// Whether a condition binds with `let`, so it cannot move into a block.
+fn binds(condition: &Expr) -> bool {
+    match condition {
+        Expr::Let(_) => true,
+        Expr::Binary(binary) => binds(&binary.left) || binds(&binary.right),
+        _ => false,
+    }
+}
+
+/// The `id` literal for an element the author did not name.
+fn fallback_id(span: Span) -> TokenStream {
+    let start = span.start();
+    let line = start.line as u32;
+    let column = start.column as u32 + 1;
+
+    quote!(::std::concat!("rake::view:", ::std::file!(), ":", #line, ":", #column))
+}
+
+/// The accessible name a button derives from purely literal content.
+fn literal_label(element: &Element) -> Option<String> {
+    let labels: Option<Vec<_>> = element
+        .children
+        .iter()
+        .map(|child| match child {
+            Node::Text(text) => Some(text.value()),
+            _ => None,
+        })
+        .collect();
+
+    labels
+        .filter(|labels| !labels.is_empty())
+        .map(|labels| labels.join(" "))
+}
+
+fn has_attribute(element: &Element, name: &str) -> bool {
+    element
+        .attributes
+        .iter()
+        .any(|attribute| attribute.name == name)
+}
+
+impl Lower<'_> {
+    /// Evaluates `expression` with the reactive context identifier naming the
+    /// neutral context, as it does in the generic lowering.
+    fn read(&self, expression: &impl ToTokens) -> TokenStream {
+        let cx = self.cx;
+        let tokens = expression.to_token_stream();
+
+        if mentions(tokens.clone(), cx) {
+            quote!({ let #cx = #cx.cx(); #tokens })
+        } else {
+            tokens
+        }
+    }
+
+    /// `let __rake_node = …;` statements for the `aria-label` and `gpui:`
+    /// attributes of one element.
+    fn hooks(&self, element: &Element) -> syn::Result<TokenStream> {
+        let rake = self.rake;
+        let node_ext = quote!(#rake::portable::gpui::NodeExt);
+        let mut statements = TokenStream::new();
+
+        for (index, hook_attribute) in element.attributes.iter().enumerate() {
+            let name = hook_attribute.name.as_str();
+
+            let hook = match name.strip_prefix("gpui:") {
+                Some(hook) => hook,
+                None if name == "aria-label" => name,
+                None => continue,
+            };
+
+            let value = hook_attribute.expression()?;
+
+            if let Some(event) = hook.strip_prefix("on-") {
+                let listener = Attribute {
+                    name: format!("on:{event}"),
+                    span: hook_attribute.span,
+                    action: None,
+                    value: AttributeValue::Expression(Box::new(value.clone())),
+                };
+
+                let method = events::expand(&listener, rake, index)?;
+
+                statements.extend(quote!(let __rake_node = __rake_node #method;));
+
+                continue;
+            }
+
+            match hook {
+                "focus" | "scroll" => super::require_borrowed_place(value, name)?,
+                "key-context" | "style" | "role" | "aria-label" | "aria-description"
+                | "aria-keyshortcuts" | "aria-expanded" | "tooltip" => {}
+                "tab-navigation" => {
+                    statements.extend(quote!(
+                        let __rake_node = if #value {
+                            __rake_node.on_key_down(#rake::__private::view_tab_navigation)
+                        } else {
+                            __rake_node
+                        };
+                    ));
+
+                    continue;
+                }
+                _ => {
+                    return Err(syn::Error::new(
+                        hook_attribute.span,
+                        format!("unknown `{name}` hook; supported hooks are {HOOKS}"),
+                    ));
+                }
+            }
+
+            let method = format_ident!(
+                "gpui_{}",
+                hook.replace('-', "_"),
+                span = hook_attribute.span
+            );
+
+            statements.extend(quote!(let __rake_node = #node_ext::#method(__rake_node, #value);));
+        }
+
+        Ok(statements)
+    }
+
+    /// `let __rake_node = …;` for the portable `on:` handlers, when any.
+    fn portable_events(&self, element: &Element) -> syn::Result<TokenStream> {
+        let events = events_tokens(self, element)?;
+
+        if !element
+            .attributes
+            .iter()
+            .any(|attribute| attribute.name.starts_with("on:"))
+        {
+            return Ok(TokenStream::new());
+        }
+
+        let rake = self.rake;
+        let cx = self.cx;
+
+        Ok(quote! {
+            let __rake_events = #events;
+            let __rake_node =
+                #rake::portable::gpui::events(__rake_node, &mut *#cx, __rake_events);
+        })
+    }
+
+    fn finish(&mut self, element: &Element, node: TokenStream) -> syn::Result<TokenStream> {
+        let rake = self.rake;
+        let events = self.portable_events(element)?;
+        let hooks = self.hooks(element)?;
+        let children = self.child_vec(&element.children)?;
+
+        Ok(quote! {{
+            #node
+            #events
+            #hooks
+            let __rake_children = #children;
+            #rake::gpui::IntoElement::into_any_element(
+                #rake::gpui::ParentElement::children(__rake_node, __rake_children),
+            )
+        }})
+    }
+
+    pub(super) fn inline_container(&mut self, element: &Element) -> syn::Result<TokenStream> {
+        let rake = self.rake;
+        let cx = self.cx;
+        let spec = self.read(&spec_tokens(self, element)?);
+        let fallback = fallback_id(element.tag.span());
+
+        self.finish(
+            element,
+            quote! {
+                let __rake_spec = #spec;
+                let __rake_node =
+                    #rake::portable::gpui::container(&mut *#cx, __rake_spec, #fallback);
+            },
+        )
+    }
+
+    pub(super) fn inline_button(&mut self, element: &Element) -> syn::Result<TokenStream> {
+        let rake = self.rake;
+        let cx = self.cx;
+
+        if !has_attribute(element, "on:click") && !has_attribute(element, "gpui:on-click") {
+            return Err(syn::Error::new_spanned(
+                &element.tag,
+                "buttons require on:click or gpui:on-click",
+            ));
+        }
+
+        let spec = self.read(&button_spec_tokens(self, element, "")?);
+        let fallback = fallback_id(element.tag.span());
+
+        let label = (!has_attribute(element, "aria-label")
+            && !has_attribute(element, "gpui:aria-label"))
+        .then(|| literal_label(element))
+        .flatten()
+        .map(|label| {
+            let label = LitStr::new(&label, Span::call_site());
+
+            quote!(let __rake_node = #rake::portable::gpui::NodeExt::gpui_aria_label(__rake_node, #label);)
+        });
+
+        self.finish(
+            element,
+            quote! {
+                let __rake_spec = #spec;
+                let __rake_node =
+                    #rake::portable::gpui::button(&mut *#cx, __rake_spec, #fallback);
+                #label
+            },
+        )
+    }
+
+    /// Builds the views of `nodes` in document order; control flow flattens
+    /// into the surrounding children.
+    pub(super) fn child_vec(&mut self, nodes: &[Node]) -> syn::Result<TokenStream> {
+        let views = Ident::new("__rake_views", Span::mixed_site());
+        let pushes = self.pushes(nodes, &views)?;
+
+        let rake = self.rake;
+
+        Ok(quote! {{
+            let mut #views = ::std::vec::Vec::<#rake::gpui::AnyElement>::new();
+            #pushes
+            #views
+        }})
+    }
+
+    fn pushes(&mut self, nodes: &[Node], views: &Ident) -> syn::Result<TokenStream> {
+        nodes.iter().map(|node| self.push(node, views)).collect()
+    }
+
+    fn push(&mut self, node: &Node, views: &Ident) -> syn::Result<TokenStream> {
+        let rake = self.rake;
+        let param = self.param;
+        let cx = self.cx;
+
+        Ok(match node {
+            Node::Element(element) => {
+                let view = self.element(element)?.into_single()?;
+
+                quote!(#views.push(#view);)
+            }
+            Node::Text(text) => {
+                quote!(#views.push(<#param as #rake::portable::Backend>::text(&mut *#cx, #text));)
+            }
+            Node::Expression(expression) => {
+                let value = self.read(expression);
+
+                quote!(#views.push(#rake::gpui::IntoElement::into_any_element(#value));)
+            }
+            Node::If {
+                condition,
+                then_nodes,
+                else_nodes,
+            } => {
+                let condition = if binds(condition) {
+                    condition.to_token_stream()
+                } else {
+                    self.read(condition)
+                };
+
+                let then_views = self.pushes(then_nodes, views)?;
+
+                if else_nodes.is_empty() {
+                    quote!(if #condition { #then_views })
+                } else {
+                    let else_views = self.pushes(else_nodes, views)?;
+
+                    quote!(if #condition { #then_views } else { #else_views })
+                }
+            }
+            Node::Match { expression, arms } => {
+                let expression = self.read(expression);
+                let mut bodies = TokenStream::new();
+
+                for arm in arms {
+                    let pattern = &arm.pattern;
+                    let guard = arm.guard.as_ref().map(|guard| quote!(if #guard));
+                    let body = self.pushes(&arm.children, views)?;
+
+                    bodies.extend(quote!(#pattern #guard => { #body },));
+                }
+
+                quote!(match #expression { #bodies })
+            }
+            Node::For {
+                pattern,
+                iterator,
+                children,
+            } => {
+                let [Node::Element(row)] = children.as_slice() else {
+                    return Err(syn::Error::new_spanned(
+                        iterator,
+                        "keyed loops require exactly one child element",
+                    ));
+                };
+
+                let key = attribute(row, "id").ok_or_else(|| {
+                    syn::Error::new_spanned(&row.tag, "keyed rows require a stable id expression")
+                })?;
+
+                // On a component row the `id` attribute is the loop key, not a prop.
+                let view = if row.kind() == ElementKind::Component {
+                    self.component(row, true)?.into_single()?
+                } else {
+                    self.element(row)?.into_single()?
+                };
+
+                let key = self.read(key);
+                let iterator_tokens = self.read(iterator);
+                let start = iterator.span().start();
+                let line = start.line as u32;
+                let column = start.column as u32 + 1;
+                let keys = Ident::new("__rake_keys", Span::mixed_site());
+                let row_key = Ident::new("__rake_key", Span::mixed_site());
+
+                quote! {{
+                    let mut #keys = ::std::collections::HashSet::new();
+
+                    for #pattern in #iterator_tokens {
+                        let #row_key = ::std::string::ToString::to_string(&(#key));
+
+                        ::std::assert!(
+                            #keys.insert(::std::clone::Clone::clone(&#row_key)),
+                            "duplicate view key",
+                        );
+
+                        #cx.scope(
+                            ("rake::view::row", ::std::file!(), #line, #column, #row_key),
+                            |#cx| {
+                                let _ = &#cx;
+                                #views.push(#view);
+                            },
+                        );
+                    }
+                }}
+            }
+        })
+    }
+
+    /// The source location of one element, for diagnostics.
+    pub(super) fn locate(&self, span: Span) -> TokenStream {
+        location(span, self.rake)
+    }
+
+    pub(super) fn click_handler(&self, expression: &Expr) -> syn::Result<TokenStream> {
+        adapt_click_handler(expression, self.cx)
+    }
+}

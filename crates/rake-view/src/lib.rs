@@ -48,7 +48,7 @@ pub mod portable {
 
         /// Creates a setup context that does not open a construction pass.
         ///
-        /// [`Setup::scope`] uses this for the scoped child owner: on backends
+        /// [`Setup::scope_instance`] uses this for the scoped child owner: on backends
         /// whose [`Backend::root`] defers the view construction, the scoped
         /// setup only hosts `instantiate` — prop signals, memos, and instance
         /// context — and never evaluates markup, so ending a pass here would
@@ -118,6 +118,22 @@ pub mod portable {
         /// previously seen key, that scoped owner is disposed when the pass
         /// ends.
         pub fn scope<K, R>(&mut self, key: K, build: impl FnOnce(&mut Setup<B>) -> R) -> R
+        where
+            K: Eq + Hash + 'static,
+        {
+            let scoped = self.cx.scope_child(key);
+            let ambient = self.ambient.clone();
+            let mut setup = Self::new(scoped, ambient);
+
+            build(&mut setup)
+        }
+
+        /// The scope `#[rake::component]` hosts `instantiate` in.
+        ///
+        /// Unlike [`Setup::scope`] it opens no construction pass, because the
+        /// component's markup runs later, inside [`Backend::root`].
+        #[doc(hidden)]
+        pub fn scope_instance<K, R>(&mut self, key: K, build: impl FnOnce(&mut Setup<B>) -> R) -> R
         where
             K: Eq + Hash + 'static,
         {

@@ -351,25 +351,21 @@ eagerly. No shadow tree exists on either backend.
 
 ## GPUI-only attributes: per-node hooks
 
-GPUI-only surfaces never wrap whole trees. They are namespaced attributes that
-lower to a per-node `Ext` payload consumed by `container`/`button` (and later
-specialized nodes). The lowering emits, for each `gpui:`-prefixed attribute, a
-call on a backend extension trait:
+GPUI-only surfaces never wrap whole trees. They are namespaced attributes on
+one element. Hook values name GPUI types (handles, listeners, style closures),
+so they can only be type-checked where the backend is known to be GPUI:
 
-```rust
-// gpui:focus={&handle}  gpui:key-context="Fieldnotes"  gpui:style={move |s| …}
-let mut __ext = <B as #rake::portable::Backend>::Ext::default();
-<#rake::portable::gpui::NodeExt>::focus(&mut __ext, &#handle);
-<#rake::portable::gpui::NodeExt>::key_context(&mut __ext, "Fieldnotes");
-<#rake::portable::gpui::NodeExt>::style(&mut __ext, #closure);
-// …then container(cx, spec, children, events, __ext)
-```
+| Markup | `gpui:` attribute |
+| --- | --- |
+| `view!(gpui setup => …)` | Applied to the element through `rake::portable::gpui::NodeExt`. |
+| `view!(zgx …)` | Skipped with one warning; the value is not expanded. |
+| `view!(portable …)`, `#[rake::component]` | Compile error naming `view!(gpui …)` and `<native>`. |
+| plain `view!` | Compile error: write the attribute without the prefix. |
 
-`NodeExt` is implemented for `GpuiNodeExt` (stores `FocusHandle`s, key context,
-`Rc` style closures, GPUI-native event handlers, typed ARIA roles) and for
-`()` — the zgx payload — where every method is a no-op that calls
-`warn_unsupported(B::NAME, "gpui:<attr>", location)`. Unsupported hooks are
-therefore skip-and-warn, never compile errors, per the RFC.
+This replaces the earlier plan to lower hooks generically to `NodeExt` calls
+with a no-op `()` payload: a backend-generic `B` cannot accept a value whose
+type only exists in GPUI. `NodeExt` is an extension trait on `Stateful<Div>`,
+and `GpuiNodeExt` (`Backend::Ext`) stays empty.
 
 Initial hook vocabulary (grow as migration demands):
 
@@ -384,54 +380,56 @@ Initial hook vocabulary (grow as migration demands):
 | `gpui:aria-label={…}` / `gpui:aria-*={…}` | dynamic ARIA | `aria-label={note.display_title()…}`, `aria-expanded` |
 | `gpui:scroll` / `gpui:tab-navigation` | flags/handles | scroll regions, tab order |
 
-### Worked case: `examples/notes/src/view.rs`
+### Render-fn sites are not migrated yet
 
-The notes view is a `Render::render` on `NotesView` — the hardest case because
-it combines re-render semantics, entity-bound listeners, focus handles, style
-closures, entity-backed editors, and dynamic ARIA in one tree. Under this
-design it does **not** become whole-tree native:
+`examples/notes`, `examples/view` and the other existing `view!` sites inside
+`Render` stay on `expand_unified`. That emitter already builds GPUI elements
+directly, so there is no shadow tree to remove, and moving a site onto the
+portable vocabulary today would change its behaviour:
 
-- The tree stays backend-generic: `if`/`for`/`match` lower to neutral
-  `conditional`/`keyed`; `class="…"` utilities and literal `id`s stay neutral;
-  `{format!(…)}` text children become `bound_text`.
-- `style={|s| s.bg(rgb(INK))…}` → `gpui:style` on that one node.
-- `key-context` + `on:key-down={cx.listener(Self::key)}` → `gpui:key-context`
-  + `gpui:on-key-down` on the root node only.
-- `on:click={cx.listener(…)}` → `gpui:on-click` per button.
-- `focus={&title_focus}` → `gpui:focus` on the two editor wrappers.
-- `{fill_input(Input::new(&self.search))}` → `<native>{fill_input(…)}</native>`
-  per editor (entity elements are `AnyElement` on GPUI); the borrow of
-  `self.search` is hoisted to `let search = self.search.clone()` because
-  `<native>` closures are `'static`.
-- `role={…}`, dynamic `aria-label`/`aria-expanded` → `gpui:` ARIA hooks.
-- Plain-field children (`{error.clone()}`, `{notes.len().to_string()}`,
-  `{note.display_title().to_string()}` inside keyed rows) capture `self` by
-  reference and cannot satisfy `bound_text`'s `'static` compute. Migration
-  rule: hoist owned snapshots before `view!` (`let error = error.clone();`)
-  or convert hot values to neutral signals. This is the main mechanical cost
-  of the migration and is why the codemod flags expression children for
-  review.
+- no semantic roles for headings, landmarks, lists or paragraphs, and no
+  heading typography;
+- no paragraph text composition, `a`, `img`, `svg`, `hr`, `<view entity>`,
+  `on:` action handlers or `disabled`;
+- portable buttons take no keyboard focus and have no keyboard activation;
+- the neutral class interpreter has no `hover:`, `focus-visible:` or
+  `disabled:` variants and does not resolve `rake::theme!` names;
+- portable nodes carry no inspection metadata, so the inspector and control
+  protocol cannot see them.
 
-Net effect: ~15 `gpui:`/`native` annotations in a 1,200-line view, all
-per-node; zero whole-tree escape hatches.
+Borrows and listeners are no longer obstacles (see below).
+Migrating these sites needs either vocabulary parity or a decision to keep
+the concrete GPUI emitter (see "Open decision for step 9").
 
 ## Render-context `view!` (non-component sites)
 
-`examples/view` and `examples/notes` call `view!` inside `Render::render`
-with `cx: &mut Context<Self>` + `window`, not inside `#[rake::component]`.
-The single lowering still applies: the migration wraps each such body as
+An ordinary `Render` implementation hosts portable markup like this:
 
 ```rust
 let mut setup = rake::portable::gpui::setup(window, cx); // per-entity owner + ambient
-rake::view! { setup => … }
+
+rake::view!(gpui setup => …)
 ```
 
-`setup(window, cx)` (GPUI-backend helper, not a trait method) mints a
-`Setup<GpuiBackend>` backed by a per-entity neutral owner stored in a GPUI
-`Global` keyed by `EntityId` (created on first render, disposed via
-`cx.on_release`), with `GpuiAmbient` carrying `AsyncApp` + the node registry +
-dirty sink. Constructors are idempotent via `(owner, location)` registry keys,
-so re-render is safe; reactive nodes return their retained entities.
+`setup(window, cx)` returns a `HostSetup`, which derefs to
+`Setup<GpuiDirectBackend>`. Each entity gets one neutral owner, stored in a
+GPUI `Global` keyed by `EntityId` and disposed through `cx.on_release`.
+Dropping the `HostSetup` at the end of `render` sweeps state the pass no longer
+built and subscribes the entity to every signal and memo read during the pass.
+
+`view!(gpui …)` does not use the deferred `conditional`/`keyed` nodes. Those
+closures are `'static` and re-run only on signal changes, so they cannot hold
+`cx.listener` or borrows of `self`, and values read from plain fields would go
+stale. Instead:
+
+- `if`, `for` and `match` are ordinary Rust, evaluated by each render;
+- a `for` row runs in `Setup::scope` keyed by its `id`, so component state
+  follows the row across reorders and is dropped with it;
+- expressions that name `setup` see the neutral `Cx`;
+- `cx.listener` and `self` borrows work with no hoisting.
+
+No snapshot-hoisting codemod is needed, so
+`scripts/migrate-view-phase3.py` is unchanged.
 
 ## Cutover plan
 
@@ -474,6 +472,19 @@ gates every GPUI-visible step — no regression beyond noise.
 - **Identity includes an occurrence counter and explicit scopes** (see
   "Identity when one `view!` site runs more than once per owner").
 - Implementation proceeds with steps 2-4.
+
+## Open decision for step 9
+
+Deleting `expand_unified` assumes the portable vocabulary covers what the
+concrete GPUI emitter does. It does not yet (see "Render-fn sites are not
+migrated yet"). The options:
+
+1. **Keep one grammar and per-backend emitters** (recommended):
+   `expand_unified` stays as the concrete GPUI emitter, portable markup covers
+   the shared subset, and parity grows where a second backend needs it.
+2. **Grow the portable vocabulary to parity first**, then delete. This adds
+   roles, text composition, links, images, actions, focusable buttons, class
+   variants, app theme names and inspection metadata to the neutral contract.
 
 ## Risks and open questions
 

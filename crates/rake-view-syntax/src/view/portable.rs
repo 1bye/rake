@@ -17,7 +17,7 @@ use super::{AttributeValue, Element, ElementKind, Node, View};
 /// A spread arises only from the `{children}` splice inside a portable
 /// component: the expression evaluates to [`portable::Children`], which
 /// expands to several child views rather than one.
-struct Expanded {
+pub(super) struct Expanded {
     tokens: TokenStream,
     spread: bool,
 }
@@ -38,7 +38,7 @@ impl Expanded {
     }
 
     /// Returns the tokens when the expansion produces exactly one view.
-    fn into_single(self) -> syn::Result<TokenStream> {
+    pub(super) fn into_single(self) -> syn::Result<TokenStream> {
         if self.spread {
             return Err(syn::Error::new(
                 Span::call_site(),
@@ -51,15 +51,33 @@ impl Expanded {
 }
 
 /// Mutable lowering state shared by every expansion helper.
-struct Lower<'a> {
-    rake: &'a TokenStream,
-    param: &'a TokenStream,
-    cx: &'a Ident,
+pub(super) struct Lower<'a> {
+    pub(super) rake: &'a TokenStream,
+    pub(super) param: &'a TokenStream,
+    pub(super) cx: &'a Ident,
     counter: u32,
     children: Option<&'a Ident>,
+    /// Set by `view!(gpui …)`: build inline in a GPUI render (see `gpui.rs`).
+    pub(super) inline: bool,
 }
 
 impl<'a> Lower<'a> {
+    pub(super) fn new(
+        rake: &'a TokenStream,
+        param: &'a TokenStream,
+        cx: &'a Ident,
+        children: Option<&'a Ident>,
+    ) -> Self {
+        Self {
+            rake,
+            param,
+            cx,
+            counter: 0,
+            children,
+            inline: false,
+        }
+    }
+
     fn next_binding(&mut self) -> Ident {
         let index = self.counter;
 
@@ -110,19 +128,13 @@ impl View {
             .cloned()
             .unwrap_or_else(|| Ident::new("cx", proc_macro2::Span::call_site()));
 
-        let mut lower = Lower {
-            rake,
-            param,
-            cx: &cx,
-            counter: 0,
-            children,
-        };
+        let mut lower = Lower::new(rake, param, &cx, children);
 
         lower.element(root).and_then(Expanded::into_single)
     }
 }
 
-fn attribute<'a>(element: &'a Element, name: &str) -> Option<&'a Expr> {
+pub(super) fn attribute<'a>(element: &'a Element, name: &str) -> Option<&'a Expr> {
     element
         .attributes
         .iter()
@@ -153,7 +165,7 @@ fn literal_string(expression: &Expr) -> Option<String> {
     }
 }
 
-fn location(span: Span, rake: &TokenStream) -> TokenStream {
+pub(super) fn location(span: Span, rake: &TokenStream) -> TokenStream {
     let start = span.start();
     let line = start.line as u32;
     let column = start.column as u32 + 1;
@@ -253,7 +265,7 @@ fn direction(lower: &Lower<'_>, element: &Element) -> TokenStream {
     }
 }
 
-fn spec_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
+pub(super) fn spec_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
     let rake = lower.rake;
 
     let id = attribute(element, "id").map_or_else(
@@ -298,6 +310,52 @@ fn spec_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream>
     })
 }
 
+pub(super) fn button_spec_tokens(
+    lower: &Lower<'_>,
+    element: &Element,
+    label: &str,
+) -> syn::Result<TokenStream> {
+    let rake = lower.rake;
+
+    let id = attribute(element, "id").map_or_else(
+        || quote!(id: ::core::option::Option::None,),
+        |expression| quote!(id: ::core::option::Option::Some(::std::string::ToString::to_string(&(#expression))),),
+    );
+
+    let aria = attribute(element, "aria-label").and_then(literal_string).map_or_else(
+        || quote!(aria_label: ::core::option::Option::None,),
+        |label| {
+            let literal = LitStr::new(&label, proc_macro2::Span::call_site());
+
+            quote!(aria_label: ::core::option::Option::Some(::std::string::String::from(#literal)),)
+        },
+    );
+
+    let class = class_literals(element)?.map_or_else(
+        || quote!(class: ::core::option::Option::None,),
+        |(classes, _)| {
+            let literal = LitStr::new(&classes, proc_macro2::Span::call_site());
+
+            quote!(class: ::core::option::Option::Some(::std::string::String::from(#literal)),)
+        },
+    );
+
+    let style = style_tokens(lower, element)?;
+    let location = lower.locate(element.tag.span());
+    let label = LitStr::new(label, proc_macro2::Span::call_site());
+
+    Ok(quote! {
+        #rake::portable::ButtonSpec {
+            #id
+            #aria
+            label: ::std::string::String::from(#label),
+            #class
+            style: #style,
+            location: #location,
+        }
+    })
+}
+
 fn closure_arity(expression: &Expr) -> Option<usize> {
     if let Expr::Closure(closure) = expression {
         Some(closure.inputs.len())
@@ -306,7 +364,7 @@ fn closure_arity(expression: &Expr) -> Option<usize> {
     }
 }
 
-fn adapt_click_handler(expression: &Expr, cx: &Ident) -> syn::Result<TokenStream> {
+pub(super) fn adapt_click_handler(expression: &Expr, cx: &Ident) -> syn::Result<TokenStream> {
     match closure_arity(expression) {
         Some(0) => Ok(quote!(move |_event, #cx| {
             let _ = &#cx;
@@ -325,7 +383,7 @@ fn adapt_key_handler(expression: &Expr, cx: &Ident) -> syn::Result<TokenStream> 
     adapt_click_handler(expression, cx)
 }
 
-fn events_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
+pub(super) fn events_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
     let cx = lower.cx;
     let rake = lower.rake;
 
@@ -340,10 +398,13 @@ fn events_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStrea
         let portable = matches!(
             attribute.name.as_str(),
             "id" | "class" | "aria-label" | "on:click" | "on:key-down" | "on:key-up"
-        );
+        ) || (lower.inline && attribute.name.starts_with("gpui:"));
 
         if !portable {
             let escape = match attribute.name.as_str() {
+                name if name.starts_with("gpui:") => {
+                    "gpui: hooks need a concrete GPUI render; use `view!(gpui setup => …)` there, or the `<native>` element inside a backend-generic component"
+                }
                 "style" => {
                     "GPUI style closures are not portable; use typed portable class utilities or the per-node native embed escape hatch (the `<native>` element in a concrete backend context)"
                 }
@@ -405,7 +466,7 @@ fn events_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStrea
 }
 
 impl<'a> Lower<'a> {
-    fn element(&mut self, element: &Element) -> syn::Result<Expanded> {
+    pub(super) fn element(&mut self, element: &Element) -> syn::Result<Expanded> {
         match element.kind() {
             ElementKind::Container(_)
             | ElementKind::List
@@ -426,6 +487,10 @@ impl<'a> Lower<'a> {
     }
 
     fn container(&mut self, element: &Element) -> syn::Result<Expanded> {
+        if self.inline {
+            return self.inline_container(element).map(Expanded::single);
+        }
+
         let rake = self.rake;
         let param = self.param;
         let cx = self.cx;
@@ -458,6 +523,9 @@ impl<'a> Lower<'a> {
         }
 
         match element.children.as_slice() {
+            [Node::Expression(expression)] if self.inline => Ok(Expanded::single(quote! {
+                #rake::gpui::IntoElement::into_any_element(#expression)
+            })),
             [Node::Expression(expression)] => Ok(Expanded::single(quote! {
                 <#param as #rake::portable::Backend>::embed_native(move || #expression)
             })),
@@ -473,6 +541,10 @@ impl<'a> Lower<'a> {
     }
 
     fn button(&mut self, element: &Element) -> syn::Result<Expanded> {
+        if self.inline {
+            return self.inline_button(element).map(Expanded::single);
+        }
+
         let rake = self.rake;
         let param = self.param;
         let cx = self.cx;
@@ -502,46 +574,22 @@ impl<'a> Lower<'a> {
                 syn::Error::new_spanned(&element.tag, "portable buttons require on:click")
             })?;
 
-        let handler = adapt_click_handler(handler.expression()?, cx)?;
+        for attribute in &element.attributes {
+            if attribute.name.starts_with("gpui:") {
+                return Err(syn::Error::new(
+                    attribute.span,
+                    "gpui: hooks need a concrete GPUI render; use `view!(gpui setup => …)` there, or the `<native>` element inside a backend-generic component",
+                ));
+            }
+        }
 
-        let id = attribute(element, "id").map_or_else(
-            || quote!(id: ::core::option::Option::None,),
-            |expression| quote!(id: ::core::option::Option::Some(::std::string::ToString::to_string(&(#expression))),),
-        );
-
-        let aria = attribute(element, "aria-label").and_then(literal_string).map_or_else(
-            || quote!(aria_label: ::core::option::Option::None,),
-            |label| {
-                let literal = LitStr::new(&label, proc_macro2::Span::call_site());
-
-                quote!(aria_label: ::core::option::Option::Some(::std::string::String::from(#literal)),)
-            },
-        );
-
-        let class = class_literals(element)?.map_or_else(
-            || quote!(class: ::core::option::Option::None,),
-            |(classes, _)| {
-                let literal = LitStr::new(&classes, proc_macro2::Span::call_site());
-
-                quote!(class: ::core::option::Option::Some(::std::string::String::from(#literal)),)
-            },
-        );
-
-        let style = style_tokens(self, element)?;
-        let location = location(element.tag.span(), rake);
-        let label = LitStr::new(&label, proc_macro2::Span::call_site());
+        let handler = self.click_handler(handler.expression()?)?;
+        let spec = button_spec_tokens(self, element, &label)?;
 
         let constructed = quote! {
             <#param as #rake::portable::Backend>::button(
                 #cx,
-                #rake::portable::ButtonSpec {
-                    #id
-                    #aria
-                    label: ::std::string::String::from(#label),
-                    #class
-                    style: #style,
-                    location: #location,
-                },
+                #spec,
                 #handler,
                 ::core::default::Default::default(),
             )
@@ -795,7 +843,7 @@ impl<'a> Lower<'a> {
     /// Attributes become fields of the generated props struct; nested markup
     /// is collected under the caller's owner into `Children<B>`; `{..base}`
     /// becomes struct-update syntax on the props struct.
-    fn component(&mut self, element: &Element, skip_id: bool) -> syn::Result<Expanded> {
+    pub(super) fn component(&mut self, element: &Element, skip_id: bool) -> syn::Result<Expanded> {
         let tag = element.tag_path();
 
         let Some(last) = tag.segments.last() else {
@@ -850,6 +898,13 @@ impl<'a> Lower<'a> {
         for attribute in &element.attributes {
             if skip_id && attribute.name == "id" {
                 continue;
+            }
+
+            if attribute.name.starts_with("gpui:") {
+                return Err(syn::Error::new(
+                    attribute.span,
+                    "gpui: hooks apply to built-in elements, not component tags",
+                ));
             }
 
             if attribute.name == "children" {
@@ -942,8 +997,13 @@ impl<'a> Lower<'a> {
         } else if element.children.is_empty() {
             TokenStream::new()
         } else {
-            let children = self.expanded_children(&element.children)?;
-            let vec = self.children_vec(&children);
+            let vec = if self.inline {
+                self.child_vec(&element.children)?
+            } else {
+                let children = self.expanded_children(&element.children)?;
+
+                self.children_vec(&children)
+            };
 
             quote! {
                 let __rake_children = #rake::portable::Children::new(#vec);

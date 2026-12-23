@@ -675,3 +675,62 @@ fn owner_resources_dispose_in_shared_order() {
     assert_eq!(events, ["cleanup-inner", "cleanup-outer", "signal"]);
     assert_eq!(drops.borrow().as_slice(), ["task", "retained"]);
 }
+
+#[test]
+fn tracked_reads_notify_once_until_the_subscription_drops() {
+    let (runtime, _harness, mut cx) = runtime();
+    let signal = cx.signal(1);
+    let unread = cx.signal(1);
+    let changes = Rc::new(Cell::new(0));
+
+    let notify = || {
+        let changes = changes.clone();
+
+        move || changes.set(changes.get() + 1)
+    };
+
+    let tracking = cx.track();
+
+    signal.get(&cx);
+
+    let subscription = tracking.subscribe(notify()).expect("a signal was read");
+
+    unread.set(&cx, 2);
+    runtime.flush();
+
+    assert_eq!(changes.get(), 0, "unread signals do not notify");
+
+    signal.set(&cx, 2);
+    runtime.flush();
+    signal.set(&cx, 3);
+    runtime.flush();
+
+    assert_eq!(changes.get(), 1, "a subscription is one-shot");
+
+    drop(subscription);
+
+    let tracking = cx.track();
+
+    signal.get(&cx);
+    drop(tracking.subscribe(notify()));
+    signal.set(&cx, 4);
+    runtime.flush();
+
+    assert_eq!(changes.get(), 1, "dropping removes the subscriber");
+}
+
+#[test]
+fn tracking_without_reads_subscribes_nothing() {
+    let (_runtime, _harness, mut cx) = runtime();
+    let signal = cx.signal(1);
+
+    let tracking = cx.track();
+
+    assert!(tracking.subscribe(|| {}).is_none());
+
+    // A dropped tracking pops its frame, so later reads are not collected.
+    drop(cx.track());
+    signal.get(&cx);
+
+    assert!(!cx.is_tracking());
+}

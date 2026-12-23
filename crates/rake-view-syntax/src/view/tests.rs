@@ -990,3 +990,69 @@ fn dbg_portable_interp_expansion() {
 
     println!("{}", expanded);
 }
+
+fn expand_gpui(source: &str) -> syn::Result<String> {
+    let expanded = syn::parse_str::<View>(source)?.expand_gpui(&quote!(::renamed))?;
+
+    syn::parse2::<syn::Expr>(expanded.clone()).expect("expands to one Rust expression");
+
+    Ok(expanded.to_string())
+}
+
+#[test]
+fn gpui_selector_builds_elements_inline_with_hooks() {
+    let text = expand_gpui(
+        r#"setup => <div gpui:key-context="Counter" gpui:on-key-down={cx.listener(Self::key)}>
+            for row in &self.rows {
+                <button id={row.id} on:click={move |cx| {}}>"Pick"</button>
+            }
+        </div>"#,
+    )
+    .expect("markup lowers");
+
+    assert!(text.contains("gpui_key_context"), "{text}");
+    assert!(text.contains("on_key_down"), "{text}");
+    assert!(text.contains("setup . scope"), "{text}");
+    // Nothing is deferred, so render borrows stay usable.
+    assert!(!text.contains("keyed"), "{text}");
+    assert!(!text.contains("conditional"), "{text}");
+}
+
+#[test]
+fn gpui_selector_diagnostics_name_the_problem() {
+    for (source, expected) in [
+        ("setup => <div gpui:nope={1}/>", "unknown `gpui:nope` hook"),
+        (
+            "setup => <button>\"Go\"</button>",
+            "buttons require on:click or gpui:on-click",
+        ),
+        (
+            "setup => <div>for row in rows { <p>{row}</p> }</div>",
+            "keyed rows require a stable id expression",
+        ),
+        ("setup => <Card gpui:tooltip={hint}/>", "not component tags"),
+    ] {
+        let error = expand_gpui(source).expect_err(source);
+
+        assert!(error.to_string().contains(expected), "{source}: {error}");
+    }
+}
+
+#[test]
+fn gpui_hooks_are_rejected_outside_a_gpui_render() {
+    let source = r#"cx => <div gpui:key-context="Counter"/>"#;
+
+    let generic = expand_portable(source).expect_err("generic markup rejects hooks");
+
+    assert!(
+        generic.to_string().contains("view!(gpui setup"),
+        "{generic}"
+    );
+
+    let plain = expand(source).expect_err("plain view! rejects hooks");
+
+    assert!(
+        plain.to_string().contains("without the gpui: prefix"),
+        "{plain}"
+    );
+}

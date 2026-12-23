@@ -193,7 +193,28 @@ fn attributes(
     textual: bool,
     key_override: Option<&syn::Ident>,
 ) -> syn::Result<TokenStream> {
+    let mut skipped = TokenStream::new();
+
     for attribute in &element.attributes {
+        // GPUI-only hooks degrade to one warning. Their values are not
+        // expanded, because they name types this backend does not have.
+        if attribute.name.starts_with("gpui:") {
+            let name = &attribute.name;
+            let start = attribute.span.start();
+            let line = start.line as u32;
+            let column = start.column as u32 + 1;
+
+            skipped.extend(quote_spanned! {attribute.span=>
+                #rake::portable::portable::warn_unsupported(
+                    "zgx",
+                    #name,
+                    &#rake::portable::portable::SourceLocation::new(::std::file!(), #line, #column),
+                );
+            });
+
+            continue;
+        }
+
         if attribute.action().is_some() {
             return Err(syn::Error::new(
                 attribute.span,
@@ -258,6 +279,13 @@ fn attributes(
         };
 
         view.extend(quote_spanned!(attribute.span=> #method));
+    }
+
+    if !skipped.is_empty() {
+        view = quote!({
+            #skipped
+            #view
+        });
     }
 
     Ok(view)

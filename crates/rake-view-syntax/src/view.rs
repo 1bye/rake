@@ -828,6 +828,9 @@ fn parse_attribute(input: ParseStream<'_>, tag: Tag) -> syn::Result<ParsedAttrib
         if name == "class" {
             name.push(':');
             name.push_str(&parse_class_name(input)?);
+        } else if name == "gpui" {
+            name.push(':');
+            name.push_str(&input.call(Ident::parse_any)?.to_string());
         } else if name == "on" {
             let path = input.call(syn::Path::parse_mod_style)?;
 
@@ -939,7 +942,13 @@ fn boolean_attribute(tag: Tag, name: &str) -> bool {
     tag == Tag::Component
         || matches!(
             name,
-            "select-text" | "disabled" | "wrap" | "ellipsis" | "tab-navigation" | "aria-expanded"
+            "select-text"
+                | "disabled"
+                | "wrap"
+                | "ellipsis"
+                | "tab-navigation"
+                | "aria-expanded"
+                | "gpui:tab-navigation"
         )
 }
 
@@ -1857,6 +1866,16 @@ impl Element {
                 continue;
             }
 
+            if attribute.name.starts_with("gpui:") {
+                return Err(syn::Error::new(
+                    attribute.span,
+                    format!(
+                        "`{}` belongs to `view!(gpui setup => …)`; plain view! takes the attribute without the gpui: prefix",
+                        attribute.name
+                    ),
+                ));
+            }
+
             let method = match attribute.name.as_str() {
                 "id" => continue,
                 "disabled" | "focus" | "tabindex" | "tab-navigation" => continue,
@@ -2188,6 +2207,7 @@ pub(crate) mod classes;
 mod component;
 mod diagnostics;
 mod events;
+mod gpui;
 mod inspection;
 mod paragraph;
 mod portable;
