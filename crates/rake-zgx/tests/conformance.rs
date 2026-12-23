@@ -4,7 +4,9 @@
 //! over a locally ticked executor, and input delivered to the document.
 
 use rake_reactive::{Cx, Runtime};
-use rake_view_conformance::{Accessible, Harness, KnownGap, Painted, ViewOf, conformance_suite};
+use rake_view_conformance::{
+    Accessible, Harness, KnownGap, Painted, ViewOf, conformance_suite, widget_suite,
+};
 use rake_view_core::portable::{Color, Key, Modifiers, Setup, UnsupportedOperation};
 use rake_zgx::portable::theme::{self, ModePreference};
 use rake_zgx::portable::{ZgxBackend, ZgxHooks, mount};
@@ -299,3 +301,5 @@ const GAPS: &[KnownGap] = &[
 ];
 
 conformance_suite!(Zgx, GAPS);
+
+widget_suite!(Zgx, &[]);

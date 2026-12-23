@@ -1,0 +1,16 @@
+[package]
+name = "rake-ui-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Renderer-neutral Rake widgets: behaviour, theme tokens and portable views"
+
+[lints]
+workspace = true
+
+[dependencies]
+rake = { package = "rake-view-core", version = "=0.1.0-alpha.7", path = "../rake-view", features = ["portable-macros"] }
+rake-theme = { version = "=0.1.0-alpha.7", path = "../rake-theme" }

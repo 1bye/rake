@@ -42,6 +42,9 @@ An unrecognized token (for example `bg-not-a-token`) stays an
 `Unsupported` style item: the backend skips it and logs a deduplicated
 warning instead of failing compilation.
 
+The portable widgets in `crates/rake-ui-core` use only these token utilities for
+color, type and radius, so replacing the theme restyles them.
+
 ## Installing a theme
 
 Install once per portable runtime, on the root context, before constructing

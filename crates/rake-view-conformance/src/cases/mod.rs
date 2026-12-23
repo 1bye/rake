@@ -14,6 +14,7 @@ pub mod resources;
 pub mod statics;
 pub mod style;
 pub mod unsupported;
+pub mod widgets;
 
 /// An ordered record of what components and handlers did.
 #[derive(Clone, Default)]
