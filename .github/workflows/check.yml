@@ -95,6 +95,11 @@ jobs:
           cargo clippy -p rake-reactive -p rake-view-core -p rake-view-conformance --lib --locked -- -D warnings
           cargo check -p rake-reactive -p rake-view-core --lib --target wasm32-unknown-unknown --locked
           cargo test -p rake-reactive --locked
+      # The third-backend readiness check: a test-only backend on public APIs.
+      - name: Record backend conformance
+        run: |
+          cargo clippy -p rake-record-backend --all-targets --locked -- -D warnings
+          cargo test -p rake-view-core -p rake-record-backend --locked
       # Example packages enable updates on the facade, so retain the standalone default graph.
       - run: cargo check -p rake-app --lib --target wasm32-unknown-unknown --locked
       - name: Default Wasm lints

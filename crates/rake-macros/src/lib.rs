@@ -127,7 +127,13 @@ use rake_view_syntax as view;
 pub fn view(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as view::View);
 
-    let expanded = facade().and_then(|rake| {
+    let resolved = if input.has_explicit_portable_backend() {
+        portable_facade()
+    } else {
+        facade()
+    };
+
+    let expanded = resolved.and_then(|rake| {
         if input.has_explicit_portable_backend() {
             let backend = quote!(B);
 
@@ -181,21 +187,38 @@ fn zgx_facade() -> syn::Result<Tokens> {
 }
 
 fn facade() -> syn::Result<Tokens> {
-    let (package, found) = [
+    resolve_facade([
         "rake-app",
         "rak",
         "rake-gpui",
         "rake-core",
         "rake-view-core",
-    ]
-    .into_iter()
-    .find_map(|package| crate_name(package).ok().map(|found| (package, found)))
-    .ok_or_else(|| {
-        syn::Error::new(
-            proc_macro2::Span::call_site(),
-            "a rake-app, rake-gpui, rake-view-core or rake-core dependency is required",
-        )
-    })?;
+    ])
+}
+
+/// The facade for portable views. `rake-core` has no `portable` module, so it
+/// must not win over the crate that does.
+#[cfg(any(feature = "view", feature = "components"))]
+fn portable_facade() -> syn::Result<Tokens> {
+    resolve_facade([
+        "rake-app",
+        "rak",
+        "rake-gpui",
+        "rake-view-core",
+        "rake-core",
+    ])
+}
+
+fn resolve_facade(packages: [&'static str; 5]) -> syn::Result<Tokens> {
+    let (package, found) = packages
+        .into_iter()
+        .find_map(|package| crate_name(package).ok().map(|found| (package, found)))
+        .ok_or_else(|| {
+            syn::Error::new(
+                proc_macro2::Span::call_site(),
+                "a rake-app, rake-gpui, rake-view-core or rake-core dependency is required",
+            )
+        })?;
 
     match (package, found) {
         // Without a dependency rename, Cargo uses the facade library target name.

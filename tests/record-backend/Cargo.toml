@@ -1,0 +1,26 @@
+[package]
+name = "rake-record-backend"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Test-only in-memory portable backend: the third-backend readiness check"
+
+[lints]
+workspace = true
+
+[dependencies]
+futures = { version = "0.3", features = ["executor"] }
+rake-theme = { version = "=0.1.0-alpha.7", path = "../../crates/rake-theme" }
+rake-view-core = { version = "=0.1.0-alpha.7", path = "../../crates/rake-view" }
+taffy = { version = "0.15", default-features = false, features = ["std", "taffy_tree", "flexbox"] }
+
+[dev-dependencies]
+portable-counter = { path = "../../examples/portable-counter" }
+# Unused at run time: with it present, macro expansion in these tests proves
+# that `rake-core` does not shadow the portable facade.
+rake-core = { version = "=0.1.0-alpha.7", path = "../../crates/rake-core" }
+rake-view-conformance = { path = "../../crates/rake-view-conformance" }
+rake-view-core = { version = "=0.1.0-alpha.7", path = "../../crates/rake-view", features = ["portable-macros"] }
+tracing = "0.1"

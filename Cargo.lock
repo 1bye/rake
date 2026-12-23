@@ -7852,6 +7852,20 @@ name = "rake-reactive"
 version = "0.1.0-alpha.7"
 
 [[package]]
+name = "rake-record-backend"
+version = "0.1.0"
+dependencies = [
+ "futures",
+ "portable-counter",
+ "rake-core",
+ "rake-theme",
+ "rake-view-conformance",
+ "rake-view-core",
+ "taffy",
+ "tracing",
+]
+
+[[package]]
 name = "rake-resources"
 version = "0.1.0-alpha.7"
 dependencies = [
