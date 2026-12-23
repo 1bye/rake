@@ -981,7 +981,7 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
                 );
                 let __rake_occurrence = #setup_ident.occurrence(&__rake_location);
 
-                #setup_ident.scope(
+                #setup_ident.scope_instance(
                     (
                         "rake::portable::component",
                         ::core::stringify!(#name),

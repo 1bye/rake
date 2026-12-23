@@ -714,6 +714,81 @@ impl Runtime {
     }
 }
 
+/// Signal reads being collected for one subscriber; see [`Cx::track`].
+///
+/// Dropping it without calling [`Tracking::subscribe`] discards the reads.
+#[must_use = "dropping the tracking discards the collected reads"]
+pub struct Tracking {
+    cx: Cx,
+    open: bool,
+}
+
+impl Tracking {
+    /// Subscribes `on_change` to every signal and memo read since [`Cx::track`].
+    ///
+    /// `on_change` runs during the first flush after one of those values
+    /// changes, then the subscription goes idle. Dropping the returned
+    /// [`Subscription`] removes it. Returns `None` when nothing was read or the
+    /// tracking owner is disposed.
+    pub fn subscribe(mut self, on_change: impl FnOnce() + 'static) -> Option<Subscription> {
+        self.open = false;
+
+        let runtime = self.cx.runtime.clone();
+        let dependencies = runtime
+            .inner
+            .tracking
+            .borrow_mut()
+            .pop()
+            .unwrap_or_default();
+
+        if dependencies.is_empty() {
+            return None;
+        }
+
+        let mut on_change = Some(on_change);
+
+        let callback: ObserverCallback = Rc::new(RefCell::new(move |_: &mut Runtime| {
+            if let Some(on_change) = on_change.take() {
+                on_change();
+            }
+
+            Vec::new()
+        }));
+
+        let owner = self.cx.owner.key;
+        let id = runtime.register_observer(owner, callback, dependencies, false)?;
+
+        Some(Subscription { runtime, owner, id })
+    }
+}
+
+impl Drop for Tracking {
+    fn drop(&mut self) {
+        if self.open {
+            self.cx.runtime.inner.tracking.borrow_mut().pop();
+        }
+    }
+}
+
+/// A one-shot change notification registered by [`Tracking::subscribe`].
+pub struct Subscription {
+    runtime: Runtime,
+    owner: OwnerKey,
+    id: u64,
+}
+
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        self.runtime.remove_observer(self.id);
+
+        let id = self.id;
+
+        let _ = self.runtime.owner_slot_mut(self.owner, move |owner| {
+            owner.observers.retain(|candidate| *candidate != id);
+        });
+    }
+}
+
 /// Stable identity of an owner within one reactive runtime.
 ///
 /// The id compares equal only for the same generational slot in the same
@@ -798,6 +873,26 @@ impl Cx {
             runtime: self.runtime.clone(),
             owner: self.runtime.create_owner(self.owner.key),
         }
+    }
+
+    /// Starts collecting the signals and memos read from this point on.
+    ///
+    /// Unlike [`Cx::effect`], the reads happen inline in the caller's own code,
+    /// which suits render functions: track, build, then
+    /// [`Tracking::subscribe`] to learn when the result is out of date.
+    /// Trackings nest and must finish in reverse order of creation.
+    pub fn track(&self) -> Tracking {
+        self.runtime.inner.tracking.borrow_mut().push(Vec::new());
+
+        Tracking {
+            cx: self.clone(),
+            open: true,
+        }
+    }
+
+    /// Whether signal reads are currently being collected for a subscriber.
+    pub fn is_tracking(&self) -> bool {
+        !self.runtime.inner.tracking.borrow().is_empty()
     }
 
     /// Serial of the construction pass most recently begun under this owner.

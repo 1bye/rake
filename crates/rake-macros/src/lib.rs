@@ -40,9 +40,17 @@ use rake_view_syntax as view;
 /// Builds a backend element tree from HTML-like markup.
 ///
 /// Exposed as `rake::view!`. Unqualified invocations select concrete GPUI
-/// construction, `gpui cx =>` selects `GpuiDirectBackend` portable
 /// construction, `portable cx =>` lowers through the backend type parameter
 /// `B` in scope, and `zgx =>` selects concrete zgx construction.
+///
+/// `gpui setup =>` lowers the portable vocabulary into a GPUI
+/// `Render::render`, with `setup` from `rake::portable::gpui::setup(window, cx)`.
+/// Control flow and expression children are ordinary Rust evaluated each
+/// render, so they can borrow `self` and `cx`, and `for` rows keep state by
+/// their `id`. `gpui:` attributes (`gpui:style`, `gpui:on-click`,
+/// `gpui:focus`, `gpui:key-context`, `gpui:role`, `gpui:aria-*`,
+/// `gpui:scroll`, `gpui:tooltip`, `gpui:tab-navigation`) reach GPUI-only
+/// behavior on built-in elements.
 /// Supports
 /// unquoted/quoted text, `{expression}` children, `if`/`else`, `for`, and guarded `match`
 /// children with braced arm bodies. Untaken branches are not evaluated.
@@ -125,9 +133,7 @@ pub fn view(input: TokenStream) -> TokenStream {
 
             input.expand_portable(&rake, &backend)
         } else if input.has_explicit_gpui_backend() {
-            let backend = quote!(#rake::portable_direct::GpuiDirectBackend);
-
-            input.expand_portable(&rake, &backend)
+            input.expand_gpui(&rake)
         } else if input.has_explicit_zgx_backend() {
             zgx_facade().and_then(|zgx| input.expand_zgx(&zgx))
         } else {
