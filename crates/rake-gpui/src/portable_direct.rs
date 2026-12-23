@@ -34,8 +34,8 @@ use std::hash::Hash;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Div, Entity, IntoElement, Render, RenderOnce, ViewElement,
-    Window, div, prelude::*,
+    AnyElement, App, AsyncApp, Context, Div, Entity, IntoElement, Render, RenderOnce, SharedString,
+    ViewElement, Window, div, prelude::*,
 };
 
 use rake_reactive::{Cx, Owner, OwnerId, Runtime};
@@ -56,16 +56,31 @@ use super::portable::{
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GpuiNodeExt;
 
-/// Registry key for one reactive node: owner identity, markup location, and
-/// the occurrence of that location within the owner's current pass.
-type NodeKey = (OwnerId, SourceLocation, u32);
-
-/// Per-owner construction-pass state: the serial last seen and the
-/// per-location occurrence counters for that pass.
+/// The retained nodes of one markup location under one owner.
+///
+/// Slots are indexed by occurrence: the n-th construction of a location in an
+/// owner's pass reuses the n-th slot.
 #[derive(Default)]
-struct OwnerPass {
+struct Site {
+    occurrences: usize,
+    slots: Vec<Box<dyn Any>>,
+}
+
+/// Per-owner registry state: the construction-pass serial last seen and the
+/// nodes built at each markup location.
+#[derive(Default)]
+struct OwnerNodes {
     serial: u64,
-    occurrences: HashMap<SourceLocation, u32>,
+    sites: HashMap<SourceLocation, Site>,
+}
+
+/// Identifies one reactive node: owner identity, markup location, and the
+/// occurrence of that location within the owner's current pass.
+#[derive(Clone, Copy)]
+struct NodeKey<'a> {
+    owner: OwnerId,
+    location: &'a SourceLocation,
+    occurrence: usize,
 }
 
 /// Retained state for one [`Backend::root`] construction under an owner.
@@ -79,37 +94,81 @@ struct RootSlot {
     build: DirectBuild,
 }
 
+/// Registry state removed by a purge or sweep.
+///
+/// Slots own entities and user closures, so callers drop this after releasing
+/// their borrow of [`DirectNodes`].
+#[derive(Default)]
+#[must_use]
+struct Purged {
+    _nodes: Vec<OwnerNodes>,
+    _roots: Vec<Rc<RootSlot>>,
+}
+
 /// Per-tree registry of retained reactive nodes for one direct-lowered view.
 #[derive(Default)]
 pub struct DirectNodes {
-    slots: HashMap<NodeKey, Box<dyn Any>>,
-    passes: HashMap<OwnerId, OwnerPass>,
+    owners: HashMap<OwnerId, OwnerNodes>,
     roots: HashMap<OwnerId, Rc<RootSlot>>,
+    /// Set when an owner subtree was disposed, so entries of its descendants
+    /// remain to be swept.
+    stale: bool,
 }
 
 impl DirectNodes {
-    /// Returns the registry key for the next occurrence of `location` under
-    /// `owner` in the current construction pass.
+    /// Returns the key for the next occurrence of `location` under `owner` in
+    /// the current construction pass, with the node retained under it.
     ///
     /// Occurrence counters reset when the owner's construction-pass serial
     /// changes, keeping keys stable across rebuilds. Debug builds warn on a
     /// repeated occurrence: that pattern is correct only for a fixed call
     /// order and should use [`Setup::scope`] when calls are conditional.
-    fn key(&mut self, owner: OwnerId, location: &SourceLocation, ncx: &Cx) -> NodeKey {
+    fn next<'a, S: Clone + 'static>(
+        &mut self,
+        owner: OwnerId,
+        location: &'a SourceLocation,
+        ncx: &Cx,
+    ) -> (NodeKey<'a>, Option<S>) {
         let serial = ncx.pass_serial();
-        let pass = self.passes.entry(owner).or_default();
+        let nodes = self.owners.entry(owner).or_default();
 
-        if pass.serial != serial {
-            pass.serial = serial;
-            pass.occurrences.clear();
+        if nodes.serial != serial {
+            nodes.serial = serial;
+
+            for site in nodes.sites.values_mut() {
+                site.occurrences = 0;
+            }
         }
 
-        let occurrence = pass.occurrences.entry(location.clone()).or_insert(0);
-        let key = (owner, location.clone(), *occurrence);
+        // Look up by reference first: the location owns its file name, so
+        // cloning it on every pass would allocate.
+        let (occurrence, existing) = match nodes.sites.get_mut(location) {
+            Some(site) => {
+                let occurrence = site.occurrences;
 
-        *occurrence += 1;
+                site.occurrences += 1;
 
-        if *occurrence > 1 && cfg!(debug_assertions) {
+                let existing = site
+                    .slots
+                    .get(occurrence)
+                    .and_then(|slot| slot.downcast_ref::<S>().cloned());
+
+                (occurrence, existing)
+            }
+            None => {
+                nodes.sites.insert(
+                    location.clone(),
+                    Site {
+                        occurrences: 1,
+                        slots: Vec::new(),
+                    },
+                );
+
+                (0, None)
+            }
+        };
+
+        if occurrence > 0 && cfg!(debug_assertions) {
             warn_unsupported(
                 GpuiDirectBackend::NAME,
                 "repeated-node-occurrence",
@@ -117,27 +176,87 @@ impl DirectNodes {
             );
         }
 
-        key
+        let key = NodeKey {
+            owner,
+            location,
+            occurrence,
+        };
+
+        (key, existing)
     }
 
-    /// Drops every registry entry owned by `owner`.
-    fn purge_owner(&mut self, owner: OwnerId) {
-        self.passes.remove(&owner);
-        self.roots.remove(&owner);
-        self.slots
-            .retain(|(slot_owner, ..), _| *slot_owner != owner);
+    /// Retains `slot` under a key returned by [`Self::next`].
+    fn insert(&mut self, key: NodeKey<'_>, slot: Box<dyn Any>) {
+        let Some(site) = self
+            .owners
+            .get_mut(&key.owner)
+            .and_then(|nodes| nodes.sites.get_mut(key.location))
+        else {
+            return;
+        };
+
+        match site.slots.get_mut(key.occurrence) {
+            Some(existing) => *existing = slot,
+            None => site.slots.push(slot),
+        }
+    }
+
+    /// Drops every registry entry owned by `owner` and marks its descendants'
+    /// entries for [`Self::sweep`].
+    fn purge_owner(&mut self, owner: OwnerId) -> Purged {
+        self.stale = true;
+
+        Purged {
+            _nodes: self.owners.remove(&owner).into_iter().collect(),
+            _roots: self.roots.remove(&owner).into_iter().collect(),
+        }
+    }
+
+    /// Drops the entries of every disposed owner.
+    ///
+    /// Disposing an owner disposes its descendants, such as a component inside
+    /// a removed row, without naming them to the backend. One sweep per draw
+    /// keeps that linear in the registry size however many owners were purged.
+    fn sweep(&mut self, ncx: &Cx) -> Purged {
+        if !std::mem::take(&mut self.stale) {
+            return Purged::default();
+        }
+
+        Purged {
+            _nodes: self
+                .owners
+                .extract_if(|owner, _| !owner.is_alive(ncx))
+                .map(|(_, nodes)| nodes)
+                .collect(),
+            _roots: self
+                .roots
+                .extract_if(|owner, _| !owner.is_alive(ncx))
+                .map(|(_, root)| root)
+                .collect(),
+        }
     }
 
     /// Drops the whole registry; called when the root entity is released.
-    fn clear(&mut self) {
-        self.slots.clear();
-        self.passes.clear();
-        self.roots.clear();
+    fn clear(&mut self) -> Purged {
+        self.stale = false;
+
+        Purged {
+            _nodes: std::mem::take(&mut self.owners).into_values().collect(),
+            _roots: std::mem::take(&mut self.roots).into_values().collect(),
+        }
+    }
+
+    #[cfg(test)]
+    fn slots(&self) -> impl Iterator<Item = &dyn Any> {
+        self.owners
+            .values()
+            .flat_map(|nodes| nodes.sites.values())
+            .flat_map(|site| site.slots.iter().map(|slot| &**slot))
     }
 
     #[cfg(test)]
     fn len(&self) -> usize {
-        self.slots.len()
+        self.slots().count()
     }
 }
 
@@ -232,6 +351,11 @@ impl GpuiAmbient {
     fn node_count(&self) -> usize {
         self.nodes.borrow().len()
     }
+
+    #[cfg(test)]
+    fn root_count(&self) -> usize {
+        self.nodes.borrow().roots.len()
+    }
 }
 
 type TextCompute = Rc<RefCell<Box<dyn FnMut(&mut Cx) -> String>>>;
@@ -247,6 +371,8 @@ type DirectBuild = Rc<RefCell<DirectBuildFn>>;
 struct BoundTextSlot {
     entity: RefCell<Option<Entity<BoundTextNode>>>,
     compute: TextCompute,
+    /// The text of the node's last draw, shared with the node.
+    drawn: Rc<RefCell<Option<String>>>,
     #[cfg(test)]
     effect_runs: Rc<Cell<u32>>,
 }
@@ -254,6 +380,7 @@ struct BoundTextSlot {
 struct BoundTextNode {
     ncx: Cx,
     compute: TextCompute,
+    drawn: Rc<RefCell<Option<String>>>,
 }
 
 impl Render for BoundTextNode {
@@ -267,8 +394,19 @@ impl Render for BoundTextNode {
             (**compute)(&mut self.ncx)
         };
 
-        div().child(text).into_any_element()
+        // `clone_from` reuses the buffer, so later draws do not allocate.
+        match &mut *self.drawn.borrow_mut() {
+            Some(drawn) => drawn.clone_from(&text),
+            drawn => *drawn = Some(text.clone()),
+        }
+
+        text_element(text)
     }
+}
+
+/// A text node: the string itself, so it costs one layout node and no wrapper.
+fn text_element(text: String) -> AnyElement {
+    SharedString::from(text).into_any_element()
 }
 
 /// Defers [`BoundTextNode`] entity creation to element materialization, where
@@ -294,6 +432,7 @@ impl RenderOnce for LazyBoundText {
         let entity = cx.new(|_cx| BoundTextNode {
             ncx: self.ncx,
             compute: Rc::clone(&self.slot.compute),
+            drawn: Rc::clone(&self.slot.drawn),
         });
 
         *self.slot.entity.borrow_mut() = Some(entity.clone());
@@ -326,21 +465,36 @@ fn register_bound_text_effect(slot: &Rc<BoundTextSlot>, ncx: &Cx, ambient: &Gpui
     let ambient = ambient.clone();
     let mut effect_cx = ncx.clone();
 
+    let mut first_run = true;
+
     effect_cx.effect(move |ncx| {
         #[cfg(test)]
         slot.effect_runs.set(slot.effect_runs.get() + 1);
 
         // Recompute to (re)track reactive dependencies.
-        let _ = {
+        let text = {
             let mut compute = slot.compute.borrow_mut();
 
             (**compute)(ncx)
         };
 
+        // The first run only subscribes: it normally follows the draw that
+        // mounted the node, and notifying would redraw the whole window for
+        // text that is already on screen. A value written in between differs.
+        if std::mem::take(&mut first_run) && slot.drawn.borrow().as_deref() == Some(&*text) {
+            return;
+        }
+
         if let Some(entity) = slot.entity.borrow().clone() {
             schedule_notify(&ambient, entity);
         }
     });
+}
+
+fn purge_owner(ambient: &GpuiAmbient, owner: OwnerId) {
+    let purged = ambient.nodes.borrow_mut().purge_owner(owner);
+
+    drop(purged);
 }
 
 fn keyed_state<T, K>() -> KeyedState<T, K> {
@@ -524,7 +678,7 @@ where
         bump(|stats| stats.keyed_rows_disposed += 1);
 
         owner.dispose(&row_cx);
-        keyed.ambient.nodes.borrow_mut().purge_owner(owner.id());
+        purge_owner(&keyed.ambient, owner.id());
     }
 
     {
@@ -640,7 +794,8 @@ where
     .into_any_element()
 }
 
-fn conditional_evaluate<K>(conditional: &ConditionalShared<K>, ncx: &mut Cx)
+/// Re-selects the branch and returns whether it changed.
+fn conditional_evaluate<K>(conditional: &ConditionalShared<K>, ncx: &mut Cx) -> bool
 where
     K: PartialEq + Clone + 'static,
 {
@@ -662,11 +817,7 @@ where
             bump(|stats| stats.conditional_disposed += 1);
 
             owner.dispose(&branch_cx);
-            conditional
-                .ambient
-                .nodes
-                .borrow_mut()
-                .purge_owner(owner.id());
+            purge_owner(&conditional.ambient, owner.id());
         }
 
         let next_cx = ncx.child();
@@ -676,9 +827,7 @@ where
 
     conditional.evaluated.set(true);
 
-    if let Some(entity) = conditional.entity.borrow().clone() {
-        schedule_notify(&conditional.ambient, entity);
-    }
+    !reuse
 }
 
 fn register_conditional_effect<K>(conditional: &Rc<ConditionalShared<K>>, ncx: &Cx)
@@ -688,8 +837,20 @@ where
     let conditional = Rc::clone(conditional);
     let mut effect_cx = ncx.clone();
 
+    let mut first_run = true;
+
     effect_cx.effect(move |ncx| {
-        conditional_evaluate(&conditional, ncx);
+        let changed = conditional_evaluate(&conditional, ncx);
+
+        // As for bound text, the first run only subscribes unless the branch
+        // selected while drawing is already out of date.
+        if std::mem::take(&mut first_run) && !changed {
+            return;
+        }
+
+        if let Some(entity) = conditional.entity.borrow().clone() {
+            schedule_notify(&conditional.ambient, entity);
+        }
     });
 }
 
@@ -698,7 +859,7 @@ fn attach_direct_events(
     events: EventHandlers,
     ncx: &Cx,
     ambient: &GpuiAmbient,
-    fallback_id: &str,
+    id: String,
 ) -> AnyElement {
     let EventHandlers {
         on_click,
@@ -706,11 +867,7 @@ fn attach_direct_events(
         on_key_up,
     } = events;
 
-    if on_click.is_none() && on_key_down.is_none() && on_key_up.is_none() {
-        return element.into_any_element();
-    }
-
-    let mut element = element.id(gpui::ElementId::Name(fallback_id.to_owned().into()));
+    let mut element = element.id(gpui::ElementId::Name(id.into()));
     let runtime = ncx.runtime();
 
     if let Some(on_click) = on_click {
@@ -830,10 +987,8 @@ impl Backend for GpuiDirectBackend {
     }
 
     fn owners_disposed(ambient: &Self::Ambient, owners: &[Owner]) {
-        let mut nodes = ambient.nodes.borrow_mut();
-
         for owner in owners {
-            nodes.purge_owner(owner.id());
+            purge_owner(ambient, owner.id());
         }
     }
 
@@ -872,14 +1027,18 @@ impl Backend for GpuiDirectBackend {
             element = element.child(child);
         }
 
-        let fallback = spec.id.clone().unwrap_or_else(|| spec.location.display());
+        if events.on_click.is_none() && events.on_key_down.is_none() && events.on_key_up.is_none() {
+            return element.into_any_element();
+        }
+
+        let id = spec.id.unwrap_or_else(|| spec.location.display());
         let ambient = cx.ambient().clone();
 
-        attach_direct_events(element, events, cx.cx(), &ambient, &fallback)
+        attach_direct_events(element, events, cx.cx(), &ambient, id)
     }
 
     fn text(_cx: &mut Setup<Self>, text: &str) -> Self::View {
-        div().child(text.to_owned()).into_any_element()
+        text_element(text.to_owned())
     }
 
     fn bound_text(
@@ -891,20 +1050,11 @@ impl Backend for GpuiDirectBackend {
         let ambient = cx.ambient().clone();
         let compute: Box<dyn FnMut(&mut Cx) -> String> = Box::new(compute);
 
-        let key = {
-            let mut nodes = ambient.nodes.borrow_mut();
-
-            nodes.key(ncx.owner().id(), &location, &ncx)
-        };
-
-        let existing = {
-            let nodes = ambient.nodes.borrow();
-
-            nodes
-                .slots
-                .get(&key)
-                .and_then(|slot| slot.downcast_ref::<Rc<BoundTextSlot>>().cloned())
-        };
+        let (key, existing) =
+            ambient
+                .nodes
+                .borrow_mut()
+                .next::<Rc<BoundTextSlot>>(ncx.owner().id(), &location, &ncx);
 
         if let Some(slot) = existing {
             *slot.compute.borrow_mut() = compute;
@@ -915,6 +1065,7 @@ impl Backend for GpuiDirectBackend {
         let slot = Rc::new(BoundTextSlot {
             entity: RefCell::new(None),
             compute: Rc::new(RefCell::new(compute)),
+            drawn: Rc::new(RefCell::new(None)),
             #[cfg(test)]
             effect_runs: Rc::new(Cell::new(0)),
         });
@@ -922,7 +1073,6 @@ impl Backend for GpuiDirectBackend {
         ambient
             .nodes
             .borrow_mut()
-            .slots
             .insert(key, Box::new(slot.clone()));
 
         register_bound_text_effect(&slot, &ncx, &ambient);
@@ -982,20 +1132,11 @@ impl Backend for GpuiDirectBackend {
         let key: KeyCompute<T, K> = Box::new(key);
         let row: RowCompute<T> = Box::new(row);
 
-        let slot_key = {
-            let mut nodes = ambient.nodes.borrow_mut();
-
-            nodes.key(ncx.owner().id(), &location, &ncx)
-        };
-
-        let existing = {
-            let nodes = ambient.nodes.borrow();
-
-            nodes
-                .slots
-                .get(&slot_key)
-                .and_then(|slot| slot.downcast_ref::<Rc<KeyedShared<T, K>>>().cloned())
-        };
+        let (slot_key, existing) = ambient.nodes.borrow_mut().next::<Rc<KeyedShared<T, K>>>(
+            ncx.owner().id(),
+            &location,
+            &ncx,
+        );
 
         if let Some(existing) = existing {
             *existing.items.borrow_mut() = items;
@@ -1017,7 +1158,6 @@ impl Backend for GpuiDirectBackend {
         ambient
             .nodes
             .borrow_mut()
-            .slots
             .insert(slot_key, Box::new(keyed.clone()));
 
         register_keyed_effect(&keyed, &ncx);
@@ -1039,20 +1179,11 @@ impl Backend for GpuiDirectBackend {
         let select: SelectCompute<K> = Box::new(select);
         let branch: BranchCompute<K> = Box::new(branch);
 
-        let slot_key = {
-            let mut nodes = ambient.nodes.borrow_mut();
-
-            nodes.key(ncx.owner().id(), &location, &ncx)
-        };
-
-        let existing = {
-            let nodes = ambient.nodes.borrow();
-
-            nodes
-                .slots
-                .get(&slot_key)
-                .and_then(|slot| slot.downcast_ref::<Rc<ConditionalShared<K>>>().cloned())
-        };
+        let (slot_key, existing) = ambient.nodes.borrow_mut().next::<Rc<ConditionalShared<K>>>(
+            ncx.owner().id(),
+            &location,
+            &ncx,
+        );
 
         if let Some(existing) = existing {
             *existing.select.borrow_mut() = select;
@@ -1073,7 +1204,6 @@ impl Backend for GpuiDirectBackend {
         ambient
             .nodes
             .borrow_mut()
-            .slots
             .insert(slot_key, Box::new(conditional.clone()));
 
         register_conditional_effect(&conditional, &ncx);
@@ -1169,17 +1299,24 @@ impl Drop for DirectRoot {
             return;
         };
 
-        if self.ncx.owner() == root {
-            nodes.clear();
+        let purged = if self.ncx.owner() == root {
+            nodes.clear()
+        } else {
+            // A root released because its owner was disposed has usually been
+            // swept already, which leaves nothing to scan for here.
+            let owner = self.ncx.owner();
 
-            return;
-        }
+            if !owner.is_alive(&self.ncx)
+                && (nodes.owners.contains_key(&owner.id()) || nodes.roots.contains_key(&owner.id()))
+            {
+                nodes.stale = true;
+            }
 
-        let ncx = self.ncx.clone();
+            nodes.sweep(&self.ncx)
+        };
 
-        nodes.slots.retain(|(owner, ..), _| owner.is_alive(&ncx));
-        nodes.passes.retain(|owner, _| owner.is_alive(&ncx));
-        nodes.roots.retain(|owner, _| owner.is_alive(&ncx));
+        drop(nodes);
+        drop(purged);
     }
 }
 
@@ -1189,6 +1326,10 @@ impl Render for DirectRoot {
         {
             self.render_count += 1;
         }
+
+        let purged = self.ambient.nodes.borrow_mut().sweep(&self.ncx);
+
+        drop(purged);
 
         let mut setup = Setup::<GpuiDirectBackend>::new(self.ncx.clone(), self.ambient.clone());
 
@@ -1375,8 +1516,7 @@ mod tests {
             let nodes = ambient.nodes.borrow();
 
             nodes
-                .slots
-                .values()
+                .slots()
                 .filter_map(|slot| slot.downcast_ref::<Rc<BoundTextSlot>>().cloned())
                 .map(|slot| slot.effect_runs.clone())
                 .collect()
@@ -1455,6 +1595,233 @@ mod tests {
             );
             assert!(a1.is_alive(&ncx), "seen scope key must stay alive");
         });
+    }
+
+    #[gpui::test]
+    fn removed_rows_release_nested_component_entries(cx: &mut gpui::TestAppContext) {
+        let (ncx, ambient, rows) = cx.update(|app| {
+            let hooks = GpuiHooks::new(app);
+            let ambient = hooks.ambient();
+            let (runtime, _handle) = hooks.runtime_with_handle();
+            let ncx = runtime.root_cx();
+            let mut setup = Setup::<GpuiDirectBackend>::new(ncx.clone(), ambient.clone());
+            let rows = setup.signal(vec![1_u32, 2, 3]);
+
+            (ncx, ambient, rows)
+        });
+
+        // Each row holds a component-shaped child: its own scoped owner, a
+        // root entity, and a reactive node below that root.
+        let build = move |setup: &mut Setup<GpuiDirectBackend>| {
+            GpuiDirectBackend::keyed(
+                setup,
+                SourceLocation::new("rows", 1, 1),
+                move |cx| rows.get(cx),
+                |row| *row,
+                |row, setup| {
+                    setup.scope("child", |setup| {
+                        GpuiDirectBackend::root(setup, move |setup| {
+                            GpuiDirectBackend::bound_text(
+                                setup,
+                                SourceLocation::new("child", 1, 1),
+                                move |_| row.to_string(),
+                            )
+                        })
+                    })
+                },
+            )
+        };
+
+        let root_ncx = ncx.clone();
+        let root_ambient = ambient.clone();
+
+        let (_root, cx) =
+            cx.add_window_view(move |_window, _cx| DirectRoot::new(root_ncx, root_ambient, build));
+
+        cx.run_until_parked();
+
+        let mounted = (ambient.node_count(), ambient.root_count());
+
+        assert_eq!(mounted.1, 3, "expected one component root per row");
+
+        for first in [10_u32, 20, 30] {
+            rows.set(&ncx, vec![first, first + 1, first + 2]);
+            cx.run_until_parked();
+
+            assert_eq!(
+                (ambient.node_count(), ambient.root_count()),
+                mounted,
+                "replaced rows must release their descendants' registry entries"
+            );
+        }
+
+        rows.set(&ncx, Vec::new());
+        cx.run_until_parked();
+
+        assert_eq!(
+            (ambient.node_count(), ambient.root_count()),
+            (1, 0),
+            "only the keyed list itself stays registered"
+        );
+    }
+
+    /// Text nodes are bare strings; they must lay out as the `div`-wrapped
+    /// text the interpreted [`super::super::portable::PortableRoot`] builds.
+    #[gpui::test]
+    fn bare_text_lays_out_like_wrapped_text(cx: &mut gpui::TestAppContext) {
+        const SHORT: &str = "42";
+        const LONG: &str = "a longer sentence that has to wrap onto several lines";
+
+        type Layout = fn(Div) -> Div;
+
+        let layouts: [(&str, Layout); 12] = [
+            ("column", |d| d.flex().flex_col()),
+            ("column-start", |d| d.flex().flex_col().items_start()),
+            ("column-center", |d| {
+                d.flex().flex_col().items_center().text_center()
+            }),
+            ("column-narrow", |d| d.flex().flex_col().w(gpui::px(60.))),
+            ("row", |d| d.flex().flex_row()),
+            ("row-center", |d| {
+                d.flex().flex_row().items_center().gap(gpui::px(4.))
+            }),
+            ("row-narrow", |d| d.flex().flex_row().w(gpui::px(40.))),
+            ("row-wrap", |d| {
+                d.flex().flex_row().flex_wrap().w(gpui::px(90.))
+            }),
+            ("row-tall", |d| d.flex().flex_row().h(gpui::px(80.))),
+            ("baseline", |d| {
+                d.flex().flex_row().items_baseline().text_xl()
+            }),
+            ("block", |d| d.block().w(gpui::px(120.))),
+            ("grid", |d| d.grid()),
+        ];
+
+        struct Case {
+            layout: Layout,
+            text: &'static str,
+            wrapped: bool,
+        }
+
+        impl Render for Case {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let marker = |name: &'static str| {
+                    div()
+                        .size(gpui::px(8.))
+                        .flex_none()
+                        .debug_selector(move || name.to_owned())
+                };
+
+                let text = if self.wrapped {
+                    div().child(self.text).into_any_element()
+                } else {
+                    text_element(self.text.to_owned())
+                };
+
+                // The outer column lets the box shrink to fit its content, so
+                // its bounds and the trailing marker expose the text's size.
+                div()
+                    .flex()
+                    .flex_col()
+                    .items_start()
+                    .w(gpui::px(300.))
+                    .child(
+                        (self.layout)(div())
+                            .debug_selector(|| "box".to_owned())
+                            .child(marker("before"))
+                            .child(text)
+                            .child(marker("after")),
+                    )
+            }
+        }
+
+        for (name, layout) in layouts {
+            let mut bounds = |text, wrapped| {
+                let (_, cx) = cx.add_window_view(move |_, _| Case {
+                    layout,
+                    text,
+                    wrapped,
+                });
+
+                cx.run_until_parked();
+
+                ["box", "before", "after"]
+                    .map(|selector| cx.debug_bounds(selector).expect("painted element"))
+            };
+
+            for text in [SHORT, LONG] {
+                assert_eq!(bounds(text, false), bounds(text, true), "{name}: {text:?}");
+            }
+
+            assert_ne!(
+                bounds(SHORT, false),
+                bounds(LONG, false),
+                "{name}: the text's size must be observable"
+            );
+        }
+    }
+
+    /// Mounting a reactive node draws it once, and a write that lands between
+    /// that draw and the node's first effect run still reaches the screen.
+    #[gpui::test]
+    fn first_effect_run_redraws_only_for_a_new_value(cx: &mut gpui::TestAppContext) {
+        for written in [1_u32, 2] {
+            reset_direct_stats();
+
+            let (ncx, ambient, value) = cx.update(|app| {
+                let hooks = GpuiHooks::new(app);
+                let ambient = hooks.ambient();
+                let (runtime, _handle) = hooks.runtime_with_handle();
+                let ncx = runtime.root_cx();
+                let mut setup = Setup::<GpuiDirectBackend>::new(ncx.clone(), ambient.clone());
+                let value = setup.signal(1_u32);
+
+                (ncx, ambient, value)
+            });
+
+            let mut registered = false;
+
+            let build = move |setup: &mut Setup<GpuiDirectBackend>| {
+                // Queued before the node's own effects, so it runs first in
+                // the flush that follows the mounting draw.
+                if !std::mem::replace(&mut registered, true) {
+                    setup.cx().effect(move |cx| value.set(cx, written));
+                }
+
+                let text = GpuiDirectBackend::bound_text(
+                    setup,
+                    SourceLocation::new("text", 1, 1),
+                    move |cx| value.get(cx).to_string(),
+                );
+
+                let branch = GpuiDirectBackend::conditional(
+                    setup,
+                    SourceLocation::new("branch", 1, 1),
+                    move |cx| value.get(cx),
+                    |selected, setup| GpuiDirectBackend::text(setup, &selected.to_string()),
+                );
+
+                div().child(text).child(branch).into_any_element()
+            };
+
+            let root_ncx = ncx.clone();
+            let root_ambient = ambient.clone();
+
+            let (_root, cx) = cx.add_window_view(move |_window, _cx| {
+                DirectRoot::new(root_ncx, root_ambient, build)
+            });
+
+            cx.run_until_parked();
+
+            let stats = direct_stats();
+            let draws = written;
+
+            assert_eq!(
+                (stats.bound_text_renders, stats.conditional_renders),
+                (draws, draws),
+                "writing {written} over 1"
+            );
+        }
     }
 
     #[gpui::test]
