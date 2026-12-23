@@ -38,6 +38,8 @@ enum Mode {
     Wide,
 }
 
+type SharedSignal = Rc<RefCell<Option<(rake::portable::Cx, Signal<u32>)>>>;
+
 struct Host {
     rows: Vec<u32>,
     selected: Option<u32>,
@@ -46,7 +48,7 @@ struct Host {
     renders: u32,
     keys: Vec<String>,
     focus: FocusHandle,
-    signal: Rc<RefCell<Option<(rake::portable::Cx, Signal<u32>)>>>,
+    signal: SharedSignal,
 }
 
 impl Host {
