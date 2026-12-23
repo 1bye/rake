@@ -1005,3 +1005,67 @@ Remaining gaps:
 - Theme tokens currently reach only the portable `view!` path; concrete GPUI
   `view!` lowering is unchanged (Phase 3 is still incomplete).
 - GPUI invalidation is whole-root per flush, not per-element.
+
+## Phase 7 status (t3/portable-conformance)
+
+Implemented:
+
+- `crates/rake-view-conformance` (unpublished, renderer-neutral): the
+  `Harness` trait (this RFC's `ConformanceBackend`), the cases written once
+  against the portable vocabulary, and `conformance_suite!`, which emits one
+  test per case so a backend cannot drop one.
+- Two instantiations: `crates/rake-gpui/tests/conformance.rs`
+  (`GpuiDirectBackend` on GPUI's test platform) and
+  `crates/rake-zgx/tests/conformance.rs` (`ZgxBackend` on a windowless `Ui`,
+  scheduled by the real `ZgxHooks` over a locally ticked executor).
+- Cases mirror no backend state. They read painted text and boxes (and, on
+  zgx, the accessibility tree) and deliver pointer and key events at painted
+  positions.
+- Each backend lists its known gaps. A gap is still run and must fail with
+  its documented symptom; a gap that stops failing fails the suite.
+
+| RFC area | Covered | GPUI gaps | zgx gaps |
+| --- | --- | --- | --- |
+| 1. Static primitives, names | text, roles, button names, native embed | roles, names | none |
+| 2. Reactivity | bound text, equal-memo suppression, effect order, branch dependencies, batching, cleanup, root unmount | root unmount | none |
+| 3. Resources | resolve, cancel and reject stale, retry, latest value, cancel on disposal | none | none |
+| 4. Keyed | order, state, disposal, per-row events, item data, layout, duplicate keys | layout | layout, item data |
+| 5. Conditional/match | ownership, state, guards, layout participation | none | none |
+| 6. Style/layout | spacing, sizing, flex, color, border, radius, theme replacement | none | none |
+| 7. Events | click data, secondary click, key bubbling, keyboard activation | secondary click | secondary click |
+| 8. Context | components, keyed rows, branches, markup children | markup children | markup children |
+| 9. `RouteMount`/`WindowHost` | not covered: portable views have no route or window contract yet | | |
+| 10. Checkpoint/reload | not covered: no backend claims it for portable views | | |
+| 11. Unsupported behavior | one warning per source site, content kept, capability queries, inspection record | inspection record | inspection record |
+
+Pointer, focus and input events are not in the portable vocabulary, so area 7
+cannot cover them. Context interruption at native boundaries is not tested.
+
+Fixed while adding the suite:
+
+- zgx: fraction lengths (`w-1/2`, `w-[50%]`) reached zgx's 0 to 100 percent
+  setters as 0 to 1, in both `ZgxBackend` and the concrete zgx `view!`.
+- zgx: a button's `id` replaced its visible label as the accessible name.
+- zgx: default hover and press styles repainted an authored button
+  background.
+- GPUI: portable buttons could not take focus, so keyboard users could not
+  activate them and key handlers around them never ran.
+- GPUI: `theme::set_mode` and theme signal writes did not repaint direct
+  roots.
+- `view!`: component tags and zero-argument handlers emitted unused-`cx`
+  warnings.
+
+Open gaps:
+
+- Both: keyed rows sit in a column container of their own, so a parent's
+  `flex-row` or `gap` does not reach them.
+- Both: `{children}` markup is built under the caller's owner, so a compound
+  component cannot provide context to it.
+- Both: secondary click is never delivered, and skipped items are not
+  recorded for inspection.
+- GPUI: the direct lowering sets no accessibility role or `aria-label` on
+  containers or buttons. The test platform also never builds an
+  accessibility tree, so a fix needs a new way to observe it.
+- GPUI: dropping a `DirectRoot` does not dispose the owner it was given; its
+  effects and tasks live until the caller disposes it.
+- zgx: a retained keyed row keeps the item value it was first built from.

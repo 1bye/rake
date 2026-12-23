@@ -706,6 +706,11 @@ fn length_method(method: &str, length: LengthValue, percent: bool) -> Option<Tok
         (LengthValue::Percent(_), false) => return None,
     };
 
+    // Fractions reach here as 0 to 1; zgx's `*_percent` setters take 0 to 100.
+    let value = match length {
+        LengthValue::Px(_) => value,
+        LengthValue::Percent(_) => value * 100.,
+    };
     let method = format_ident!("{method}");
     let value = proc_macro2::Literal::f32_suffixed(value);
 

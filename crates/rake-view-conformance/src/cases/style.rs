@@ -125,7 +125,7 @@ fn painted<B: Backend>(cx: &mut Setup<B>) -> B::View {
     rake::view! { portable cx =>
         <div class="flex flex-col items-start gap-2">
             <div class="bg-accent border-2 border-danger rounded-[6px] w-20 h-10"></div>
-            // rake-lint: allow(hardcoded-color) The case checks arbitrary colour utilities.
+            // Deliberately literal: the case checks arbitrary colour utilities.
             <div class="bg-[#123456] w-20 h-10"></div>
             <div class="bg-focus rounded-control w-20 h-10"></div>
         </div>

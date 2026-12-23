@@ -40,7 +40,8 @@ fn clickable<B: Backend>(button: Clicks, area: Log, cx: &mut Setup<B>) -> B::Vie
                         move |_event: ClickEvent, _cx: &mut Cx| area.push("area")
                     }
                 }
-            ></div>
+            >
+            </div>
         </div>
     }
 }

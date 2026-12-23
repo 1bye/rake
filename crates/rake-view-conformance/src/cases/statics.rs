@@ -134,8 +134,10 @@ pub fn native_embed_renders_between_siblings<H: Harness>(h: &mut H) -> Outcome {
         before.len() == 1 && after.len() == 1,
         "expected both portable siblings to paint"
     );
+    let below = after[0].y > before[0].y + before[0].height;
+
     ensure!(
-        after[0].y > before[0].y + before[0].height,
+        below,
         "the native leaf takes no space between its siblings: {before:?} {after:?}"
     );
 

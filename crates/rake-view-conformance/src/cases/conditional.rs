@@ -100,9 +100,15 @@ fn screens<B: Backend>(screen: Signal<Screen>, cx: &mut Setup<B>) -> B::View {
     rake::view! { portable cx =>
         <div class="flex flex-col">
             match screen.get(cx) {
-                Screen::Home => { <p>"home"</p> }
-                Screen::Item(id) if id > 100 => { <p>{format!("archived {id}")}</p> }
-                Screen::Item(id) => { <p>{format!("item {id}")}</p> }
+                Screen::Home => {
+                    <p>"home"</p>
+                }
+                Screen::Item(id) if id > 100 => {
+                    <p>{format!("archived {id}")}</p>
+                }
+                Screen::Item(id) => {
+                    <p>{format!("item {id}")}</p>
+                }
             }
         </div>
     }
