@@ -308,7 +308,10 @@ fn closure_arity(expression: &Expr) -> Option<usize> {
 
 fn adapt_click_handler(expression: &Expr, cx: &Ident) -> syn::Result<TokenStream> {
     match closure_arity(expression) {
-        Some(0) => Ok(quote!(move |_event, #cx| (#expression)())),
+        Some(0) => Ok(quote!(move |_event, #cx| {
+            let _ = &#cx;
+            (#expression)()
+        })),
         Some(1) => Ok(quote!(move |_event, #cx| (#expression)(#cx))),
         Some(2) | None => Ok(quote!(#expression)),
         Some(_) => Err(syn::Error::new_spanned(
@@ -932,6 +935,7 @@ impl<'a> Lower<'a> {
             quote! {
                 let __rake_children: #rake::portable::Children<#param> = {
                     let #cx = #cx.cx();
+                    let _ = &#cx;
                     ::core::convert::Into::into(#expression)
                 };
             }
@@ -959,6 +963,7 @@ impl<'a> Lower<'a> {
             #markup_lets
             let __rake_props = {
                 let #cx = #cx.cx();
+                let _ = &#cx;
                 #props_path {
                     #expr_fields
                     #(#markup_fields)*

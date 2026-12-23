@@ -941,6 +941,9 @@ impl Backend for GpuiDirectBackend {
 
         element
             .id(gpui::ElementId::Name(id.into()))
+            // Focusable, so the keyboard can reach and activate it.
+            .focusable()
+            .tab_stop(true)
             .on_click(move |event, _window, app| {
                 let mut handler_cx = ncx.clone();
 
