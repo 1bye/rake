@@ -41,17 +41,22 @@ use std::rc::{Rc, Weak};
 
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, Entity, EntityId, IntoElement, Render, RenderOnce,
-    SharedString, Stateful, ViewElement, Window, div, prelude::*,
+    SharedString, ViewElement, Window, div, prelude::*,
 };
 
 use rake_reactive::{Cx, Owner, OwnerId, Runtime, Signal};
 
 use rake_view_core::portable::{
-    Backend, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Direction,
-    ElementKind, EventHandlers, KeyEventKind, KeyedItem, Setup, SourceLocation, warn_unsupported,
+    Backend, ButtonSpec, Capabilities, Capability, ContainerSpec, Direction, ElementKind,
+    EventHandlers, KeyedItem, Setup, SourceLocation, TextInputSpec, warn_unsupported,
 };
 
-use super::portable::{DirtySink, DirtyThunk, apply_style, portable_click, portable_key};
+use super::portable::{DirtySink, DirtyThunk, apply_style};
+
+mod events;
+mod input;
+
+pub(crate) use events::{Dispatch, add_events, listen, observe_focus};
 
 /// Per-node extension payload built from `gpui:`-namespaced attributes.
 ///
@@ -421,7 +426,6 @@ type KeyCompute<T, K> = Box<dyn Fn(&T) -> K>;
 type RowCompute<T> = Box<dyn FnMut(T, &mut Setup<GpuiDirectBackend>) -> AnyElement>;
 type SelectCompute<K> = Box<dyn FnMut(&mut Cx) -> K>;
 type BranchCompute<K> = Box<dyn FnMut(K, &mut Setup<GpuiDirectBackend>) -> AnyElement>;
-type ClickCompute = Box<dyn FnMut(ClickEvent, &mut Cx)>;
 type DirectBuildFn = Box<dyn FnMut(&mut Setup<GpuiDirectBackend>) -> AnyElement>;
 type DirectBuild = Rc<RefCell<DirectBuildFn>>;
 
@@ -1015,74 +1019,10 @@ where
     });
 }
 
-/// Wraps portable handlers in GPUI listeners that flush the runtime and drain
-/// the resulting notifications.
-pub(crate) fn add_events(
-    mut element: Stateful<Div>,
-    events: EventHandlers,
-    ncx: &Cx,
-    ambient: &GpuiAmbient,
-) -> Stateful<Div> {
-    let EventHandlers {
-        on_click,
-        on_key_down,
-        on_key_up,
-    } = events;
-
-    let runtime = ncx.runtime();
-
-    if let Some(on_click) = on_click {
-        let ncx = ncx.clone();
-        let runtime = runtime.clone();
-        let ambient = ambient.clone();
-        let handler = Rc::new(RefCell::new(on_click));
-
-        element = element.on_click(move |event, _window, app| {
-            let mut handler_cx = ncx.clone();
-
-            (**handler.borrow_mut())(portable_click(event), &mut handler_cx);
-            runtime.flush();
-            ambient.drain_dirty(app);
-        });
-    }
-
-    if let Some(on_key_down) = on_key_down {
-        let ncx = ncx.clone();
-        let runtime = runtime.clone();
-        let ambient = ambient.clone();
-        let handler = Rc::new(RefCell::new(on_key_down));
-
-        element = element.on_key_down(move |event, _window, app| {
-            let mut handler_cx = ncx.clone();
-
-            (**handler.borrow_mut())(
-                portable_key(KeyEventKind::Down, &event.keystroke, event.is_held),
-                &mut handler_cx,
-            );
-            runtime.flush();
-            ambient.drain_dirty(app);
-        });
-    }
-
-    if let Some(on_key_up) = on_key_up {
-        let ncx = ncx.clone();
-        let runtime = runtime.clone();
-        let ambient = ambient.clone();
-        let handler = Rc::new(RefCell::new(on_key_up));
-
-        element = element.on_key_up(move |event, _window, app| {
-            let mut handler_cx = ncx.clone();
-
-            (**handler.borrow_mut())(
-                portable_key(KeyEventKind::Up, &event.keystroke, false),
-                &mut handler_cx,
-            );
-            runtime.flush();
-            ambient.drain_dirty(app);
-        });
-    }
-
-    element
+/// An element id unique to the owner building it, for state GPUI keeps by id
+/// (hover and focus), which rows sharing a label or a location must not share.
+pub(crate) fn scoped_id(cx: &Cx, id: &str) -> String {
+    format!("{id}@{:?}", cx.owner().id())
 }
 
 /// The flex container of one markup element, before ids and events.
@@ -1131,7 +1071,7 @@ impl Backend for GpuiDirectBackend {
     }
 
     fn capabilities() -> Capabilities {
-        Capabilities::of(&[Capability::Inspection])
+        Capabilities::of(&[Capability::Inspection, Capability::TextInput])
     }
 
     fn root(
@@ -1193,11 +1133,15 @@ impl Backend for GpuiDirectBackend {
             element = element.child(child);
         }
 
-        if events.on_click.is_none() && events.on_key_down.is_none() && events.on_key_up.is_none() {
+        if events.is_empty() {
             return element.into_any_element();
         }
 
-        let id = spec.id.unwrap_or_else(|| spec.location.display());
+        let mut id = spec.id.unwrap_or_else(|| spec.location.display());
+
+        if events.on_pointer_enter.is_some() || events.on_pointer_leave.is_some() {
+            id = scoped_id(cx.cx(), &id);
+        }
         let ambient = cx.ambient().clone();
         let element = element.id(gpui::ElementId::Name(id.into()));
 
@@ -1250,36 +1194,49 @@ impl Backend for GpuiDirectBackend {
     fn button(
         cx: &mut Setup<Self>,
         spec: ButtonSpec,
-        on_click: impl FnMut(ClickEvent, &mut Cx) + 'static,
+        events: EventHandlers,
         _ext: Self::Ext,
     ) -> Self::View {
         let ncx = cx.cx().clone();
         let ambient = cx.ambient().clone();
-        let runtime = ncx.runtime();
 
-        let handler: Rc<RefCell<ClickCompute>> = Rc::new(RefCell::new(Box::new(on_click)));
+        let mut id = spec.id.clone().unwrap_or_else(|| spec.label.clone());
 
-        let id = spec.id.clone().unwrap_or_else(|| spec.label.clone());
+        if events.on_pointer_enter.is_some() || events.on_pointer_leave.is_some() {
+            id = scoped_id(&ncx, &id);
+        }
 
+        let focus_key = scoped_id(&ncx, &spec.location.display());
         let mut element = div().child(spec.label).cursor_pointer();
 
         let theme = rake_theme::resolve(cx.cx());
 
         element = apply_style(element, &spec.style, &theme);
 
-        element
+        let dispatch = Dispatch::new(Rc::new(RefCell::new(events)), &ncx, &ambient);
+
+        let element = element
             .id(gpui::ElementId::Name(id.into()))
             // Focusable, so the keyboard can reach and activate it.
             .focusable()
-            .tab_stop(true)
-            .on_click(move |event, _window, app| {
-                let mut handler_cx = ncx.clone();
+            .tab_stop(true);
 
-                (**handler.borrow_mut())(portable_click(event), &mut handler_cx);
-                runtime.flush();
-                ambient.drain_dirty(app);
-            })
-            .into_any_element()
+        observe_focus(
+            listen(element, &dispatch),
+            format!("{focus_key}/{}", spec.id.as_deref().unwrap_or_default()),
+            &dispatch,
+        )
+    }
+
+    fn text_input(
+        cx: &mut Setup<Self>,
+        spec: TextInputSpec,
+        value: Signal<String>,
+        disabled: impl FnMut(&mut Cx) -> bool + 'static,
+        events: EventHandlers,
+        _ext: Self::Ext,
+    ) -> Self::View {
+        input::text_input(cx, spec, value, Box::new(disabled), events)
     }
 
     fn keyed<T, K>(

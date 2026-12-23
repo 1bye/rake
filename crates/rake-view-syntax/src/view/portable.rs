@@ -1,8 +1,8 @@
 //! Backend-generic lowering for portable markup.
 //!
 //! This lowering covers the portable primitive vocabulary: semantic containers,
-//! text elements, buttons, keyed lists, conditional regions, and component
-//! tags. It deliberately emits constructor calls over the backend type
+//! text elements, buttons, text inputs, keyed lists, conditional regions, and
+//! component tags. It deliberately emits constructor calls over the backend type
 //! selected by the invocation.
 
 use proc_macro2::{Span, TokenStream};
@@ -351,6 +351,50 @@ pub(super) fn button_spec_tokens(
     })
 }
 
+fn input_spec_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
+    let rake = lower.rake;
+
+    let id = attribute(element, "id").map_or_else(
+        || quote!(::core::option::Option::None),
+        |expression| quote!(::core::option::Option::Some(::std::string::ToString::to_string(&(#expression)))),
+    );
+
+    // The vocabulary has no `<label for>`, so the name cannot be optional.
+    let aria = attribute(element, "aria-label")
+        .and_then(literal_string)
+        .ok_or_else(|| {
+            syn::Error::new_spanned(&element.tag, "portable inputs require a literal aria-label")
+        })?;
+
+    let placeholder = attribute(element, "placeholder").map_or_else(
+        || quote!(::std::string::String::new()),
+        |expression| quote!(::std::string::ToString::to_string(&(#expression))),
+    );
+
+    let class = class_literals(element)?.map_or_else(
+        || quote!(::core::option::Option::None),
+        |(classes, _)| {
+            let literal = LitStr::new(&classes, Span::call_site());
+
+            quote!(::core::option::Option::Some(::std::string::String::from(#literal)))
+        },
+    );
+
+    let style = style_tokens(lower, element)?;
+    let location = lower.locate(element.tag.span());
+
+    Ok(quote! {
+        #rake::portable::TextInputSpec {
+            id: #id,
+            aria_label: ::core::option::Option::Some(::std::string::String::from(#aria)),
+            placeholder: #placeholder,
+            class: #class,
+            style: #style,
+            location: #location,
+        }
+    })
+}
+
 fn closure_arity(expression: &Expr) -> Option<usize> {
     if let Expr::Closure(closure) = expression {
         Some(closure.inputs.len())
@@ -359,7 +403,8 @@ fn closure_arity(expression: &Expr) -> Option<usize> {
     }
 }
 
-pub(super) fn adapt_click_handler(expression: &Expr, cx: &Ident) -> syn::Result<TokenStream> {
+/// Gives a zero- or one-argument handler the portable `(event, cx)` shape.
+pub(super) fn adapt_handler(expression: &Expr, cx: &Ident) -> syn::Result<TokenStream> {
     match closure_arity(expression) {
         Some(0) => Ok(quote!(move |_event, #cx| {
             let _ = &#cx;
@@ -374,13 +419,54 @@ pub(super) fn adapt_click_handler(expression: &Expr, cx: &Ident) -> syn::Result<
     }
 }
 
-fn adapt_key_handler(expression: &Expr, cx: &Ident) -> syn::Result<TokenStream> {
-    adapt_click_handler(expression, cx)
+/// The portable `on:` attributes and the `EventHandlers` field of each.
+const EVENTS: &[(&str, &str)] = &[
+    ("on:click", "on_click"),
+    ("on:secondary-click", "on_secondary_click"),
+    ("on:key-down", "on_key_down"),
+    ("on:key-up", "on_key_up"),
+    ("on:pointer-down", "on_pointer_down"),
+    ("on:pointer-up", "on_pointer_up"),
+    ("on:pointer-enter", "on_pointer_enter"),
+    ("on:pointer-leave", "on_pointer_leave"),
+    ("on:focus", "on_focus"),
+    ("on:blur", "on_blur"),
+    ("on:input", "on_input"),
+    ("on:change", "on_change"),
+];
+
+fn event_field(name: &str) -> Option<&'static str> {
+    EVENTS
+        .iter()
+        .find(|(event, _)| *event == name)
+        .map(|(_, field)| *field)
 }
+
+/// Why `event` cannot be heard on an element of `kind`, if it cannot.
+fn misplaced_event(event: &str, kind: ElementKind) -> Option<&'static str> {
+    let focusable = matches!(kind, ElementKind::Button | ElementKind::Input);
+
+    match event {
+        "on:focus" | "on:blur" if !focusable => Some(
+            "on:focus and on:blur are portable only on <button> and <input>, the elements every backend can focus",
+        ),
+        "on:input" | "on:change" if kind != ElementKind::Input => {
+            Some("on:input and on:change report a text field's value; put them on <input>")
+        }
+        "on:click" if kind == ElementKind::Input => Some(
+            "an <input> has no on:click; listen with on:focus, or on:pointer-down for the press itself",
+        ),
+        _ => None,
+    }
+}
+
+/// The attributes only `<input>` accepts.
+const INPUT_ATTRIBUTES: &[&str] = &["value", "placeholder", "disabled"];
 
 pub(super) fn events_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
     let cx = lower.cx;
     let rake = lower.rake;
+    let kind = element.kind();
 
     for attribute in &element.attributes {
         if attribute.action().is_some() {
@@ -390,13 +476,22 @@ pub(super) fn events_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result
             ));
         }
 
-        let portable = matches!(
-            attribute.name.as_str(),
-            "id" | "class" | "aria-label" | "on:click" | "on:key-down" | "on:key-up"
-        ) || (lower.inline && attribute.name.starts_with("gpui:"));
+        let name = attribute.name.as_str();
+
+        if let Some(message) = misplaced_event(name, kind) {
+            return Err(syn::Error::new(attribute.span, message));
+        }
+
+        let portable = matches!(name, "id" | "class" | "aria-label")
+            || event_field(name).is_some()
+            || (kind == ElementKind::Input && INPUT_ATTRIBUTES.contains(&name))
+            || (lower.inline && kind != ElementKind::Input && name.starts_with("gpui:"));
 
         if !portable {
-            let escape = match attribute.name.as_str() {
+            let escape = match name {
+                name if name.starts_with("gpui:") && kind == ElementKind::Input => {
+                    "a portable <input> takes no gpui: hooks; embed `rake_ui::input::Input` with <native> for the full GPUI field"
+                }
                 name if name.starts_with("gpui:") => {
                     "gpui: hooks need a concrete GPUI render; use `view!(gpui setup => …)` there, or the `<native>` element inside a backend-generic component"
                 }
@@ -418,44 +513,29 @@ pub(super) fn events_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result
         }
     }
 
-    let mut click = None;
-    let mut key_down = None;
-    let mut key_up = None;
+    let mut fields = TokenStream::new();
 
     for attribute in &element.attributes {
-        let expression = match &attribute.value {
-            AttributeValue::Expression(expression) => &**expression,
-            AttributeValue::Markup(_) => continue,
+        let Some(field) = event_field(&attribute.name) else {
+            continue;
         };
 
-        match attribute.name.as_str() {
-            "on:click" => click = Some(adapt_click_handler(expression, cx)?),
-            "on:key-down" => key_down = Some(adapt_key_handler(expression, cx)?),
-            "on:key-up" => key_up = Some(adapt_key_handler(expression, cx)?),
-            _ => {}
-        }
+        let handler = adapt_handler(attribute.expression()?, cx)?;
+        let field = Ident::new(field, attribute.span);
+
+        fields.extend(
+            quote!(#field: ::core::option::Option::Some(::std::boxed::Box::new(#handler)),),
+        );
     }
 
-    let click = click.map_or_else(
-        || quote!(on_click: ::core::option::Option::None,),
-        |handler| quote!(on_click: ::core::option::Option::Some(::std::boxed::Box::new(#handler)),),
-    );
-
-    let key_down = key_down.map_or_else(
-        || quote!(on_key_down: ::core::option::Option::None,),
-        |handler| quote!(on_key_down: ::core::option::Option::Some(::std::boxed::Box::new(#handler)),),
-    );
-
-    let key_up = key_up.map_or_else(
-        || quote!(on_key_up: ::core::option::Option::None,),
-        |handler| quote!(on_key_up: ::core::option::Option::Some(::std::boxed::Box::new(#handler)),),
-    );
+    if fields.is_empty() {
+        return Ok(quote!(::core::default::Default::default()));
+    }
 
     Ok(quote! {
         #rake::portable::EventHandlers {
-            #click
-            #key_down
-            #key_up
+            #fields
+            ..::core::default::Default::default()
         }
     })
 }
@@ -470,6 +550,7 @@ impl<'a> Lower<'a> {
             | ElementKind::Heading(_)
             | ElementKind::Inline => self.container(element),
             ElementKind::Button => self.button(element),
+            ElementKind::Input => self.input(element),
             ElementKind::Native => self.native(element),
             ElementKind::Component => self.component(element, false),
             other => Err(syn::Error::new_spanned(
@@ -546,13 +627,16 @@ impl<'a> Lower<'a> {
             }
         }
 
-        let handler = element
+        if !element
             .attributes
             .iter()
-            .find(|attribute| attribute.name == "on:click")
-            .ok_or_else(|| {
-                syn::Error::new_spanned(&element.tag, "portable buttons require on:click")
-            })?;
+            .any(|attribute| attribute.name == "on:click")
+        {
+            return Err(syn::Error::new_spanned(
+                &element.tag,
+                "portable buttons require on:click",
+            ));
+        }
 
         for attribute in &element.attributes {
             if attribute.name.starts_with("gpui:") {
@@ -563,14 +647,14 @@ impl<'a> Lower<'a> {
             }
         }
 
-        let handler = self.click_handler(handler.expression()?)?;
+        let events = events_tokens(self, element)?;
         let spec = button_spec_tokens(self, element, &label)?;
 
         let constructed = quote! {
             <#param as #rake::portable::Backend>::button(
                 #cx,
                 #spec,
-                #handler,
+                #events,
                 ::core::default::Default::default(),
             )
         };
@@ -583,6 +667,68 @@ impl<'a> Lower<'a> {
                 "portable button children beyond static text are Phase 3 scope",
             ))
         }
+    }
+
+    /// Lowers `<input>` to `Backend::text_input`, in both lowerings: the
+    /// inline one passes its `gpui::setup` value as the backend setup.
+    fn input(&mut self, element: &Element) -> syn::Result<Expanded> {
+        let rake = self.rake;
+        let param = self.param;
+        let cx = self.cx;
+
+        if !element.children.is_empty() {
+            return Err(syn::Error::new_spanned(
+                &element.tag,
+                "input cannot have children",
+            ));
+        }
+
+        let events = events_tokens(self, element)?;
+        let spec = input_spec_tokens(self, element)?;
+
+        let value = attribute(element, "value").ok_or_else(|| {
+            syn::Error::new_spanned(
+                &element.tag,
+                "portable inputs require value={signal}, a Signal<String>",
+            )
+        })?;
+
+        let disabled = attribute(element, "disabled")
+            .map_or_else(|| quote!(false), |expression| quote!(#expression));
+
+        // The inline lowering evaluates props against the render; the generic
+        // one against the neutral context, like component props.
+        let (spec, value) = if self.inline {
+            (self.read(&spec), self.read(value))
+        } else {
+            (
+                quote!({ let #cx = #cx.cx(); let _ = &#cx; #spec }),
+                quote!({ let #cx = #cx.cx(); let _ = &#cx; #value }),
+            )
+        };
+
+        let constructed = quote! {{
+            let __rake_spec = #spec;
+            let __rake_value: #rake::portable::Signal<::std::string::String> = #value;
+
+            <#param as #rake::portable::Backend>::text_input(
+                &mut *#cx,
+                __rake_spec,
+                __rake_value,
+                move |#cx| {
+                    let _ = &#cx;
+                    #disabled
+                },
+                #events,
+                ::core::default::Default::default(),
+            )
+        }};
+
+        Ok(Expanded::single(if self.inline {
+            quote!(#rake::gpui::IntoElement::into_any_element(#constructed))
+        } else {
+            constructed
+        }))
     }
 
     /// Expands child nodes into single views or children splices.
@@ -914,16 +1060,21 @@ impl<'a> Lower<'a> {
                     let expression = &**expression;
 
                     let value = if attribute.name.starts_with("on:") {
-                        let handler = match attribute.name.as_str() {
-                            "on:click" => adapt_click_handler(expression, cx)?,
-                            "on:key-down" | "on:key-up" => adapt_key_handler(expression, cx)?,
-                            _ => {
-                                return Err(syn::Error::new(
-                                    attribute.span,
-                                    "unsupported portable component event; supported events are on:click, on:key-down, and on:key-up",
-                                ));
-                            }
-                        };
+                        if event_field(&attribute.name).is_none() {
+                            return Err(syn::Error::new(
+                                attribute.span,
+                                format!(
+                                    "unsupported portable component event; supported events are {}",
+                                    EVENTS
+                                        .iter()
+                                        .map(|(name, _)| *name)
+                                        .collect::<Vec<_>>()
+                                        .join(", "),
+                                ),
+                            ));
+                        }
+
+                        let handler = adapt_handler(expression, cx)?;
 
                         quote!(::std::boxed::Box::new(#handler))
                     } else {

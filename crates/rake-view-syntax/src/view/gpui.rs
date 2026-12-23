@@ -12,9 +12,7 @@ use quote::{ToTokens, format_ident, quote};
 use syn::spanned::Spanned;
 use syn::{Expr, Ident, LitStr};
 
-use super::portable::{
-    Lower, adapt_click_handler, button_spec_tokens, events_tokens, keyed_row, location, spec_tokens,
-};
+use super::portable::{Lower, button_spec_tokens, events_tokens, keyed_row, location, spec_tokens};
 
 use super::{Attribute, AttributeValue, Element, Node, View, events};
 
@@ -97,6 +95,10 @@ fn literal_label(element: &Element) -> Option<String> {
         .map(|labels| labels.join(" "))
 }
 
+fn observes_focus(element: &Element) -> bool {
+    has_attribute(element, "on:focus") || has_attribute(element, "on:blur")
+}
+
 fn has_attribute(element: &Element, name: &str) -> bool {
     element
         .attributes
@@ -107,7 +109,7 @@ fn has_attribute(element: &Element, name: &str) -> bool {
 impl Lower<'_> {
     /// Evaluates `expression` with the reactive context identifier naming the
     /// neutral context, as it does in the generic lowering.
-    fn read(&self, expression: &impl ToTokens) -> TokenStream {
+    pub(super) fn read(&self, expression: &impl ToTokens) -> TokenStream {
         let cx = self.cx;
         let tokens = expression.to_token_stream();
 
@@ -137,6 +139,18 @@ impl Lower<'_> {
             let value = hook_attribute.expression()?;
 
             if let Some(event) = hook.strip_prefix("on-") {
+                // GPUI takes one hover listener per element and panics in
+                // debug builds on a second.
+                if event == "hover"
+                    && (has_attribute(element, "on:pointer-enter")
+                        || has_attribute(element, "on:pointer-leave"))
+                {
+                    return Err(syn::Error::new(
+                        hook_attribute.span,
+                        "gpui:on-hover cannot share an element with on:pointer-enter or on:pointer-leave",
+                    ));
+                }
+
                 let listener = Attribute {
                     name: format!("on:{event}"),
                     span: hook_attribute.span,
@@ -201,10 +215,22 @@ impl Lower<'_> {
         let rake = self.rake;
         let cx = self.cx;
 
-        Ok(quote! {
-            let __rake_events = #events;
-            let __rake_node =
-                #rake::portable::gpui::events(__rake_node, &mut *#cx, __rake_events);
+        Ok(if observes_focus(element) {
+            quote! {
+                let __rake_events = #events;
+                let (__rake_node, __rake_focus) = #rake::portable::gpui::focus_events(
+                    __rake_node,
+                    &mut *#cx,
+                    __rake_events,
+                    __rake_focus_key,
+                );
+            }
+        } else {
+            quote! {
+                let __rake_events = #events;
+                let __rake_node =
+                    #rake::portable::gpui::events(__rake_node, &mut *#cx, __rake_events);
+            }
         })
     }
 
@@ -214,15 +240,46 @@ impl Lower<'_> {
         let hooks = self.hooks(element)?;
         let children = self.child_vec(&element.children)?;
 
+        let finished = quote!(#rake::gpui::ParentElement::children(__rake_node, __rake_children));
+
+        let finished = if observes_focus(element) {
+            quote!(#rake::portable::gpui::observe_focus(#finished, __rake_focus))
+        } else {
+            quote!(#rake::gpui::IntoElement::into_any_element(#finished))
+        };
+
         Ok(quote! {{
             #node
             #events
             #hooks
             let __rake_children = #children;
-            #rake::gpui::IntoElement::into_any_element(
-                #rake::gpui::ParentElement::children(__rake_node, __rake_children),
-            )
+            #finished
         }})
+    }
+
+    /// `let __rake_spec = …;`, with an id of its own when GPUI keeps hover
+    /// state under it.
+    fn spec_binding(
+        &self,
+        element: &Element,
+        spec: &TokenStream,
+        fallback: &TokenStream,
+    ) -> TokenStream {
+        let hovers = has_attribute(element, "on:pointer-enter")
+            || has_attribute(element, "on:pointer-leave");
+
+        if !hovers {
+            return quote!(let __rake_spec = #spec;);
+        }
+
+        let rake = self.rake;
+        let cx = self.cx;
+
+        quote! {
+            let mut __rake_spec = #spec;
+
+            #rake::portable::gpui::hover_id(&mut *#cx, &mut __rake_spec.id, #fallback);
+        }
     }
 
     pub(super) fn inline_container(&mut self, element: &Element) -> syn::Result<TokenStream> {
@@ -230,11 +287,12 @@ impl Lower<'_> {
         let cx = self.cx;
         let spec = self.read(&spec_tokens(self, element)?);
         let fallback = fallback_id(element.tag.span());
+        let spec = self.spec_binding(element, &spec, &fallback);
 
         self.finish(
             element,
             quote! {
-                let __rake_spec = #spec;
+                #spec
                 let __rake_node =
                     #rake::portable::gpui::container(&mut *#cx, __rake_spec, #fallback);
             },
@@ -252,8 +310,26 @@ impl Lower<'_> {
             ));
         }
 
+        if observes_focus(element) && has_attribute(element, "gpui:focus") {
+            return Err(syn::Error::new_spanned(
+                &element.tag,
+                "on:focus and on:blur track a focus handle of their own; with gpui:focus, subscribe to your handle instead",
+            ));
+        }
+
         let spec = self.read(&button_spec_tokens(self, element, "")?);
         let fallback = fallback_id(element.tag.span());
+        let spec = self.spec_binding(element, &spec, &fallback);
+
+        let focus_key = observes_focus(element).then(|| {
+            quote! {
+                let __rake_focus_key = #rake::portable::gpui::focus_key(
+                    &mut *#cx,
+                    __rake_spec.id.as_deref(),
+                    #fallback,
+                );
+            }
+        });
 
         let label = (!has_attribute(element, "aria-label")
             && !has_attribute(element, "gpui:aria-label"))
@@ -268,7 +344,8 @@ impl Lower<'_> {
         self.finish(
             element,
             quote! {
-                let __rake_spec = #spec;
+                #spec
+                #focus_key
                 let __rake_node =
                     #rake::portable::gpui::button(&mut *#cx, __rake_spec, #fallback);
                 #label
@@ -392,9 +469,5 @@ impl Lower<'_> {
     /// The source location of one element, for diagnostics.
     pub(super) fn locate(&self, span: Span) -> TokenStream {
         location(span, self.rake)
-    }
-
-    pub(super) fn click_handler(&self, expression: &Expr) -> syn::Result<TokenStream> {
-        adapt_click_handler(expression, self.cx)
     }
 }

@@ -44,6 +44,8 @@ pub enum ElementKind {
     ListItem,
     /// A button.
     Button,
+    /// A single-line text field, part of the portable vocabulary only.
+    Input,
     /// An image leaf.
     Image,
     /// An SVG leaf.
@@ -1280,6 +1282,7 @@ impl Element {
             Tag::List => ElementKind::List,
             Tag::ListItem => ElementKind::ListItem,
             Tag::Button => ElementKind::Button,
+            Tag::Input => ElementKind::Input,
             Tag::Image => ElementKind::Image,
             Tag::Svg => ElementKind::Svg,
             Tag::Rule => ElementKind::Rule,
@@ -1485,6 +1488,15 @@ impl Element {
     }
 
     fn expand(&self, rake: &TokenStream, next: &mut usize) -> syn::Result<TokenStream> {
+        if self.resolved == Tag::Input {
+            self.reject_leaf_children()?;
+
+            return Err(syn::Error::new(
+                self.tag.span(),
+                "<input> is portable vocabulary; use it in a `view!(gpui setup => …)` view or a `#[rake::component]`, or embed `rake_ui::input::Input` with <native> here",
+            ));
+        }
+
         if self.resolved == Tag::Entity {
             let index = *next;
 

@@ -11,8 +11,8 @@ use rake::portable::{Backend, Key, Modifiers, Setup, Signal, ThemeColor};
 use rake_ui_core::{
     Button, ButtonOptions, ButtonProps, ButtonVariant, Checkbox, CheckboxOptions, CheckboxProps,
     Divider, DividerProps, ListOptions, Orientation, SpacingStep, Stack, StackOptions, StackProps,
-    Surface, Text, TextOptions, TextProps, TextRole, Tone, button, checkbox, divider, list, stack,
-    text,
+    Surface, Text, TextInputOptions, TextOptions, TextProps, TextRole, Tone, button, checkbox,
+    divider, list, stack, text, text_input,
 };
 
 use crate::{
@@ -466,6 +466,63 @@ pub fn checkbox_names_its_state<H: Harness>(harness: &mut H) -> Outcome {
     Ok(())
 }
 
+pub fn text_input_is_labelled_and_edits_its_signal<H: Harness>(harness: &mut H) -> Outcome {
+    let name = harness.cx().signal(String::new());
+    let commits = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&commits);
+
+    harness.mount(move |cx| {
+        let log = Rc::clone(&log);
+
+        text_input(
+            cx,
+            TextInputOptions::new("name", "Name", name)
+                .placeholder("Ada")
+                .on_change(move |value, _| log.borrow_mut().push(value)),
+        )
+    });
+
+    ensure!(harness.has_text("Name"), "the label is not visible");
+    ensure!(harness.has_text("Ada"), "no placeholder");
+
+    harness.click_marked(ThemeColor::Surface, 0)?;
+    harness.type_text("Bo");
+
+    ensure_eq!(name.get(&harness.cx()), "Bo".to_owned(), "the bound signal");
+
+    harness.press(Key::Enter);
+
+    ensure_eq!(commits.borrow().clone(), ["Bo"], "one committed value");
+
+    Ok(())
+}
+
+pub fn disabled_text_input_ignores_input<H: Harness>(harness: &mut H) -> Outcome {
+    let name = harness.cx().signal(String::new());
+    let disabled = harness.cx().signal(true);
+
+    harness.mount(move |cx| {
+        text_input(
+            cx,
+            TextInputOptions::new("name", "Name", name).disabled(disabled),
+        )
+    });
+
+    harness.click_marked(ThemeColor::SurfaceRaised, 0)?;
+    harness.type_text("x");
+
+    ensure_eq!(name.get(&harness.cx()), String::new(), "a disabled field");
+
+    disabled.set(&harness.cx(), false);
+    harness.settle();
+    harness.click_marked(ThemeColor::Surface, 0)?;
+    harness.type_text("y");
+
+    ensure_eq!(name.get(&harness.cx()), "y".to_owned(), "enabled again");
+
+    Ok(())
+}
+
 fn item_list<B: Backend>(cx: &mut Setup<B>, items: Signal<Vec<u32>>) -> B::View {
     list(
         cx,
@@ -607,6 +664,7 @@ pub fn widgets_use_only_supported_utilities<H: Harness>(harness: &mut H) -> Outc
     let checked = harness.cx().signal(true);
     let disabled = harness.cx().signal(false);
     let items = harness.cx().signal(vec![1_u32, 2]);
+    let name = harness.cx().signal(String::new());
 
     let ((), warnings) = capture_warnings(|| {
         harness.mount(move |cx| {
@@ -626,6 +684,10 @@ pub fn widgets_use_only_supported_utilities<H: Harness>(harness: &mut H) -> Outc
 
             let upright = divider(cx, Orientation::Vertical);
             let rows = item_list(cx, items);
+            let field = text_input(
+                cx,
+                TextInputOptions::new("name", "Name", name).disabled(disabled),
+            );
 
             stack(
                 cx,
@@ -636,7 +698,7 @@ pub fn widgets_use_only_supported_utilities<H: Harness>(harness: &mut H) -> Outc
                     .wrap()
                     .surface(Surface::Page)
                     .named("Gallery"),
-                vec![tags, ghost, locked, upright, rows],
+                vec![tags, ghost, locked, upright, rows, field],
             )
         });
 
@@ -668,6 +730,8 @@ macro_rules! widget_suite {
             disabled_checkbox_ignores_input
             checkbox_names_its_state
             list_follows_keys_and_rows_act_on_their_item
+            text_input_is_labelled_and_edits_its_signal
+            disabled_text_input_ignores_input
             widgets_compose_as_component_tags
             widgets_follow_theme_replacement
             widgets_use_only_supported_utilities

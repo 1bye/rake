@@ -8,7 +8,8 @@ extern crate gpui_pre as gpui;
 /// GPUI Base text inputs and their retained editing state.
 pub mod input {
     pub use gpui_base::input::{
-        Input, InputAccessibility, InputEvent, InputState, Textarea, TextareaState,
+        Input, InputAccessibility, InputEditorStyle, InputEvent, InputState, Textarea,
+        TextareaState,
     };
 }
 

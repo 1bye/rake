@@ -80,7 +80,8 @@ fn reports_bad_markup_at_compile_time() {
         ("<div>", "missing closing </div>"),
         ("<div></span>", "expected closing </div>"),
         ("<div/><p/>", "exactly one root"),
-        ("<input/>", "unsupported view element <input>"),
+        ("<video/>", "unsupported view element <video>"),
+        ("<input/>", "<input> is portable vocabulary"),
         ("<div id=\"a\" id=\"b\"/>", "duplicate attribute `id`"),
         ("<div title=\"x\"/>", "unsupported attribute `title`"),
         ("<div tabindex=0/>", "quoted strings or {Rust expressions}"),
@@ -1022,6 +1023,10 @@ fn gpui_selector_builds_elements_inline_with_hooks() {
 fn gpui_selector_diagnostics_name_the_problem() {
     for (source, expected) in [
         ("setup => <div gpui:nope={1}/>", "unknown `gpui:nope` hook"),
+        (
+            "setup => <div on:pointer-enter={enter} gpui:on-hover={hover}/>",
+            "cannot share an element",
+        ),
         (
             "setup => <button>\"Go\"</button>",
             "buttons require on:click or gpui:on-click",

@@ -143,10 +143,7 @@ fn indicator<B: Backend>(
             let mark = checked.then(|| B::text(cx, CHECK_MARK));
             let options = options.clone();
 
-            let events = EventHandlers {
-                on_click: Some(Box::new(move |_, cx| options.activate(cx))),
-                ..EventHandlers::default()
-            };
+            let events = EventHandlers::click(move |_, cx| options.activate(cx));
 
             B::container(
                 cx,
@@ -186,7 +183,7 @@ fn label<B: Backend>(
     B::button(
         cx,
         spec,
-        move |_, cx| options.activate(cx),
+        EventHandlers::click(move |_, cx| options.activate(cx)),
         Default::default(),
     )
 }

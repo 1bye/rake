@@ -1,6 +1,6 @@
 //! Buttons.
 
-use rake::portable::{Backend, ButtonSpec, Cx, Setup, SourceLocation};
+use rake::portable::{Backend, ButtonSpec, Cx, EventHandlers, Setup, SourceLocation};
 
 use crate::behavior::{Action, Flag, press};
 use crate::tokens;
@@ -185,9 +185,9 @@ fn paint<B: Backend>(
     B::button(
         cx,
         spec,
-        move |_, cx| {
+        EventHandlers::click(move |_, cx| {
             press(disabled, &on_press, cx);
-        },
+        }),
         Default::default(),
     )
 }

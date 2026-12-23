@@ -16,11 +16,11 @@ use rake_reactive::WeakRuntime;
 pub use rake_view_core::portable::{
     Align, Backend, BackendHooks, ButtonSpec, Capabilities, Capability, Children, ClickEvent,
     Color, ContainerSpec, Cursor, Cx, Direction, Display, Edges, ElementKind, EventHandlers,
-    FlexWrap, InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, KeyedItem,
-    Length, LocalBoxFuture, Memo, Modifiers, Overflow, Owner, OwnerId, Point, PointerButton,
-    Resource, ResourceStatus, Runtime, Setup, Signal, SourceLocation, Style, StyleItem,
-    StyleProperty, TaskCancellation, TextAlign, UnsupportedOperation, UtilityUse, Visibility,
-    keyed_items, warn_unsupported,
+    FlexWrap, FocusEvent, InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind,
+    KeyedItem, Length, LocalBoxFuture, Memo, Modifiers, Overflow, Owner, OwnerId, Point,
+    PointerButton, PointerEvent, Resource, ResourceStatus, Runtime, Setup, Signal, SourceLocation,
+    Style, StyleItem, StyleProperty, TaskCancellation, TextAlign, TextInputSpec,
+    UnsupportedOperation, UtilityUse, Visibility, keyed_items, warn_unsupported,
 };
 
 pub mod gpui;
@@ -153,7 +153,7 @@ fn gpui_length(length: Length) -> ::gpui::Length {
     }
 }
 
-fn color(color: rake_view_core::portable::Color) -> ::gpui::Hsla {
+pub(crate) fn color(color: rake_view_core::portable::Color) -> ::gpui::Hsla {
     ::gpui::rgba(
         (u32::from(color.r) << 24)
             | (u32::from(color.g) << 16)
@@ -380,21 +380,47 @@ pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::T
     element
 }
 
-pub(crate) fn portable_click(event: &::gpui::ClickEvent) -> ClickEvent {
-    let modifiers = event.modifiers();
-    let position = event.position();
+fn portable_modifiers(modifiers: ::gpui::Modifiers) -> rake_view_core::portable::Modifiers {
+    rake_view_core::portable::Modifiers {
+        shift: modifiers.shift,
+        control: modifiers.control,
+        alt: modifiers.alt,
+        meta: modifiers.platform,
+    }
+}
 
+fn portable_point(position: ::gpui::Point<::gpui::Pixels>) -> rake_view_core::portable::Point {
+    rake_view_core::portable::Point {
+        x: position.x.as_f32(),
+        y: position.y.as_f32(),
+    }
+}
+
+pub(crate) fn portable_pointer(
+    modifiers: ::gpui::Modifiers,
+    position: ::gpui::Point<::gpui::Pixels>,
+    button: Option<::gpui::MouseButton>,
+) -> rake_view_core::portable::PointerEvent {
+    use ::gpui::{MouseButton, NavigationDirection};
+    use rake_view_core::portable::PointerButton;
+
+    rake_view_core::portable::PointerEvent {
+        modifiers: portable_modifiers(modifiers),
+        position: portable_point(position),
+        button: button.map(|button| match button {
+            MouseButton::Left => PointerButton::Primary,
+            MouseButton::Right => PointerButton::Secondary,
+            MouseButton::Middle => PointerButton::Middle,
+            MouseButton::Navigate(NavigationDirection::Back) => PointerButton::Other(3),
+            MouseButton::Navigate(NavigationDirection::Forward) => PointerButton::Other(4),
+        }),
+    }
+}
+
+pub(crate) fn portable_click(event: &::gpui::ClickEvent) -> ClickEvent {
     ClickEvent {
-        modifiers: rake_view_core::portable::Modifiers {
-            shift: modifiers.shift,
-            control: modifiers.control,
-            alt: modifiers.alt,
-            meta: modifiers.platform,
-        },
-        position: rake_view_core::portable::Point {
-            x: position.x.as_f32(),
-            y: position.y.as_f32(),
-        },
+        modifiers: portable_modifiers(event.modifiers()),
+        position: portable_point(event.position()),
         button: if event.is_right_click() {
             rake_view_core::portable::PointerButton::Secondary
         } else {
@@ -430,17 +456,10 @@ pub(crate) fn portable_key(
         value => rake_view_core::portable::Key::Other(value.to_owned()),
     };
 
-    let modifiers = keystroke.modifiers;
-
     KeyEvent {
         kind,
         key,
-        modifiers: rake_view_core::portable::Modifiers {
-            shift: modifiers.shift,
-            control: modifiers.control,
-            alt: modifiers.alt,
-            meta: modifiers.platform,
-        },
+        modifiers: portable_modifiers(keystroke.modifiers),
         text: keystroke.key_char.clone(),
         repeat,
     }
