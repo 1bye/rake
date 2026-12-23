@@ -2,9 +2,8 @@
 
 use portable_counter::{Counter, CounterControl, CounterProps};
 use rake_gpui::gpui::{self, TestAppContext};
-use rake_gpui::portable::{GpuiBackend, GpuiHooks, PortableRoot};
+use rake_gpui::portable::GpuiHooks;
 use rake_gpui::portable_direct::{DirectRoot, GpuiDirectBackend};
-use rake_view_core::portable::{Backend, Setup, SourceLocation};
 
 #[gpui::test]
 fn closing_the_window_frees_a_direct_root_runtime(cx: &mut TestAppContext) {
@@ -47,40 +46,6 @@ fn closing_the_window_frees_a_direct_root_runtime(cx: &mut TestAppContext) {
         weak.upgrade().is_some(),
         "the mounted root must keep its runtime alive"
     );
-
-    window
-        .update(cx, |_, window, _| window.remove_window())
-        .expect("the window is open");
-    cx.run_until_parked();
-
-    assert!(
-        weak.upgrade().is_none(),
-        "the runtime outlived every handle and window"
-    );
-}
-
-#[gpui::test]
-fn closing_the_window_frees_a_tree_root_runtime(cx: &mut TestAppContext) {
-    let (runtime, handle) = cx.update(|app| GpuiHooks::new(app).runtime_with_handle());
-    let weak = runtime.downgrade();
-    let mut ncx = runtime.root_cx();
-    let value = ncx.signal(0_u32);
-    let mut setup = Setup::<GpuiBackend>::new(ncx.clone(), ());
-
-    let view = GpuiBackend::bound_text(&mut setup, SourceLocation::new("test", 0, 0), move |cx| {
-        value.get(cx).to_string()
-    });
-
-    let window = cx.add_window(move |_, _| PortableRoot::new(runtime, view));
-    let root = window.root(cx).expect("the window has a root");
-
-    handle.track_root(&root);
-    value.set(&ncx, 1);
-    cx.run_until_parked();
-
-    drop(root);
-    drop(setup);
-    drop(ncx);
 
     window
         .update(cx, |_, window, _| window.remove_window())

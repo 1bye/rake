@@ -122,12 +122,7 @@ impl View {
     ) -> syn::Result<TokenStream> {
         self.validate_recovered()?;
         let root = self.root();
-
-        let cx = root
-            .reactive_context()
-            .cloned()
-            .unwrap_or_else(|| Ident::new("cx", proc_macro2::Span::call_site()));
-
+        let cx = self.context_ident();
         let mut lower = Lower::new(rake, param, &cx, children);
 
         lower.element(root).and_then(Expanded::into_single)
@@ -514,30 +509,14 @@ impl<'a> Lower<'a> {
     fn native(&mut self, element: &Element) -> syn::Result<Expanded> {
         let rake = self.rake;
         let param = self.param;
+        let expression =
+            element.native_expression("backend-specific", "the backend-native view")?;
 
-        if !element.attributes.is_empty() {
-            return Err(syn::Error::new(
-                element.tag.span(),
-                "native accepts no attributes; place backend-specific construction in its expression",
-            ));
-        }
-
-        match element.children.as_slice() {
-            [Node::Expression(expression)] if self.inline => Ok(Expanded::single(quote! {
-                #rake::gpui::IntoElement::into_any_element(#expression)
-            })),
-            [Node::Expression(expression)] => Ok(Expanded::single(quote! {
-                <#param as #rake::portable::Backend>::embed_native(move || #expression)
-            })),
-            [] => Err(syn::Error::new(
-                element.tag.span(),
-                "native requires one expression evaluating to the backend-native view",
-            )),
-            _ => Err(syn::Error::new(
-                element.tag.span(),
-                "native requires exactly one expression child",
-            )),
-        }
+        Ok(Expanded::single(if self.inline {
+            quote!(#rake::gpui::IntoElement::into_any_element(#expression))
+        } else {
+            quote!(<#param as #rake::portable::Backend>::embed_native(move || #expression))
+        }))
     }
 
     fn button(&mut self, element: &Element) -> syn::Result<Expanded> {
@@ -784,33 +763,8 @@ impl<'a> Lower<'a> {
         iterator: &Expr,
         children: &[Node],
     ) -> syn::Result<Expanded> {
-        if children.len() != 1 {
-            return Err(syn::Error::new_spanned(
-                iterator,
-                "portable keyed loops require exactly one child element",
-            ));
-        }
-
-        let Node::Element(row) = &children[0] else {
-            return Err(syn::Error::new_spanned(
-                iterator,
-                "portable keyed loops require an element child",
-            ));
-        };
-
-        let key = attribute(row, "id").ok_or_else(|| {
-            syn::Error::new_spanned(
-                &row.tag,
-                "portable keyed rows require a stable id expression",
-            )
-        })?;
-
-        // On a component row the `id` attribute is the loop key, not a prop.
-        let row = if row.kind() == ElementKind::Component {
-            self.component(row, true)?.into_single()?
-        } else {
-            self.element(row)?.into_single()?
-        };
+        let (row, key) = keyed_row("portable ", iterator, children)?;
+        let row = self.row(row)?;
 
         let location = location(iterator.span(), self.rake);
         let param = self.param;
@@ -836,6 +790,16 @@ impl<'a> Lower<'a> {
                 },
             )
         }))
+    }
+
+    /// Lowers the element of one `for` row.
+    pub(super) fn row(&mut self, row: &Element) -> syn::Result<TokenStream> {
+        // On a component row the `id` attribute is the loop key, not a prop.
+        if row.kind() == ElementKind::Component {
+            self.component(row, true)?.into_single()
+        } else {
+            self.element(row)?.into_single()
+        }
     }
 
     /// Lowers a component tag into a scoped `F::<B>::new(…).instantiate(…)`.
@@ -1034,6 +998,34 @@ impl<'a> Lower<'a> {
             #instantiate
         }}))
     }
+}
+
+/// The one element and the key of a `for` body; `lowering` prefixes errors.
+pub(super) fn keyed_row<'a>(
+    lowering: &str,
+    iterator: &Expr,
+    children: &'a [Node],
+) -> syn::Result<(&'a Element, &'a Expr)> {
+    let error = |message: &str| {
+        syn::Error::new_spanned(iterator, format!("{lowering}keyed loops require {message}"))
+    };
+
+    let [child] = children else {
+        return Err(error("exactly one child element"));
+    };
+
+    let Node::Element(row) = child else {
+        return Err(error("an element child"));
+    };
+
+    let key = attribute(row, "id").ok_or_else(|| {
+        syn::Error::new_spanned(
+            &row.tag,
+            format!("{lowering}keyed rows require a stable id expression"),
+        )
+    })?;
+
+    Ok((row, key))
 }
 
 /// Whether `expression` is exactly the identifier `children`.

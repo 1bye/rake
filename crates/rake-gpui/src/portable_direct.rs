@@ -1,11 +1,8 @@
 //! Direct backend-generic lowering for GPUI.
 //!
 //! [`GpuiDirectBackend`] implements [`Backend`] with `View = AnyElement`: every
-//! constructor emits real GPUI elements during construction instead of
-//! recording a `PortableView` tree that `PortableRoot` interprets on every
-//! draw. This is the shape `docs/rfcs/direct-view-lowering.md` proposes for the
-//! single production lowering; `PortableView`/`PortableRoot` remain for
-//! [`super::portable::GpuiBackend`] until the selector step lands.
+//! constructor emits real GPUI elements during construction, with no retained
+//! tree in between. `docs/rfcs/direct-view-lowering.md` describes the design.
 //!
 //! Reactive nodes materialize as small GPUI entities. A neutral effect
 //! recomputes dependencies and pushes a notify thunk onto the ambient dirty
@@ -1048,8 +1045,8 @@ pub(crate) fn base_container(cx: &mut Setup<GpuiDirectBackend>, spec: &Container
 /// GPUI backend for direct backend-generic lowering: `View` is a ready GPUI
 /// element.
 ///
-/// Every constructor builds real GPUI elements immediately; there is no
-/// `PortableView` shadow tree and no per-draw interpretation pass. Reactive
+/// Every constructor builds real GPUI elements immediately; there is no shadow
+/// tree and no per-draw interpretation pass. Reactive
 /// nodes retain GPUI entities through [`DirectNodes`] keyed by
 /// `(OwnerId, SourceLocation, occurrence)`.
 #[derive(Clone, Copy, Default)]
@@ -1531,7 +1528,7 @@ mod tests {
         let (ncx, leaf, ambient) = cx.update(|app| {
             let hooks = GpuiHooks::new(app);
             let ambient = hooks.ambient();
-            let (runtime, _handle) = hooks.runtime_with_handle();
+            let runtime = hooks.runtime();
             let ncx = runtime.root_cx();
             let mut setup = Setup::<GpuiDirectBackend>::new(ncx.clone(), ambient.clone());
             let leaf = direct_leaf_setup(&mut setup);
@@ -1658,7 +1655,7 @@ mod tests {
         let (ncx, ambient, first, second) = cx.update(|app| {
             let hooks = GpuiHooks::new(app);
             let ambient = hooks.ambient();
-            let (runtime, _handle) = hooks.runtime_with_handle();
+            let runtime = hooks.runtime();
             let ncx = runtime.root_cx();
             let mut setup = Setup::<GpuiDirectBackend>::new(ncx.clone(), ambient.clone());
             let first = setup.signal(1_u32);
@@ -1738,7 +1735,7 @@ mod tests {
         cx.update(|app| {
             let hooks = GpuiHooks::new(app);
             let ambient = hooks.ambient();
-            let (runtime, _handle) = hooks.runtime_with_handle();
+            let runtime = hooks.runtime();
             let ncx = runtime.root_cx();
 
             let (a1, b1) = {
@@ -1781,7 +1778,7 @@ mod tests {
         let (ncx, ambient, rows) = cx.update(|app| {
             let hooks = GpuiHooks::new(app);
             let ambient = hooks.ambient();
-            let (runtime, _handle) = hooks.runtime_with_handle();
+            let runtime = hooks.runtime();
             let ncx = runtime.root_cx();
             let mut setup = Setup::<GpuiDirectBackend>::new(ncx.clone(), ambient.clone());
             let rows = setup.signal(vec![1_u32, 2, 3]);
@@ -1844,8 +1841,8 @@ mod tests {
         );
     }
 
-    /// Text nodes are bare strings; they must lay out as the `div`-wrapped
-    /// text the interpreted [`super::super::portable::PortableRoot`] builds.
+    /// Text nodes are bare strings; they must lay out as `div`-wrapped text
+    /// does.
     #[gpui::test]
     fn bare_text_lays_out_like_wrapped_text(cx: &mut gpui::TestAppContext) {
         const SHORT: &str = "42";
@@ -1950,7 +1947,7 @@ mod tests {
             let (ncx, ambient, value) = cx.update(|app| {
                 let hooks = GpuiHooks::new(app);
                 let ambient = hooks.ambient();
-                let (runtime, _handle) = hooks.runtime_with_handle();
+                let runtime = hooks.runtime();
                 let ncx = runtime.root_cx();
                 let mut setup = Setup::<GpuiDirectBackend>::new(ncx.clone(), ambient.clone());
                 let value = setup.signal(1_u32);
@@ -2010,7 +2007,7 @@ mod tests {
         let (mut ncx, ambient, control) = cx.update(|app| {
             let hooks = GpuiHooks::new(app);
             let ambient = hooks.ambient();
-            let (runtime, _handle) = hooks.runtime_with_handle();
+            let runtime = hooks.runtime();
             let mut ncx = runtime.root_cx();
             let control = portable_counter::CounterControl::default();
 

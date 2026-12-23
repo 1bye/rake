@@ -1226,7 +1226,7 @@ fn explicit_portable_lowering_typechecks_against_the_backend_parameter() {
         )
     }
 
-    let _ = portable::<rake::portable::GpuiBackend>;
+    let _ = portable::<rake::portable_direct::GpuiDirectBackend>;
 }
 
 #[test]
@@ -1238,9 +1238,9 @@ fn native_escape_hatch_typechecks_in_concrete_and_portable_gpui_contexts() {
     };
 
     fn portable_gpui(
-        cx: &mut rake::portable::Setup<rake::portable::GpuiBackend>,
-    ) -> <rake::portable::GpuiBackend as rake::portable::Backend>::View {
-        type B = rake::portable::GpuiBackend;
+        cx: &mut rake::portable::Setup<rake::portable_direct::GpuiDirectBackend>,
+    ) -> <rake::portable_direct::GpuiDirectBackend as rake::portable::Backend>::View {
+        type B = rake::portable_direct::GpuiDirectBackend;
 
         rake::view!(portable cx =>
             <div>

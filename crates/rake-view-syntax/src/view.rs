@@ -359,6 +359,14 @@ impl View {
         &self.0
     }
 
+    /// The reactive context identifier of the `cx =>` prefix, `cx` without one.
+    fn context_ident(&self) -> Ident {
+        self.0
+            .reactive_context()
+            .cloned()
+            .unwrap_or_else(|| Ident::new("cx", Span::call_site()))
+    }
+
     /// Borrows source layout, rejecting recovered attribute syntax errors.
     ///
     /// # Errors
@@ -1441,6 +1449,31 @@ impl Element {
         })
     }
 
+    /// The one expression child of a `<native>` element. Every emitter shares
+    /// the rule; `specific` and `evaluating_to` name its backend in errors.
+    fn native_expression(&self, specific: &str, evaluating_to: &str) -> syn::Result<&Expr> {
+        if !self.attributes.is_empty() {
+            return Err(syn::Error::new(
+                self.tag.span(),
+                format!(
+                    "native accepts no attributes; place {specific} construction in its expression"
+                ),
+            ));
+        }
+
+        match self.children.as_slice() {
+            [Node::Expression(expression)] => Ok(expression),
+            [] => Err(syn::Error::new(
+                self.tag.span(),
+                format!("native requires one expression evaluating to {evaluating_to}"),
+            )),
+            _ => Err(syn::Error::new(
+                self.tag.span(),
+                "native requires exactly one expression child",
+            )),
+        }
+    }
+
     fn reject_leaf_children(&self) -> syn::Result<()> {
         if let Some(message) = self.resolved.leaf_message()
             && !self.children.is_empty()
@@ -1467,24 +1500,10 @@ impl Element {
         }
 
         if self.resolved == Tag::Native {
-            if !self.attributes.is_empty() {
-                return Err(syn::Error::new(
-                    self.tag.span(),
-                    "native accepts no attributes; place backend-specific construction in its expression",
-                ));
-            }
+            let expression =
+                self.native_expression("backend-specific", "the backend-native view")?;
 
-            return match self.children.as_slice() {
-                [Node::Expression(expression)] => Ok(quote!(#expression)),
-                [] => Err(syn::Error::new(
-                    self.tag.span(),
-                    "native requires one expression evaluating to the backend-native view",
-                )),
-                [_node, ..] => Err(syn::Error::new(
-                    self.tag.span(),
-                    "native requires exactly one expression child",
-                )),
-            };
+            return Ok(quote!(#expression));
         }
 
         if self.is_component() {
