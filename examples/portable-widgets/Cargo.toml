@@ -1,0 +1,15 @@
+[package]
+name = "portable-widgets"
+version = "0.1.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Portable rake-ui widgets shared by the GPUI and zgx examples"
+
+[lints]
+workspace = true
+
+[dependencies]
+rake = { package = "rake-view-core", version = "=0.1.0-alpha.7", path = "../../crates/rake-view", features = ["portable-macros"] }
+rake-ui-core = { version = "=0.1.0-alpha.7", path = "../../crates/rake-ui-core" }

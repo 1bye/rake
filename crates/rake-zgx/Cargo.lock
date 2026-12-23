@@ -2833,6 +2833,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "portable-widgets"
+version = "0.1.0"
+dependencies = [
+ "rake-ui-core",
+ "rake-view-core",
+]
+
+[[package]]
+name = "portable-widgets-zgx"
+version = "0.1.0"
+dependencies = [
+ "portable-widgets",
+ "rake-core",
+ "rake-zgx",
+ "zgx",
+ "zgx-desktop",
+]
+
+[[package]]
 name = "potential_utf"
 version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3128,11 +3147,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "rake-ui-core"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "rake-theme",
+ "rake-view-core",
+]
+
+[[package]]
 name = "rake-view-conformance"
 version = "0.1.0-alpha.7"
 dependencies = [
  "futures",
  "rake-theme",
+ "rake-ui-core",
  "rake-view-core",
  "tracing",
 ]

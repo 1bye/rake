@@ -7052,6 +7052,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "portable-widgets"
+version = "0.1.0"
+dependencies = [
+ "rake-ui-core",
+ "rake-view-core",
+]
+
+[[package]]
+name = "portable-widgets-gpui"
+version = "0.1.0"
+dependencies = [
+ "portable-widgets",
+ "rake-app",
+]
+
+[[package]]
 name = "postage"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7948,6 +7964,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rake-ui-core"
+version = "0.1.0-alpha.7"
+dependencies = [
+ "rake-theme",
+ "rake-view-core",
+]
+
+[[package]]
 name = "rake-updates"
 version = "0.1.0-alpha.7"
 dependencies = [
@@ -7986,6 +8010,7 @@ version = "0.1.0-alpha.7"
 dependencies = [
  "futures",
  "rake-theme",
+ "rake-ui-core",
  "rake-view-core",
  "tracing",
 ]
