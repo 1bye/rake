@@ -88,6 +88,79 @@ fn keyed_reorder_retains_row_node_identity() {
     assert_eq!(handle.find("2"), Some(second));
 }
 
+#[derive(Clone, PartialEq)]
+struct Item {
+    id: u32,
+    label: &'static str,
+}
+
+#[test]
+fn keyed_row_with_a_changed_item_updates_its_text() {
+    let mut ui = Ui::new(300., 200.);
+    let rows = ui.signal(vec![Item {
+        id: 1,
+        label: "before",
+    }]);
+    let rows_in_view = rows.clone();
+    let handle = ui.mount(rake::view!(zgx =>
+        <div>
+            for row in rows_in_view.get() {
+                <div id={row.id}>{row.label}</div>
+            }
+        </div>
+    ));
+
+    ui.prepare_frame();
+    let row = handle.find("1").expect("row mounted");
+    assert_eq!(text_of_first_child(&ui, row), "before");
+
+    rows.set(vec![Item {
+        id: 1,
+        label: "after",
+    }]);
+    ui.prepare_frame();
+
+    let row = handle.find("1").expect("row still mounted");
+    assert_eq!(text_of_first_child(&ui, row), "after");
+}
+
+#[test]
+fn keyed_rows_with_equal_items_keep_node_identity() {
+    let mut ui = Ui::new(300., 200.);
+    let item = |id, label| Item { id, label };
+    let rows = ui.signal(vec![item(1, "alpha"), item(2, "beta")]);
+    let rows_in_view = rows.clone();
+    let handle = ui.mount(rake::view!(zgx =>
+        <div>
+            for row in rows_in_view.get() {
+                <div id={row.id}>{row.label}</div>
+            }
+        </div>
+    ));
+
+    ui.prepare_frame();
+    let first = handle.find("1").expect("row one mounted");
+    let second = handle.find("2").expect("row two mounted");
+
+    // Reordered and extended, with one item changed and one equal.
+    rows.set(vec![item(3, "gamma"), item(2, "changed"), item(1, "alpha")]);
+    ui.prepare_frame();
+
+    assert_eq!(handle.find("1"), Some(first));
+    let changed = handle.find("2").expect("row two still mounted");
+    assert_ne!(changed, second);
+    assert_eq!(text_of_first_child(&ui, changed), "changed");
+
+    // An equal list leaves every row untouched.
+    let third = handle.find("3").expect("row three mounted");
+    rows.set(vec![item(3, "gamma"), item(2, "changed"), item(1, "alpha")]);
+    ui.prepare_frame();
+
+    assert_eq!(handle.find("1"), Some(first));
+    assert_eq!(handle.find("2"), Some(changed));
+    assert_eq!(handle.find("3"), Some(third));
+}
+
 struct RowView {
     id: String,
     label: String,

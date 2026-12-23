@@ -1289,5 +1289,7 @@ retention helper a retained or eager backend uses. The zgx item-data gap is
 gone from its conformance list, and `changed_rows_update_and_keep_their_state`
 covers component props, conditionals and nested lists on every backend.
 
-The concrete `view!(zgx => …)` lowering is unchanged: it calls `compose::keyed`
-directly, needs no `PartialEq`, and a retained row keeps its first item value.
+The concrete `view!(zgx => …)` loop follows the same rule: items are
+`KeyedItem`, an equal row keeps its node, and a changed item replaces the row
+node. It has no neutral owners, so state local to the replaced node (component
+signals, focus) is not carried over.
