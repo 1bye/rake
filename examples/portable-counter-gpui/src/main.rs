@@ -1,4 +1,5 @@
-//! GPUI leaf: mounts the shared portable components on `GpuiDirectBackend`.
+//! GPUI leaf: an ordinary `Render` implementation hosting the shared portable
+//! components.
 
 use std::cell::OnceCell;
 use std::error::Error;
@@ -6,10 +7,10 @@ use std::rc::Rc;
 
 use portable_counter::{Counter, CounterControl, CounterProps};
 use rake::control::CommandError;
-use rake::gpui::{Bounds, WindowBounds, WindowOptions, point, px, size};
-use rake::portable::GpuiHooks;
+use rake::gpui::{
+    Bounds, Context, IntoElement, Render, Window, WindowBounds, WindowOptions, point, px, size,
+};
 use rake::portable::portable::{Cx, Runtime};
-use rake::portable_direct::{DirectRoot, GpuiDirectBackend};
 
 const APPLICATION_ID: &str = "example.portable-counter-gpui";
 
@@ -54,6 +55,16 @@ fn operate(
     runtime.flush();
 
     state.ok_or_else(|| CommandError::Failed("counter control is not installed".into()))
+}
+
+struct CounterHost;
+
+impl Render for CounterHost {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut setup = rake::portable::gpui::setup(window, cx);
+
+        rake::view!(gpui setup => <Counter />)
+    }
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
@@ -109,33 +120,18 @@ fn main() -> Result<(), Box<dyn Error>> {
         async move { operate(&shared, |control, cx| control.state(cx)) }
     })?;
 
-    app.root(move |_, window, cx| {
+    app.root(move |_, _, cx| {
         use rake::gpui::AppContext as _;
 
         let control = CounterControl::default();
-        let hooks = GpuiHooks::new(cx);
-        let ambient = hooks.ambient();
-        let runtime = hooks.runtime();
-        let mut ncx = runtime.root_cx();
-        let props = CounterProps {};
+        let runtime = rake::portable::gpui::runtime(cx);
 
-        ncx.provide(control.clone());
-        rake::portable::theme::install(
-            cx,
-            window,
-            runtime.clone(),
-            rake::portable::theme::ModePreference::System,
-        );
+        // Provided on the root owner, so every hosted component can look it up.
+        runtime.root_cx().provide(control.clone());
 
-        let _ = shared.set((runtime.clone(), control));
+        let _ = shared.set((runtime, control));
 
-        let root = cx.new(|_| {
-            DirectRoot::new(ncx, ambient, move |setup| {
-                Counter::<GpuiDirectBackend>::new(props.clone()).instantiate(setup)
-            })
-        });
-
-        root.into()
+        cx.new(|_| CounterHost).into()
     })
     .run()?;
 
