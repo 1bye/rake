@@ -1006,6 +1006,95 @@ Remaining gaps:
   `view!` lowering is unchanged (Phase 3 is still incomplete).
 - GPUI invalidation is whole-root per flush, not per-element.
 
+## Phase 6 status (t3/portable-widgets)
+
+First slice of portable widgets, in `crates/rake-ui-core` (unpublished). GPUI
+keeps its full-featured `view!` emitter and `rake_ui` keeps its GPUI widgets
+unchanged; portable markup covers the shared subset.
+
+### Crate layout
+
+The behaviour and the portable widgets live together in `rake-ui-core`, which
+depends on `rake-view-core` and `rake-theme` only. A module inside `rake-ui` was
+the other choice. It does not work yet: `rake-ui` depends on GPUI
+unconditionally, so a zgx application would link GPUI, and `rake-ui` is
+published while `rake-view-core` is not. Once the portable crates are published,
+`rake-ui` can re-export this crate as a `portable` module. `rake-ui-gpui` was
+not split out: nothing moved, so `rake-ui` is still the GPUI crate.
+
+`behavior` holds the renderer-free state rules (`press`, `toggle`, `Flag`),
+`tokens` the utility strings, and each widget module its options and accessibility
+contract. A widget is a function generic in `B: Backend`, plus a component tag
+where one can be expressed.
+
+### Widgets
+
+The same generic cases (`cases::widgets` in `rake-view-conformance`) run on all
+three backends.
+
+| Widget | GPUI direct | zgx | record backend |
+| --- | --- | --- | --- |
+| `Button` (primary, secondary, ghost, danger; disabled; icon-only) | works; names not observable | works | works |
+| `Text` (body, label, caption, heading; tones; bound) | works | works | works |
+| `Stack` (row, column, gap, padding, page and card surfaces) | works | works | works |
+| `Divider` (horizontal, vertical) | works | works | works |
+| `Checkbox` | works; names not observable | works | works |
+| `list` (keyed rows) | works | works; see item data below | works |
+| Text input | blocked | blocked | blocked |
+
+GPUI exposes no accessibility tree headlessly, so the two cases that read
+accessible names are known gaps there.
+
+`examples/portable-widgets` is shared by `portable-widgets-gpui` and
+`portable-widgets-zgx`.
+
+### Accessibility contract
+
+- Every control is a backend button: focusable, activated by click, Enter and
+  Space. Widgets add no key handlers of their own.
+- An icon-only button must be given a name; `ButtonOptions::icon` requires one.
+- A disabled control keeps its place and name, never calls its handler and
+  paints muted tokens.
+- A checkbox states `checked` or `not checked` in the name of its indicator,
+  because the vocabulary has no checked state.
+
+### Missing from the portable vocabulary
+
+| Gap | Effect on widgets |
+| --- | --- |
+| No constructor or events for text input. `Capability::TextInput`, `TextArea` and `InputEvent` exist, but `Backend` cannot build or observe a field. | `Input` and editors are blocked. |
+| No focus ring or `focus-visible` variant. | Keyboard focus is only as visible as the backend makes it. |
+| No hover or active variants. | No pointer feedback beyond the backend default, which zgx drops once a background is authored. |
+| No checkbox or switch role, checked state or disabled state. GPUI direct also drops `aria-label` and roles. | State is carried in a name, and disabled controls stay in the tab order without being announced as disabled. |
+| No focus handles or movement between items. | No radio group, menu or list navigation. |
+| No label-for association. | A checkbox is two focusable controls: indicator and label. |
+| No transparent background or `cursor-default`. | Ghost buttons paint `surface`; a disabled GPUI button keeps the pointer cursor. |
+| No spacing-token utilities. | A custom `SpacingTokens` scale does not move widgets. |
+| `h-px`, bare `border-t` and `self-stretch` are not interpreted. | Dividers are sized boxes, and a column takes only its content width unless told otherwise. |
+| Themed text overrides `font-weight` on zgx, and the theme has no medium weight. | Buttons cannot be bolder than body text. |
+| No image or icon element. | Icon buttons draw a glyph. |
+
+Limits of `view!` and `#[component]` that shaped the API:
+
+- A built `B::View` cannot be spliced into markup, so widgets that take views
+  are functions and only components accept `{children}`.
+- `class` and `aria-label` must be literals, and a button takes static text
+  only.
+- A component tag needs its generated `Props` type in scope and every field
+  set. Boxed event props cannot be `Clone`, and `list` is generic in more than
+  the backend, so it has no tag.
+
+Known limits of this slice:
+
+- Keyed rows sit in the list's own column; the parent's gap and direction do not
+  reach them.
+- zgx keeps the first item value of a retained row until the backend `keyed`
+  contract compares items. `list` already requires `T: PartialEq`.
+- A reactive `disabled` flag swaps the control through a conditional, which can
+  lose focus when the flag flips.
+- The example windows were launched under Xvfb, where both processes stayed up
+  but every capture was black, so their rendering has not been checked by eye.
+
 ## Phase 7 status (t3/portable-conformance)
 
 Implemented:

@@ -22,7 +22,7 @@ thiserror = "2"
 tracing = "0.1"
 
 [workspace]
-members = ["../../examples/zgx-hello", "../../examples/portable-counter-zgx"]
+members = ["../../examples/zgx-hello", "../../examples/portable-counter-zgx", "../../examples/portable-widgets-zgx"]
 
 [dev-dependencies]
 portable-counter = { version = "=0.1.0", path = "../../examples/portable-counter" }

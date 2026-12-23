@@ -15,4 +15,5 @@ workspace = true
 futures = "0.3"
 rake = { package = "rake-view-core", version = "=0.1.0-alpha.7", path = "../rake-view", features = ["portable-macros"] }
 rake-theme = { version = "=0.1.0-alpha.7", path = "../rake-theme" }
+rake-ui-core = { version = "=0.1.0-alpha.7", path = "../rake-ui-core" }
 tracing = "0.1"

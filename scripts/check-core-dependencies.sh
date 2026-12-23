@@ -27,7 +27,7 @@ done
 
 # rake-reactive, rake-view-core, the conformance suite and the record test backend
 # are renderer-neutral: neither GPUI nor zgx may appear in their dependency graphs.
-for package in rake-reactive rake-theme rake-view-core rake-view-conformance rake-record-backend; do
+for package in rake-reactive rake-theme rake-view-core rake-view-conformance rake-record-backend rake-ui-core; do
     for target in "" "--target wasm32-unknown-unknown"; do
         tree=$(cargo tree -p "$package" -e normal --locked --prefix none $target)
         if grep -Ei '^[^[:space:]]*(gpui|zgx)' <<<"$tree"; then
