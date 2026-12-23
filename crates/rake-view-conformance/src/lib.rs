@@ -288,6 +288,7 @@ macro_rules! conformance_suite {
             events::secondary_click_reports_secondary_button
             events::keys_bubble_from_a_focused_button
             events::focused_button_activates_from_the_keyboard
+            events::first_click_reaches_a_freshly_mounted_component
             context::context_reaches_components_rows_and_branches
             context::context_reaches_children_passed_as_markup
             style::spacing_and_sizing_lay_out

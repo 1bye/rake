@@ -246,3 +246,46 @@ pub fn focused_button_activates_from_the_keyboard<H: Harness>(h: &mut H) -> Outc
 
     Ok(())
 }
+
+// No reactive read anywhere, so nothing asks for a second draw.
+#[rake::component]
+fn Tapper<B: Backend>(log: Log, cx: &mut Setup<B>) -> B::View {
+    rake::view! { cx =>
+        <button
+            id="tap"
+            aria-label="Tap"
+            class="bg-accent w-20 h-10"
+            on:click={
+                {
+                    let log = log.clone();
+
+                    move |_event: ClickEvent, _cx: &mut Cx| log.push("tap")
+                }
+            }
+        >
+            "Tap"
+        </button>
+    }
+}
+
+fn tappers<B: Backend>(log: Log, cx: &mut Setup<B>) -> B::View {
+    rake::view! { portable cx =>
+        <div class="flex flex-col items-start">
+            <Tapper log={log.clone()} />
+        </div>
+    }
+}
+
+pub fn first_click_reaches_a_freshly_mounted_component<H: Harness>(h: &mut H) -> Outcome {
+    let log = Log::default();
+    let mounted = log.clone();
+
+    h.mount(move |setup| tappers::<H::Backend>(mounted.clone(), setup));
+
+    for click in 1..=2 {
+        h.click_marked(ThemeColor::Accent, 0)?;
+        ensure_eq!(log.take(), vec!["tap".to_owned()], "click {click}");
+    }
+
+    Ok(())
+}
