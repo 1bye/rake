@@ -1,11 +1,12 @@
 //! Checkboxes.
 //!
-//! The label is a button that stays mounted, so keyboard focus survives a
-//! toggle on every backend. Only the box beside it is rebuilt. The box takes
-//! pointer clicks and is not a second tab stop.
+//! The whole row is one control with the checkbox role: it takes focus, the
+//! pointer and Space or Enter, and reports whether it is checked. Only the box
+//! inside it is rebuilt, so focus survives a toggle on every backend.
 
 use rake::portable::{
-    Backend, ButtonSpec, ContainerSpec, ElementKind, EventHandlers, Setup, Signal, SourceLocation,
+    Backend, Bound, ContainerSpec, ElementKind, EventHandlers, Role, Semantics, Setup, Signal,
+    SourceLocation,
 };
 
 use crate::behavior::{Change, Flag, toggle};
@@ -66,51 +67,39 @@ pub fn checkbox<B: Backend>(cx: &mut Setup<B>, options: CheckboxOptions) -> B::V
     let location = tokens::caller();
 
     cx.scope(("rake-ui::checkbox", options.id.clone()), |cx| {
-        let indicator = indicator(cx, options.clone(), location.clone());
-
-        // Its own scope: the box's selector is built at the same location.
-        let label = cx.scope("label", |cx| {
-            let disabled = options.disabled;
-
-            if let Flag::Fixed(disabled) = disabled {
-                return label(cx, &options, disabled, location.clone());
-            }
-
-            let options = options.clone();
-            let location = location.clone();
-
-            B::conditional(
-                cx,
-                location.clone(),
-                move |cx| disabled.get(cx),
-                move |disabled, cx| self::label(cx, &options, disabled, location.clone()),
-            )
-        });
-
-        let classes = "flex flex-row items-center gap-2";
+        let indicator = indicator(cx, &options, location.clone());
+        let label = B::text(cx, &options.label);
+        let checked = options.checked;
 
         let spec = ContainerSpec {
             kind: Some(ElementKind::Div),
-            style: tokens::style(classes, &location),
-            class: Some(classes.to_owned()),
+            id: Some(options.id.clone()),
+            aria_label: Some(options.label.clone()),
+            style: tokens::style(tokens::CHECK_ROW, &location),
+            class: Some(tokens::CHECK_ROW.to_owned()),
+            semantics: Semantics {
+                role: Some(Role::Checkbox),
+                checked: Some(Bound::computed(move |cx| checked.get(cx))),
+                disabled: options.disabled.state(),
+                ..Semantics::default()
+            },
             location,
             ..ContainerSpec::default()
         };
 
-        B::container(
-            cx,
-            spec,
-            vec![indicator, label],
-            Default::default(),
-            Default::default(),
-        )
+        let events = EventHandlers {
+            on_click: Some(Box::new(move |_, cx| options.activate(cx))),
+            ..EventHandlers::default()
+        };
+
+        B::container(cx, spec, vec![indicator, label], events, Default::default())
     })
 }
 
 /// The box, rebuilt whenever the value or the disabled state changes.
 fn indicator<B: Backend>(
     cx: &mut Setup<B>,
-    options: CheckboxOptions,
+    options: &CheckboxOptions,
     location: SourceLocation,
 ) -> B::View {
     let checked = options.checked;
@@ -122,18 +111,15 @@ fn indicator<B: Backend>(
         move |cx| (checked.get(cx), disabled.get(cx)),
         move |(checked, disabled), cx| {
             let paint = match (disabled, checked) {
-                (true, _) => tokens::DISABLED.to_owned(),
-                (false, true) => format!("{} {}", tokens::CHECK_ON, tokens::ACTIVATABLE),
-                (false, false) => format!("{} {}", tokens::CHECK_OFF, tokens::ACTIVATABLE),
+                (true, _) => tokens::CHECK_DISABLED,
+                (false, true) => tokens::CHECK_ON,
+                (false, false) => tokens::CHECK_OFF,
             };
 
             let classes = format!("{} {paint}", tokens::CHECK_BOX);
-            let state = if checked { "checked" } else { "not checked" };
 
             let spec = ContainerSpec {
                 kind: Some(ElementKind::Div),
-                id: Some(format!("{}-box", options.id)),
-                aria_label: Some(format!("{}: {state}", options.label)),
                 style: tokens::style(&classes, &location),
                 class: Some(classes),
                 location: location.clone(),
@@ -141,53 +127,15 @@ fn indicator<B: Backend>(
             };
 
             let mark = checked.then(|| B::text(cx, CHECK_MARK));
-            let options = options.clone();
-
-            let events = EventHandlers {
-                on_click: Some(Box::new(move |_, cx| options.activate(cx))),
-                ..EventHandlers::default()
-            };
 
             B::container(
                 cx,
                 spec,
                 mark.into_iter().collect(),
-                events,
+                Default::default(),
                 Default::default(),
             )
         },
-    )
-}
-
-/// The focusable half.
-fn label<B: Backend>(
-    cx: &mut Setup<B>,
-    options: &CheckboxOptions,
-    disabled: bool,
-    location: SourceLocation,
-) -> B::View {
-    let classes = if disabled {
-        format!("{} text-ink-muted", tokens::CHECK_LABEL)
-    } else {
-        format!("{} text-ink {}", tokens::CHECK_LABEL, tokens::ACTIVATABLE)
-    };
-
-    let spec = ButtonSpec {
-        id: Some(options.id.clone()),
-        aria_label: Some(options.label.clone()),
-        label: options.label.clone(),
-        style: tokens::style(&classes, &location),
-        class: Some(classes),
-        location,
-    };
-
-    let options = options.clone();
-
-    B::button(
-        cx,
-        spec,
-        move |_, cx| options.activate(cx),
-        Default::default(),
     )
 }
 

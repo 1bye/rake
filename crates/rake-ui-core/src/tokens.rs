@@ -63,11 +63,14 @@ pub fn padding(step: SpacingStep) -> &'static str {
 pub(crate) const BUTTON: &str = "flex items-center justify-center px-3 py-2 rounded-control \
                                  border text-body";
 
-/// The label half of a checkbox.
-pub(crate) const CHECK_LABEL: &str = "flex items-center px-1 py-1 rounded-control border \
-                                      border-surface bg-surface text-body";
+/// The focusable row of a checkbox: its box and its label.
+pub(crate) const CHECK_ROW: &str = "flex flex-row items-center gap-2 px-1 py-1 rounded-control \
+                                    border border-surface bg-surface text-body text-ink \
+                                    cursor-pointer hover:bg-surface-raised active:bg-line \
+                                    focus-ring disabled:text-ink-muted \
+                                    disabled:cursor-default";
 
-/// The box half of a checkbox.
+/// The box of a checkbox.
 pub(crate) const CHECK_BOX: &str = "flex items-center justify-center size-4 shrink-0 \
                                     rounded-control border text-caption";
 
@@ -77,12 +80,17 @@ pub(crate) const CHECK_ON: &str = "border-accent bg-accent text-accent-ink";
 /// A checkbox box that is off.
 pub(crate) const CHECK_OFF: &str = "border-ink-muted bg-surface text-ink";
 
-/// Added to a control that accepts activation.
-pub(crate) const ACTIVATABLE: &str = "cursor-pointer";
+/// The box of a disabled checkbox, whatever its value. Muted by tokens alone,
+/// so a theme decides how faint it is.
+pub(crate) const CHECK_DISABLED: &str = "border-line bg-surface-raised text-ink-muted";
 
-/// The colors of a disabled button or checkbox box, whatever its variant or
-/// value. Muted by tokens alone, so a theme decides how faint it is.
-pub(crate) const DISABLED: &str = "border-line bg-surface-raised text-ink-muted";
+/// Added to a button: the pointer it takes and the ring its keyboard focus
+/// gets.
+pub(crate) const ACTIVATABLE: &str = "cursor-pointer focus-ring";
+
+/// A disabled button, whatever its variant.
+pub(crate) const DISABLED: &str = "disabled:border-line disabled:bg-surface-raised \
+                                   disabled:text-ink-muted disabled:cursor-default";
 
 /// A horizontal hairline.
 pub(crate) const RULE_HORIZONTAL: &str = "w-full h-[1px] shrink-0 bg-line";
@@ -122,10 +130,11 @@ mod tests {
     fn every_widget_utility_is_portable() {
         let mut classes = vec![
             BUTTON,
-            CHECK_LABEL,
+            CHECK_ROW,
             CHECK_BOX,
             CHECK_ON,
             CHECK_OFF,
+            CHECK_DISABLED,
             ACTIVATABLE,
             DISABLED,
             RULE_HORIZONTAL,
@@ -157,7 +166,12 @@ mod tests {
         classes.extend(STEPS.map(padding));
 
         for classes in classes {
-            for property in properties(classes) {
+            let variants = style(classes, &SourceLocation::default())
+                .variants
+                .into_iter()
+                .map(|variant| variant.item.property);
+
+            for property in properties(classes).into_iter().chain(variants) {
                 assert!(
                     !matches!(property, StyleProperty::Unsupported(_)),
                     "{classes}: {property:?}"

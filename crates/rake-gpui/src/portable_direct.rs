@@ -40,18 +40,23 @@ use std::hash::Hash;
 use std::rc::{Rc, Weak};
 
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Div, Entity, EntityId, IntoElement, Render, RenderOnce,
-    SharedString, Stateful, ViewElement, Window, div, prelude::*,
+    AnyElement, App, AsyncApp, Context, Div, Element as _, ElementId, Entity, EntityId,
+    IntoElement, Render, RenderOnce, SharedString, Stateful, ViewElement, Window, accesskit, div,
+    prelude::*,
 };
 
 use rake_reactive::{Cx, Owner, OwnerId, Runtime, Signal};
 
 use rake_view_core::portable::{
-    Backend, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Direction,
-    ElementKind, EventHandlers, KeyEventKind, KeyedItem, Setup, SourceLocation, warn_unsupported,
+    Backend, Bound, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Direction,
+    ElementKind, EventHandlers, KeyEventKind, KeyedItem, SemanticValues, Semantics, Setup,
+    SourceLocation, warn_unsupported,
 };
 
-use super::portable::{DirtySink, DirtyThunk, apply_style, portable_click, portable_key};
+use super::portable::{
+    DirtySink, DirtyThunk, accesskit_role, apply_semantics, apply_style, apply_variants,
+    enable_tab_navigation, portable_click, portable_key,
+};
 
 /// Per-node extension payload built from `gpui:`-namespaced attributes.
 ///
@@ -117,6 +122,9 @@ pub struct DirectNodes {
     /// Set when an owner subtree was disposed, so entries of its descendants
     /// remain to be swept.
     stale: bool,
+    /// The accessibility nodes of the elements built since the log was
+    /// started, when it was.
+    accessibility: Option<Vec<accesskit::Node>>,
 }
 
 impl DirectNodes {
@@ -343,6 +351,47 @@ impl GpuiAmbient {
         }
     }
 
+    /// Records the accessibility node of every element built from now on.
+    ///
+    /// GPUI builds its accessibility tree only for a platform that asks, which
+    /// headless windows cannot, so conformance tests read the elements.
+    #[doc(hidden)]
+    pub fn start_accessibility_log(&self) {
+        self.nodes.borrow_mut().accessibility = Some(Vec::new());
+    }
+
+    /// The nodes recorded since the log was last started.
+    #[doc(hidden)]
+    pub fn take_accessibility_log(&self) -> Vec<accesskit::Node> {
+        self.nodes
+            .borrow_mut()
+            .accessibility
+            .take()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn log_accessibility(&self, element: &Stateful<Div>, disabled: bool) {
+        let mut nodes = self.nodes.borrow_mut();
+
+        let Some(log) = nodes.accessibility.as_mut() else {
+            return;
+        };
+
+        let Some(role) = element.a11y_role() else {
+            return;
+        };
+
+        let mut node = accesskit::Node::new(role);
+
+        element.write_a11y_info(&mut node);
+
+        if disabled {
+            node.set_disabled();
+        }
+
+        log.push(node);
+    }
+
     /// The app handle for scheduling work outside construction.
     pub fn app(&self) -> AsyncApp {
         self.app.clone()
@@ -421,7 +470,6 @@ type KeyCompute<T, K> = Box<dyn Fn(&T) -> K>;
 type RowCompute<T> = Box<dyn FnMut(T, &mut Setup<GpuiDirectBackend>) -> AnyElement>;
 type SelectCompute<K> = Box<dyn FnMut(&mut Cx) -> K>;
 type BranchCompute<K> = Box<dyn FnMut(K, &mut Setup<GpuiDirectBackend>) -> AnyElement>;
-type ClickCompute = Box<dyn FnMut(ClickEvent, &mut Cx)>;
 type DirectBuildFn = Box<dyn FnMut(&mut Setup<GpuiDirectBackend>) -> AnyElement>;
 type DirectBuild = Rc<RefCell<DirectBuildFn>>;
 
@@ -570,6 +618,116 @@ fn register_bound_text_effect(slot: &Rc<BoundTextSlot>, ncx: &Cx, ambient: &Gpui
             schedule_notify(&ambient, entity);
         }
     });
+}
+
+struct SemanticsSlot {
+    semantics: RefCell<Semantics>,
+    /// The values of the element's last draw.
+    drawn: RefCell<SemanticValues>,
+}
+
+/// The names and states of the element being built at `location`.
+///
+/// Draws are not tracked, so computed values get an effect that redraws the
+/// windows when they change. The direct backend does not know which entity
+/// draws an element.
+fn semantic_values(
+    cx: &mut Setup<GpuiDirectBackend>,
+    semantics: &Semantics,
+    location: &SourceLocation,
+) -> SemanticValues {
+    let mut ncx = cx.cx().clone();
+    let values = semantics.values(&mut ncx);
+
+    if !semantics.is_reactive() {
+        return values;
+    }
+
+    let ambient = cx.ambient().clone();
+
+    // Apart from the other nodes built at this location.
+    let mut location = location.clone();
+
+    location.file.push_str("#semantics");
+
+    let (key, existing) =
+        ambient
+            .nodes
+            .borrow_mut()
+            .next::<Rc<SemanticsSlot>>(ncx.owner().id(), &location, &ncx);
+
+    if let Some(slot) = existing {
+        *slot.semantics.borrow_mut() = semantics.clone();
+        *slot.drawn.borrow_mut() = values.clone();
+
+        return values;
+    }
+
+    let slot = Rc::new(SemanticsSlot {
+        semantics: RefCell::new(semantics.clone()),
+        drawn: RefCell::new(values.clone()),
+    });
+
+    ambient
+        .nodes
+        .borrow_mut()
+        .insert(key, Box::new(Rc::clone(&slot)));
+
+    register_semantics_effect(&slot, &ncx, &ambient);
+
+    values
+}
+
+fn register_semantics_effect(slot: &Rc<SemanticsSlot>, ncx: &Cx, ambient: &GpuiAmbient) {
+    // The registry owns the slot; the effect only follows it.
+    let slot = Rc::downgrade(slot);
+    let ambient = ambient.downgrade();
+    let mut effect_cx = ncx.clone();
+
+    effect_cx.effect(move |ncx| {
+        let Some(slot) = slot.upgrade() else {
+            return;
+        };
+
+        row_revision(ncx);
+
+        let semantics = slot.semantics.borrow().clone();
+        let values = semantics.values(ncx);
+
+        if *slot.drawn.borrow() != values
+            && let Some(ambient) = ambient.upgrade()
+        {
+            ambient
+                .dirty
+                .borrow_mut()
+                .push(Rc::new(App::refresh_windows));
+        }
+    });
+}
+
+/// The GPUI id of an element that keeps interaction state.
+///
+/// Markup in a component or a row is built once per owner at one location, so
+/// ids carry the owner: elements sharing an id would share focus and hover.
+fn element_id(
+    cx: &mut Setup<GpuiDirectBackend>,
+    authored: Option<String>,
+    location: &SourceLocation,
+) -> ElementId {
+    let in_row = cx.cx().context::<RowRevision>().is_some();
+    let owner = cx.cx().owner().id();
+
+    let name = match authored {
+        Some(id) if !in_row => id,
+        Some(id) => format!("{id}@{owner:?}"),
+        None => {
+            let occurrence = cx.occurrence(location);
+
+            format!("{}@{owner:?}#{occurrence}", location.display())
+        }
+    };
+
+    ElementId::Name(name.into())
 }
 
 fn purge_owner(ambient: &GpuiAmbient, owner: OwnerId) {
@@ -1020,6 +1178,7 @@ where
 pub(crate) fn add_events(
     mut element: Stateful<Div>,
     events: EventHandlers,
+    disabled: Option<Bound<bool>>,
     ncx: &Cx,
     ambient: &GpuiAmbient,
 ) -> Stateful<Div> {
@@ -1031,7 +1190,13 @@ pub(crate) fn add_events(
 
     let runtime = ncx.runtime();
 
+    // Read as the event arrives: a control disabled since it was drawn
+    // refuses it.
+    let refuses = move |cx: &mut Cx| disabled.as_ref().is_some_and(|disabled| disabled.get(cx));
+    let refuses = Rc::new(refuses);
+
     if let Some(on_click) = on_click {
+        let refuses = Rc::clone(&refuses);
         let ncx = ncx.clone();
         let runtime = runtime.clone();
         let ambient = ambient.clone();
@@ -1040,6 +1205,10 @@ pub(crate) fn add_events(
         element = element.on_click(move |event, _window, app| {
             let mut handler_cx = ncx.clone();
 
+            if refuses(&mut handler_cx) {
+                return;
+            }
+
             (**handler.borrow_mut())(portable_click(event), &mut handler_cx);
             runtime.flush();
             ambient.drain_dirty(app);
@@ -1047,6 +1216,7 @@ pub(crate) fn add_events(
     }
 
     if let Some(on_key_down) = on_key_down {
+        let refuses = Rc::clone(&refuses);
         let ncx = ncx.clone();
         let runtime = runtime.clone();
         let ambient = ambient.clone();
@@ -1054,6 +1224,10 @@ pub(crate) fn add_events(
 
         element = element.on_key_down(move |event, _window, app| {
             let mut handler_cx = ncx.clone();
+
+            if refuses(&mut handler_cx) {
+                return;
+            }
 
             (**handler.borrow_mut())(
                 portable_key(KeyEventKind::Down, &event.keystroke, event.is_held),
@@ -1072,6 +1246,10 @@ pub(crate) fn add_events(
 
         element = element.on_key_up(move |event, _window, app| {
             let mut handler_cx = ncx.clone();
+
+            if refuses(&mut handler_cx) {
+                return;
+            }
 
             (**handler.borrow_mut())(
                 portable_key(KeyEventKind::Up, &event.keystroke, false),
@@ -1193,15 +1371,45 @@ impl Backend for GpuiDirectBackend {
             element = element.child(child);
         }
 
-        if events.on_click.is_none() && events.on_key_down.is_none() && events.on_key_up.is_none() {
+        let role = spec.role().map(accesskit_role).or_else(|| {
+            (spec.kind == Some(ElementKind::Paragraph)).then_some(accesskit::Role::Paragraph)
+        });
+
+        // A plain element needs no id.
+        if events.is_empty()
+            && role.is_none()
+            && spec.aria_label.is_none()
+            && spec.semantics.is_empty()
+            && spec.style.variants.is_empty()
+        {
             return element.into_any_element();
         }
 
-        let id = spec.id.unwrap_or_else(|| spec.location.display());
+        let focusable = spec.is_focusable(&events);
+        let values = semantic_values(cx, &spec.semantics, &spec.location);
+        let disabled = values.disabled == Some(true);
+        let id = element_id(cx, spec.id, &spec.location);
+        let theme = rake_theme::resolve(cx.cx());
         let ambient = cx.ambient().clone();
-        let element = element.id(gpui::ElementId::Name(id.into()));
+        let mut element = element.id(id);
 
-        add_events(element, events, cx.cx(), &ambient).into_any_element()
+        if focusable {
+            element = element.focusable().tab_stop(!disabled);
+        }
+
+        element = apply_variants(element, &spec.style, &theme, disabled);
+
+        let level = match spec.kind {
+            Some(ElementKind::Heading(level)) => Some(level),
+            _ => None,
+        };
+
+        let label = values.name.clone().or(spec.aria_label);
+
+        element = apply_semantics(element, role, level, label, &values);
+        ambient.log_accessibility(&element, disabled);
+
+        add_events(element, events, spec.semantics.disabled, cx.cx(), &ambient).into_any_element()
     }
 
     fn text(_cx: &mut Setup<Self>, text: &str) -> Self::View {
@@ -1253,33 +1461,44 @@ impl Backend for GpuiDirectBackend {
         on_click: impl FnMut(ClickEvent, &mut Cx) + 'static,
         _ext: Self::Ext,
     ) -> Self::View {
+        let role = accesskit_role(spec.role());
+        let values = semantic_values(cx, &spec.semantics, &spec.location);
+        let disabled = values.disabled == Some(true);
+        let id = element_id(cx, spec.id, &spec.location);
+
+        let label = values
+            .name
+            .clone()
+            .or(spec.aria_label)
+            .or_else(|| Some(spec.label.clone()).filter(|label| !label.is_empty()));
+
         let ncx = cx.cx().clone();
         let ambient = cx.ambient().clone();
-        let runtime = ncx.runtime();
-
-        let handler: Rc<RefCell<ClickCompute>> = Rc::new(RefCell::new(Box::new(on_click)));
-
-        let id = spec.id.clone().unwrap_or_else(|| spec.label.clone());
-
-        let mut element = div().child(spec.label).cursor_pointer();
-
         let theme = rake_theme::resolve(cx.cx());
 
-        element = apply_style(element, &spec.style, &theme);
+        let mut element = div().child(spec.label);
 
-        element
-            .id(gpui::ElementId::Name(id.into()))
+        if !disabled {
+            element = element.cursor_pointer();
+        }
+
+        let element = apply_style(element, &spec.style, &theme)
+            .id(id)
             // Focusable, so the keyboard can reach and activate it.
             .focusable()
-            .tab_stop(true)
-            .on_click(move |event, _window, app| {
-                let mut handler_cx = ncx.clone();
+            .tab_stop(!disabled);
 
-                (**handler.borrow_mut())(portable_click(event), &mut handler_cx);
-                runtime.flush();
-                ambient.drain_dirty(app);
-            })
-            .into_any_element()
+        let element = apply_variants(element, &spec.style, &theme, disabled);
+        let element = apply_semantics(element, Some(role), None, label, &values);
+
+        ambient.log_accessibility(&element, disabled);
+
+        let events = EventHandlers {
+            on_click: Some(Box::new(on_click)),
+            ..EventHandlers::default()
+        };
+
+        add_events(element, events, spec.semantics.disabled, &ncx, &ambient).into_any_element()
     }
 
     fn keyed<T, K>(
@@ -1520,7 +1739,9 @@ impl Drop for DirectRoot {
 }
 
 impl Render for DirectRoot {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        enable_tab_navigation(window, cx);
+
         #[cfg(test)]
         {
             self.render_count += 1;

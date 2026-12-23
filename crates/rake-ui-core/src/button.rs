@@ -1,6 +1,6 @@
 //! Buttons.
 
-use rake::portable::{Backend, ButtonSpec, Cx, Setup, SourceLocation};
+use rake::portable::{Backend, ButtonSpec, Cx, Semantics, Setup};
 
 use crate::behavior::{Action, Flag, press};
 use crate::tokens;
@@ -22,12 +22,23 @@ pub enum ButtonVariant {
 impl ButtonVariant {
     pub(crate) fn colors(self) -> &'static str {
         match self {
-            Self::Primary => "border-accent bg-accent text-accent-ink",
-            Self::Secondary => "border-line bg-surface-raised text-ink",
+            Self::Primary => {
+                "border-accent bg-accent text-accent-ink hover:border-ink active:border-ink \
+                 active:opacity-80"
+            }
+            Self::Secondary => {
+                "border-line bg-surface-raised text-ink hover:border-ink-muted active:bg-line"
+            }
             // Painted with the page color: a button without an authored
             // background takes a backend's own.
-            Self::Ghost => "border-surface bg-surface text-accent",
-            Self::Danger => "border-danger bg-danger text-accent-ink",
+            Self::Ghost => {
+                "border-surface bg-surface text-accent hover:bg-surface-raised \
+                 hover:border-surface-raised active:bg-line"
+            }
+            Self::Danger => {
+                "border-danger bg-danger text-accent-ink hover:border-ink active:border-ink \
+                 active:opacity-80"
+            }
         }
     }
 }
@@ -137,38 +148,13 @@ impl ButtonOptions {
 pub fn button<B: Backend>(cx: &mut Setup<B>, options: ButtonOptions) -> B::View {
     let location = tokens::caller();
 
-    if let Flag::Fixed(disabled) = options.disabled {
-        return paint(cx, &options, disabled, location);
-    }
-
-    cx.scope(("rake-ui::button", options.id.clone()), |cx| {
-        let disabled = options.disabled;
-
-        B::conditional(
-            cx,
-            location.clone(),
-            move |cx| disabled.get(cx),
-            move |disabled, cx| paint(cx, &options, disabled, location.clone()),
-        )
-    })
-}
-
-fn paint<B: Backend>(
-    cx: &mut Setup<B>,
-    options: &ButtonOptions,
-    disabled: bool,
-    location: SourceLocation,
-) -> B::View {
-    let classes = if disabled {
-        format!("{} {}", tokens::BUTTON, tokens::DISABLED)
-    } else {
-        format!(
-            "{} {} {}",
-            tokens::BUTTON,
-            options.variant.colors(),
-            tokens::ACTIVATABLE
-        )
-    };
+    let classes = format!(
+        "{} {} {} {}",
+        tokens::BUTTON,
+        options.variant.colors(),
+        tokens::ACTIVATABLE,
+        tokens::DISABLED
+    );
 
     let spec = ButtonSpec {
         id: Some(options.id.clone()),
@@ -176,6 +162,10 @@ fn paint<B: Backend>(
         label: options.visible().to_owned(),
         style: tokens::style(&classes, &location),
         class: Some(classes),
+        semantics: Semantics {
+            disabled: options.disabled.state(),
+            ..Semantics::default()
+        },
         location,
     };
 

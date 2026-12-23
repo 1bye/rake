@@ -7,7 +7,7 @@ use std::rc::{Rc, Weak};
 
 use rake_view_core::portable::{
     Backend, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Cx, ElementKind,
-    EventHandlers, KeyedItem, Owner, Setup, SourceLocation, Style,
+    EventHandlers, KeyedItem, Owner, Role, SemanticValues, Semantics, Setup, SourceLocation, Style,
 };
 
 use crate::host::Window;
@@ -82,6 +82,9 @@ struct Element {
     location: SourceLocation,
     style: Style,
     resolved: Resolved,
+    role: Option<Role>,
+    semantics: Semantics,
+    control: bool,
 }
 
 fn element(
@@ -93,7 +96,20 @@ fn element(
     let window = Rc::clone(cx.ambient());
     let guard = watch_theme(cx.cx(), &element.resolved, &window);
 
-    Rc::new(Node {
+    let semantics = element.semantics;
+    let mut values_owner = semantics.is_reactive().then(|| cx.cx().child());
+
+    let values = if values_owner.is_none() {
+        semantics.values(cx.cx())
+    } else {
+        SemanticValues::default()
+    };
+
+    let node = Rc::new(Node {
+        role: element.role,
+        control: element.control,
+        values: RefCell::new(values),
+        _values_guard: values_owner.clone().map(OwnerGuard),
         id: element.id,
         aria_label: element.aria_label,
         location: element.location,
@@ -104,7 +120,24 @@ fn element(
         events: RefCell::new(events),
         _guard: guard,
         ..Node::empty(NodeKind::Element(element.kind))
-    })
+    });
+
+    if let Some(owner) = &mut values_owner {
+        let target = Rc::downgrade(&node);
+
+        owner.effect(move |cx| {
+            let values = semantics.values(cx);
+
+            if let Some(node) = target.upgrade()
+                && *node.values.borrow() != values
+            {
+                *node.values.borrow_mut() = values;
+                window.invalidate();
+            }
+        });
+    }
+
+    node
 }
 
 impl Backend for RecordBackend {
@@ -149,10 +182,15 @@ impl Backend for RecordBackend {
         }
 
         let resolved = style::resolve(spec.base_direction(), &spec.style, cx.ambient());
+        let role = spec.role();
+        let control = spec.is_focusable(&events);
 
         element(
             cx,
             Element {
+                role,
+                control,
+                semantics: spec.semantics,
                 kind,
                 id: spec.id,
                 aria_label: spec.aria_label,
@@ -219,9 +257,14 @@ impl Backend for RecordBackend {
             ..EventHandlers::default()
         };
 
+        let role = Some(spec.role());
+
         element(
             cx,
             Element {
+                role,
+                control: true,
+                semantics: spec.semantics,
                 kind: ElementKind::Button,
                 id: spec.id,
                 aria_label: Some(spec.aria_label.unwrap_or_else(|| spec.label.clone())),

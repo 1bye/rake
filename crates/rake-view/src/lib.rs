@@ -705,6 +705,9 @@ pub mod portable {
         SelectedTextColor(Color),
         /// Box shadow. This is governed by [`Capability::Shadow`].
         Shadow,
+        /// A ring in the theme's focus color around the element, taking no
+        /// room in layout.
+        FocusRing,
         /// Theme-token background color.
         ThemedBackground(ThemeColor),
         /// Theme-token text color.
@@ -765,6 +768,7 @@ pub mod portable {
                 Self::Cursor(_) => "cursor".into(),
                 Self::SelectedTextColor(_) => "selected-text-color".into(),
                 Self::Shadow => "box-shadow".into(),
+                Self::FocusRing => "focus-ring".into(),
                 Self::ThemedBackground(_) => "themed-background".into(),
                 Self::ThemedForeground(_) => "themed-foreground".into(),
                 Self::ThemedBorderColor(_) => "themed-border-color".into(),
@@ -794,11 +798,68 @@ pub mod portable {
         }
     }
 
+    /// An interaction state a style can be limited to, written as a class
+    /// prefix such as `hover:`.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum StateVariant {
+        /// The pointer is over the element.
+        Hover,
+        /// The element is being pressed.
+        Active,
+        /// The element has focus.
+        Focus,
+        /// The element has focus that was moved with the keyboard.
+        FocusVisible,
+        /// The element's `disabled` state is true.
+        Disabled,
+    }
+
+    impl StateVariant {
+        /// The variant a class prefix names.
+        pub fn parse(prefix: &str) -> Option<Self> {
+            Some(match prefix {
+                "hover" => Self::Hover,
+                "active" => Self::Active,
+                "focus" => Self::Focus,
+                "focus-visible" => Self::FocusVisible,
+                "disabled" => Self::Disabled,
+                _ => return None,
+            })
+        }
+
+        /// The class prefix.
+        pub fn name(self) -> &'static str {
+            match self {
+                Self::Hover => "hover",
+                Self::Active => "active",
+                Self::Focus => "focus",
+                Self::FocusVisible => "focus-visible",
+                Self::Disabled => "disabled",
+            }
+        }
+    }
+
+    /// One style property applied only in an interaction state.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct VariantStyle {
+        /// The state the property applies in.
+        pub state: StateVariant,
+        /// The property and its authored utility.
+        pub item: StyleItem,
+    }
+
     /// A sparse, ordered portable style.
     #[derive(Clone, Debug, Default, PartialEq)]
     pub struct Style {
         /// Properties in authored order. Later properties win when backends compose them.
         pub items: Vec<StyleItem>,
+        /// Properties limited to an interaction state, in authored order.
+        ///
+        /// Backends layer them over [`Self::items`]. A disabled element takes
+        /// no hover or active style, and its `disabled:` style is applied.
+        /// Which of two other states wins when both set a property is up to
+        /// the backend.
+        pub variants: Vec<VariantStyle>,
     }
 
     impl Style {
@@ -808,17 +869,43 @@ pub mod portable {
         /// grammar before constructing these values. Unknown strings supplied
         /// by direct construction are represented as unsupported items rather
         /// than being silently accepted.
+        ///
+        /// `hover:`, `active:`, `focus:`, `focus-visible:` and `disabled:`
+        /// prefixes, and `focus-ring`, go to [`Self::variants`].
         pub fn from_utilities(utilities: &[UtilityUse]) -> Self {
-            Self {
-                items: utilities
-                    .iter()
-                    .map(|utility| StyleItem {
-                        property: utility_property(&utility.name),
-                        location: utility.location.clone(),
-                        utility: Some(utility.name.clone()),
-                    })
-                    .collect(),
+            let mut style = Self::default();
+
+            for utility in utilities {
+                let name = utility.name.as_str();
+
+                let (state, class) = match name.split_once(':') {
+                    Some((prefix, class)) => match StateVariant::parse(prefix) {
+                        Some(state) => (Some(state), class),
+                        None => (None, name),
+                    },
+                    None if name == FOCUS_RING => (Some(StateVariant::FocusVisible), name),
+                    None => (None, name),
+                };
+
+                let property = if class == FOCUS_RING {
+                    StyleProperty::FocusRing
+                } else {
+                    utility_property(class)
+                };
+
+                let item = StyleItem {
+                    property,
+                    location: utility.location.clone(),
+                    utility: Some(utility.name.clone()),
+                };
+
+                match state {
+                    Some(state) => style.variants.push(VariantStyle { state, item }),
+                    None => style.items.push(item),
+                }
             }
+
+            style
         }
 
         /// Creates a style from typed properties at one source location.
@@ -835,14 +922,30 @@ pub mod portable {
                         utility: None,
                     })
                     .collect(),
+                variants: Vec::new(),
             }
         }
 
         /// Whether the style has no properties.
         pub fn is_empty(&self) -> bool {
-            self.items.is_empty()
+            self.items.is_empty() && self.variants.is_empty()
+        }
+
+        /// The properties of one interaction state, in authored order.
+        pub fn variant(&self, state: StateVariant) -> impl Iterator<Item = &StyleItem> {
+            self.variants
+                .iter()
+                .filter(move |variant| variant.state == state)
+                .map(|variant| &variant.item)
+        }
+
+        /// Whether any property applies in `state`.
+        pub fn has_variant(&self, state: StateVariant) -> bool {
+            self.variant(state).next().is_some()
         }
     }
+
+    const FOCUS_RING: &str = "focus-ring";
 
     fn unsupported(class: &str) -> StyleProperty {
         StyleProperty::Unsupported(class.to_owned())
@@ -1049,6 +1152,7 @@ pub mod portable {
             "text-center" => return StyleProperty::TextAlign(TextAlign::Center),
             "text-right" => return StyleProperty::TextAlign(TextAlign::Right),
             "cursor-pointer" => return StyleProperty::Cursor(Cursor::Pointer),
+            "cursor-default" => return StyleProperty::Cursor(Cursor::Default),
             "rounded" => return StyleProperty::Radius(Length::Rem(0.375)),
             "border" => return StyleProperty::BorderWidth(Edges::all(Length::Px(1.))),
             "shadow-sm" | "shadow-md" | "shadow-lg" => return StyleProperty::Shadow,
@@ -1195,6 +1299,199 @@ pub mod portable {
         unsupported(class)
     }
 
+    /// The semantic role of an element, reported to assistive technology.
+    ///
+    /// Buttons, headings, lists, list items and articles have the role of
+    /// their tag; `role="…"` sets one on any element.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+    pub enum Role {
+        /// Activation control.
+        Button,
+        /// A two-state box, reporting `aria-checked`.
+        Checkbox,
+        /// An on/off control, reporting `aria-checked`.
+        Switch,
+        /// Navigates somewhere.
+        Link,
+        /// Heading; the level comes from the `h1`–`h6` tag.
+        Heading,
+        /// List container.
+        List,
+        /// List item.
+        ListItem,
+        /// Self-contained article.
+        Article,
+        /// A named grouping of elements.
+        Group,
+        /// Editable text.
+        TextBox,
+        /// One tab of a tab list.
+        Tab,
+    }
+
+    impl Role {
+        /// The ARIA spelling.
+        pub fn name(self) -> &'static str {
+            match self {
+                Self::Button => "button",
+                Self::Checkbox => "checkbox",
+                Self::Switch => "switch",
+                Self::Link => "link",
+                Self::Heading => "heading",
+                Self::List => "list",
+                Self::ListItem => "listitem",
+                Self::Article => "article",
+                Self::Group => "group",
+                Self::TextBox => "textbox",
+                Self::Tab => "tab",
+            }
+        }
+
+        /// Whether an element with this role is operated by the user, so it
+        /// takes keyboard focus when it has a handler.
+        pub fn is_control(self) -> bool {
+            matches!(
+                self,
+                Self::Button | Self::Checkbox | Self::Switch | Self::Link | Self::Tab
+            )
+        }
+    }
+
+    /// The shared computation of a [`Bound::Computed`] value.
+    pub type Compute<T> = Rc<RefCell<dyn FnMut(&mut Cx) -> T>>;
+
+    /// A semantic value that is fixed or follows reactive state.
+    pub enum Bound<T> {
+        /// A value that does not change.
+        Fixed(T),
+        /// Computed from reactive state. Backends call it in an effect, or
+        /// while drawing a tracked render.
+        Computed(Compute<T>),
+    }
+
+    impl<T: Clone> Bound<T> {
+        /// A value computed from reactive state.
+        pub fn computed(compute: impl FnMut(&mut Cx) -> T + 'static) -> Self {
+            Self::Computed(Rc::new(RefCell::new(compute)))
+        }
+
+        /// The current value.
+        pub fn get(&self, cx: &mut Cx) -> T {
+            match self {
+                Self::Fixed(value) => value.clone(),
+                Self::Computed(compute) => (compute.borrow_mut())(cx),
+            }
+        }
+    }
+
+    impl<T: Clone> Clone for Bound<T> {
+        fn clone(&self) -> Self {
+            match self {
+                Self::Fixed(value) => Self::Fixed(value.clone()),
+                Self::Computed(compute) => Self::Computed(Rc::clone(compute)),
+            }
+        }
+    }
+
+    impl<T: std::fmt::Debug> std::fmt::Debug for Bound<T> {
+        fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            match self {
+                Self::Fixed(value) => formatter.debug_tuple("Fixed").field(value).finish(),
+                Self::Computed(_) => formatter.write_str("Computed"),
+            }
+        }
+    }
+
+    /// What an element tells assistive technology beyond its tag and
+    /// `aria-label`.
+    #[derive(Clone, Debug, Default)]
+    pub struct Semantics {
+        /// The authored role.
+        pub role: Option<Role>,
+        /// A computed accessible name, winning over the static `aria-label`.
+        /// An empty value falls back to it.
+        pub name: Option<Bound<String>>,
+        /// Whether a checkbox or switch is on.
+        pub checked: Option<Bound<bool>>,
+        /// Whether the element refuses activation and focus movement.
+        pub disabled: Option<Bound<bool>>,
+        /// Whether what the element controls is shown.
+        pub expanded: Option<Bound<bool>>,
+        /// Whether the element is the chosen one of a set.
+        pub selected: Option<Bound<bool>>,
+    }
+
+    impl Semantics {
+        /// Whether any name or state follows reactive state.
+        pub fn is_reactive(&self) -> bool {
+            let computed = |value: &Option<Bound<bool>>| matches!(value, Some(Bound::Computed(_)));
+
+            matches!(self.name, Some(Bound::Computed(_)))
+                || computed(&self.checked)
+                || computed(&self.disabled)
+                || computed(&self.expanded)
+                || computed(&self.selected)
+        }
+
+        /// Whether nothing was authored.
+        pub fn is_empty(&self) -> bool {
+            self.role.is_none() && !self.has_values()
+        }
+
+        /// Whether any name or state was authored.
+        pub fn has_values(&self) -> bool {
+            self.name.is_some()
+                || self.checked.is_some()
+                || self.disabled.is_some()
+                || self.expanded.is_some()
+                || self.selected.is_some()
+        }
+
+        /// Evaluates every name and state.
+        pub fn values(&self, cx: &mut Cx) -> SemanticValues {
+            let mut state = |value: &Option<Bound<bool>>| value.as_ref().map(|value| value.get(cx));
+
+            let checked = state(&self.checked);
+            let disabled = state(&self.disabled);
+            let expanded = state(&self.expanded);
+            let selected = state(&self.selected);
+
+            SemanticValues {
+                name: self
+                    .name
+                    .as_ref()
+                    .map(|name| name.get(cx))
+                    .filter(|name| !name.is_empty()),
+                checked,
+                disabled,
+                expanded,
+                selected,
+            }
+        }
+
+        /// Whether the element is disabled now.
+        pub fn is_disabled(&self, cx: &mut Cx) -> bool {
+            self.disabled
+                .as_ref()
+                .is_some_and(|disabled| disabled.get(cx))
+        }
+    }
+
+    /// The [`Semantics`] of one element at one moment.
+    #[derive(Clone, Debug, Default, PartialEq, Eq)]
+    pub struct SemanticValues {
+        /// The computed accessible name, when one was authored and is not empty.
+        pub name: Option<String>,
+        /// The checked state.
+        pub checked: Option<bool>,
+        /// The disabled state.
+        pub disabled: Option<bool>,
+        /// The expanded state.
+        pub expanded: Option<bool>,
+        /// The selected state.
+        pub selected: Option<bool>,
+    }
+
     /// Portable element kinds in the initial vocabulary.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub enum ElementKind {
@@ -1228,6 +1525,21 @@ pub mod portable {
         TextArea,
     }
 
+    impl ElementKind {
+        /// The role the tag itself gives an element.
+        pub fn role(self) -> Option<Role> {
+            match self {
+                Self::Article => Some(Role::Article),
+                Self::List => Some(Role::List),
+                Self::ListItem => Some(Role::ListItem),
+                Self::Heading(_) => Some(Role::Heading),
+                Self::Button => Some(Role::Button),
+                Self::TextInput | Self::TextArea => Some(Role::TextBox),
+                _ => None,
+            }
+        }
+    }
+
     /// A neutral container/semantic-element description.
     #[derive(Clone, Debug, Default)]
     pub struct ContainerSpec {
@@ -1243,11 +1555,26 @@ pub mod portable {
         pub direction: Option<Direction>,
         /// Accessible label.
         pub aria_label: Option<String>,
+        /// Role, computed name and states.
+        pub semantics: Semantics,
         /// Authored element location.
         pub location: SourceLocation,
     }
 
     impl ContainerSpec {
+        /// The authored role, else the tag's.
+        pub fn role(&self) -> Option<Role> {
+            self.semantics
+                .role
+                .or_else(|| self.kind.and_then(ElementKind::role))
+        }
+
+        /// Whether the element takes keyboard focus: it has a control role
+        /// and a handler to run.
+        pub fn is_focusable(&self, events: &EventHandlers) -> bool {
+            self.semantics.role.is_some_and(Role::is_control) && !events.is_empty()
+        }
+
         /// The layout direction before style utilities apply: the requested
         /// one, else a row for paragraphs and inline kinds and a column for
         /// everything else.
@@ -1277,8 +1604,17 @@ pub mod portable {
         pub class: Option<String>,
         /// Typed style interpreted from validated utilities or supplied directly.
         pub style: Style,
+        /// Role, computed name and states.
+        pub semantics: Semantics,
         /// Authored element location.
         pub location: SourceLocation,
+    }
+
+    impl ButtonSpec {
+        /// The authored role, else [`Role::Button`].
+        pub fn role(&self) -> Role {
+            self.semantics.role.unwrap_or(Role::Button)
+        }
     }
 
     /// A point in logical pixels.
@@ -1991,6 +2327,40 @@ pub mod portable {
         }
 
         #[test]
+        fn state_prefixes_and_focus_ring_become_variants() {
+            let classes = "bg-surface hover:bg-accent focus-ring disabled:text-ink-muted md:flex \
+                           hover:focus:flex";
+
+            let style = Style::from_utilities(
+                &classes
+                    .split_whitespace()
+                    .map(|class| UtilityUse::new(class, location(1)))
+                    .collect::<Vec<_>>(),
+            );
+
+            // `md:` is no state; `hover:focus:` is an unsupported hover style.
+            assert_eq!(style.items.len(), 2, "{:?}", style.items);
+            assert_eq!(style.variants.len(), 4, "{:?}", style.variants);
+            assert!(matches!(
+                style.variant(StateVariant::Hover).next(),
+                Some(StyleItem {
+                    property: StyleProperty::ThemedBackground(ThemeColor::Accent),
+                    ..
+                })
+            ));
+            assert!(matches!(
+                style.variant(StateVariant::FocusVisible).next(),
+                Some(StyleItem {
+                    property: StyleProperty::FocusRing,
+                    ..
+                })
+            ));
+            assert!(style.has_variant(StateVariant::Disabled));
+            assert!(!style.has_variant(StateVariant::Active));
+            assert!(!style.is_empty());
+        }
+
+        #[test]
         fn capabilities_are_named_and_queryable() {
             let capabilities = Capabilities::of(&[Capability::Shadow, Capability::Inspection])
                 .with(Capability::VirtualList);
@@ -2008,10 +2378,11 @@ pub mod portable {
 pub use rake_macros::{component, view};
 
 pub use portable::{
-    Align, Backend, ButtonSpec, Capabilities, Capability, Children, ClickEvent, Color,
+    Align, Backend, Bound, ButtonSpec, Capabilities, Capability, Children, ClickEvent, Color,
     ContainerSpec, Cursor, Direction, Display, Edges, ElementKind, EventHandlers, FlexWrap,
     InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, KeyedItem, Length,
-    Modifiers, Overflow, Point, PointerButton, Setup, SourceLocation, Style, StyleItem,
-    StyleProperty, TextAlign, ThemeColor, ThemeRadius, ThemeText, UnsupportedOperation, UtilityUse,
-    Visibility, warn_unsupported,
+    Modifiers, Overflow, Point, PointerButton, Role, SemanticValues, Semantics, Setup,
+    SourceLocation, StateVariant, Style, StyleItem, StyleProperty, TextAlign, ThemeColor,
+    ThemeRadius, ThemeText, UnsupportedOperation, UtilityUse, VariantStyle, Visibility,
+    warn_unsupported,
 };

@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::fmt;
 use std::rc::Rc;
 
-use rake::portable::{Cx, Memo, Signal};
+use rake::portable::{Bound, Cx, Memo, Signal};
 
 /// A shared activation handler.
 type SharedAction = Rc<RefCell<dyn FnMut(&mut Cx)>>;
@@ -69,6 +69,17 @@ impl Flag {
             Self::Fixed(value) => value,
             Self::Signal(signal) => signal.get(cx),
             Self::Memo(memo) => memo.get(cx),
+        }
+    }
+}
+
+impl Flag {
+    /// The flag as an element state, `None` when it can never be `true`.
+    pub(crate) fn state(self) -> Option<Bound<bool>> {
+        match self {
+            Self::Fixed(false) => None,
+            Self::Fixed(true) => Some(Bound::Fixed(true)),
+            Self::Signal(_) | Self::Memo(_) => Some(Bound::computed(move |cx| self.get(cx))),
         }
     }
 }

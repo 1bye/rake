@@ -52,14 +52,36 @@ impl Painted {
     }
 }
 
-/// One named node of the accessibility tree.
+/// One node of the accessibility tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Accessible {
-    /// Neutral role name: `button`, `heading`, `article`, `list`,
-    /// `list-item`, or the backend's own spelling for anything else.
+    /// Neutral role name: the ARIA spelling, except `list-item`; `group` for a
+    /// named element without a role; else the backend's own spelling.
     pub role: String,
     /// Accessible name.
     pub name: String,
+    /// The checked state, for a checkbox or switch.
+    pub checked: Option<bool>,
+    /// Whether the node reports itself disabled.
+    pub disabled: bool,
+    /// The expanded state, when the element has one.
+    pub expanded: Option<bool>,
+    /// The selected state, when the element has one.
+    pub selected: Option<bool>,
+}
+
+impl Accessible {
+    /// An enabled node with no state.
+    pub fn new(role: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            role: role.into(),
+            name: name.into(),
+            checked: None,
+            disabled: false,
+            expanded: None,
+            selected: None,
+        }
+    }
 }
 
 /// A backend under test.
@@ -110,6 +132,15 @@ pub trait Harness: Sized {
 
     /// Secondary-button click at a logical position, then settle.
     fn secondary_click_at(&mut self, x: f32, y: f32);
+
+    /// Moves the pointer to a logical position, then settle.
+    fn pointer_move(&mut self, x: f32, y: f32);
+
+    /// Presses the primary button at a logical position, then settle.
+    fn pointer_down(&mut self, x: f32, y: f32);
+
+    /// Releases the primary button at a logical position, then settle.
+    fn pointer_up(&mut self, x: f32, y: f32);
 
     /// Key-down delivered to whatever holds focus, then settle.
     fn key_down(&mut self, key: Key, modifiers: Modifiers, repeat: bool);
@@ -164,6 +195,11 @@ pub trait HarnessExt: Harness {
         self.click_at(x, y, Modifiers::default());
 
         Ok(())
+    }
+
+    /// Moves the pointer off the content, so nothing keeps a hover style.
+    fn rest_pointer(&mut self) {
+        self.pointer_move(795., 595.);
     }
 
     /// Whether `text` is presented right now.
@@ -290,6 +326,13 @@ macro_rules! conformance_suite {
             events::keys_bubble_from_a_focused_button
             events::focused_button_activates_from_the_keyboard
             events::first_click_reaches_a_freshly_mounted_component
+            controls::roles_names_and_states_are_reported
+            controls::states_and_computed_names_follow_signals
+            controls::disabled_controls_refuse_activation
+            controls::tab_and_shift_tab_move_focus
+            controls::focus_visible_style_follows_the_keyboard
+            controls::hover_and_active_styles_follow_the_pointer
+            controls::disabled_style_replaces_hover
             context::context_reaches_components_rows_and_branches
             context::context_reaches_children_passed_as_markup
             style::spacing_and_sizing_lay_out

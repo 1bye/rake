@@ -956,6 +956,8 @@ fn boolean_attribute(tag: Tag, name: &str) -> bool {
                 | "ellipsis"
                 | "tab-navigation"
                 | "aria-expanded"
+                | "aria-checked"
+                | "aria-selected"
                 | "gpui:tab-navigation"
         )
 }

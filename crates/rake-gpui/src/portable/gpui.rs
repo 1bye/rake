@@ -36,18 +36,22 @@ use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use ::gpui::{
-    App, AsyncApp, Context, Div, ElementId, EntityId, FocusHandle, Global, KeyContext, Role,
-    ScrollHandle, SharedString, Stateful, Window, div, prelude::*,
+    App, AsyncApp, Context, Div, Element as _, ElementId, EntityId, FocusHandle, Global,
+    KeyContext, Role, ScrollHandle, SharedString, Stateful, Window, accesskit, div, prelude::*,
 };
 
 use rake_reactive::{Cx, Memo, Runtime, Signal, Subscription, Tracking};
 
 use rake_view_core::portable::{
-    Backend, ButtonSpec, ContainerSpec, ElementKind, EventHandlers, Setup, SourceLocation,
+    Backend, Bound, ButtonSpec, ContainerSpec, ElementKind, EventHandlers, Setup, SourceLocation,
     warn_unsupported,
 };
 
-use super::{DirtySink, GpuiHooks, apply_style};
+use super::{
+    DirtySink, GpuiHooks, accesskit_role, apply_semantics, apply_style, apply_variants,
+    enable_tab_navigation,
+};
+
 use crate::portable_direct::{GpuiAmbient, GpuiDirectBackend, add_events, base_container};
 
 struct HostState {
@@ -140,6 +144,7 @@ pub fn setup<V: 'static>(window: &mut Window, cx: &mut Context<V>) -> HostSetup 
     let runtime = runtime(cx);
 
     super::theme::sync(cx, window, runtime);
+    enable_tab_navigation(window, cx);
 
     let state = &hosts(cx).entities[&entity];
 
@@ -332,7 +337,27 @@ pub fn container(
         return div().id(id).child("\n");
     }
 
-    base_container(cx, &spec).id(id)
+    let element = base_container(cx, &spec).id(id);
+    let theme = rake_theme::resolve(cx.cx());
+    let values = spec.semantics.values(cx.cx());
+    let disabled = values.disabled == Some(true);
+    let element = apply_variants(element, &spec.style, &theme, disabled);
+
+    let role = spec.role().map(accesskit_role).or_else(|| {
+        (spec.kind == Some(ElementKind::Paragraph)).then_some(accesskit::Role::Paragraph)
+    });
+
+    let level = match spec.kind {
+        Some(ElementKind::Heading(level)) => Some(level),
+        _ => None,
+    };
+
+    let label = values.name.clone().or(spec.aria_label);
+    let element = apply_semantics(element, role, level, label, &values);
+
+    cx.ambient().log_accessibility(&element, disabled);
+
+    element
 }
 
 /// The element of one button in `view!(gpui …)` output, without its label.
@@ -343,23 +368,52 @@ pub fn button(
     fallback_id: &'static str,
 ) -> Stateful<Div> {
     let theme = rake_theme::resolve(cx.cx());
-    let element = apply_style(div().cursor_pointer(), &spec.style, &theme);
+    let role = accesskit_role(spec.role());
+    let values = spec.semantics.values(cx.cx());
+    let disabled = values.disabled == Some(true);
+    let mut element = div();
+
+    if !disabled {
+        element = element.cursor_pointer();
+    }
+
+    let element = apply_style(element, &spec.style, &theme)
+        .id(element_id(spec.id.take(), fallback_id))
+        .focusable()
+        .tab_stop(!disabled);
+
+    let element = apply_variants(element, &spec.style, &theme, disabled);
+    let label = values.name.clone().or(spec.aria_label);
+    let element = apply_semantics(element, Some(role), None, label, &values);
+
+    cx.ambient().log_accessibility(&element, disabled);
 
     element
-        .id(element_id(spec.id.take(), fallback_id))
-        .role(Role::Button)
 }
 
 /// Attaches the portable `on:` handlers of one `view!(gpui …)` element.
 #[doc(hidden)]
 pub fn events(
-    element: Stateful<Div>,
+    mut element: Stateful<Div>,
     cx: &mut Setup<GpuiDirectBackend>,
     events: EventHandlers,
+    disabled: Option<Bound<bool>>,
 ) -> Stateful<Div> {
     let ambient = cx.ambient().clone();
 
-    add_events(element, events, cx.cx(), &ambient)
+    // A control takes the keyboard.
+    if matches!(
+        element.a11y_role(),
+        Some(Role::Button | Role::CheckBox | Role::Switch | Role::Link | Role::Tab)
+    ) {
+        let disabled = disabled
+            .as_ref()
+            .is_some_and(|disabled| disabled.get(cx.cx()));
+
+        element = element.focusable().tab_stop(!disabled);
+    }
+
+    add_events(element, events, disabled, cx.cx(), &ambient)
 }
 
 /// Warns when `view!(gpui …)` is built where nothing observes its reads.

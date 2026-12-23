@@ -9,7 +9,7 @@ use rake_view_conformance::{
 };
 
 use rake_view_core::portable::{
-    Color, Cx, ElementKind, Key, KeyEvent, KeyEventKind, Modifiers, PointerButton, Setup, Signal,
+    Color, Cx, Key, KeyEvent, KeyEventKind, Modifiers, PointerButton, Role, Setup, Signal,
     UnsupportedOperation,
 };
 
@@ -114,6 +114,19 @@ impl Harness for Record {
             .pointer(x, y, PointerButton::Secondary, Modifiers::default());
     }
 
+    fn pointer_move(&mut self, x: f32, y: f32) {
+        self.host.pointer_move(x, y);
+    }
+
+    fn pointer_down(&mut self, x: f32, y: f32) {
+        self.host.pointer_down(x, y);
+    }
+
+    fn pointer_up(&mut self, x: f32, y: f32) {
+        self.host
+            .pointer_up(x, y, PointerButton::Primary, Modifiers::default());
+    }
+
     fn key_down(&mut self, key: Key, modifiers: Modifiers, repeat: bool) {
         self.key(KeyEventKind::Down, key, modifiers, repeat);
     }
@@ -129,22 +142,31 @@ impl Harness for Record {
                 .iter()
                 .filter_map(|painted| painted.node.upgrade())
                 .filter_map(|node| {
-                    let NodeKind::Element(kind) = node.kind else {
+                    let NodeKind::Element(_) = node.kind else {
                         return None;
                     };
 
-                    let role = match kind {
-                        ElementKind::Button => "button",
-                        ElementKind::Heading(_) => "heading",
-                        ElementKind::Article => "article",
-                        ElementKind::List => "list",
-                        ElementKind::ListItem => "list-item",
-                        _ => "group",
+                    let values = node.values();
+                    let name = node.name().unwrap_or_default();
+
+                    // A plain container says nothing.
+                    if node.role.is_none() && name.is_empty() && values == Default::default() {
+                        return None;
+                    }
+
+                    let role = match node.role {
+                        Some(Role::ListItem) => "list-item",
+                        Some(role) => role.name(),
+                        None => "group",
                     };
 
                     Some(Accessible {
                         role: role.to_owned(),
-                        name: node.aria_label.clone().unwrap_or_default(),
+                        name,
+                        checked: values.checked,
+                        disabled: values.disabled == Some(true),
+                        expanded: values.expanded,
+                        selected: values.selected,
                     })
                 })
                 .collect(),

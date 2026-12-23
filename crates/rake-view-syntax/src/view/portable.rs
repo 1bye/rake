@@ -4,6 +4,12 @@
 //! text elements, buttons, keyed lists, conditional regions, and component
 //! tags. It deliberately emits constructor calls over the backend type
 //! selected by the invocation.
+//!
+//! Roles, names and states become the spec's `Semantics`. `aria-labelledby`
+//! is resolved here, against the literal text of the element with that `id` in
+//! the same `view!`, so no backend needs an id registry.
+
+use std::collections::HashMap;
 
 use proc_macro2::{Span, TokenStream};
 use quote::quote;
@@ -59,6 +65,9 @@ pub(super) struct Lower<'a> {
     children: Option<&'a Ident>,
     /// Set by `view!(gpui …)`: build inline in a GPUI render (see `gpui.rs`).
     pub(super) inline: bool,
+    /// The literal text of every element with a literal `id`, for
+    /// `aria-labelledby`. `None` when elements sharing the id differ.
+    labels: HashMap<String, Option<String>>,
 }
 
 impl<'a> Lower<'a> {
@@ -75,6 +84,54 @@ impl<'a> Lower<'a> {
             counter: 0,
             children,
             inline: false,
+            labels: HashMap::new(),
+        }
+    }
+
+    /// Records the elements under `element` that `aria-labelledby` can name.
+    pub(super) fn collect_labels(&mut self, element: &Element) {
+        if let Some(id) = attribute(element, "id").and_then(literal_string)
+            && let Some(text) = literal_text(element)
+        {
+            self.labels
+                .entry(id)
+                .and_modify(|label| {
+                    if label.as_deref() != Some(&*text) {
+                        *label = None;
+                    }
+                })
+                .or_insert(Some(text));
+        }
+
+        for attribute in &element.attributes {
+            if let AttributeValue::Markup(markup) = &attribute.value {
+                self.collect_labels(markup);
+            }
+        }
+
+        self.collect_node_labels(&element.children);
+    }
+
+    fn collect_node_labels(&mut self, nodes: &[Node]) {
+        for node in nodes {
+            match node {
+                Node::Element(element) => self.collect_labels(element),
+                Node::Text(_) | Node::Expression(_) => {}
+                Node::If {
+                    then_nodes,
+                    else_nodes,
+                    ..
+                } => {
+                    self.collect_node_labels(then_nodes);
+                    self.collect_node_labels(else_nodes);
+                }
+                Node::For { children, .. } => self.collect_node_labels(children),
+                Node::Match { arms, .. } => {
+                    for arm in arms {
+                        self.collect_node_labels(&arm.children);
+                    }
+                }
+            }
         }
     }
 
@@ -125,6 +182,8 @@ impl View {
         let cx = self.context_ident();
         let mut lower = Lower::new(rake, param, &cx, children);
 
+        lower.collect_labels(root);
+
         lower.element(root).and_then(Expanded::into_single)
     }
 }
@@ -173,7 +232,23 @@ fn class_literals(element: &Element) -> syn::Result<Option<(String, Span)>> {
         return Ok(None);
     };
 
-    View::validate_class_literal(expression)?;
+    // `focus-ring` and `disabled:` exist only here, so the shared grammar
+    // checks what is left of those classes.
+    match literal_string(expression) {
+        Some(classes) if classes.contains("focus-ring") || classes.contains("disabled:") => {
+            let shared = classes
+                .split_whitespace()
+                .filter(|class| class.rsplit(':').next() != Some("focus-ring"))
+                .map(|class| class.strip_prefix("disabled:").unwrap_or(class))
+                .collect::<Vec<_>>()
+                .join(" ");
+
+            let shared = LitStr::new(&shared, expression.span());
+
+            View::validate_class_literal(&syn::parse_quote!(#shared))?;
+        }
+        _ => View::validate_class_literal(expression)?,
+    }
 
     let Some(classes) = literal_string(expression) else {
         return Err(syn::Error::new_spanned(
@@ -228,6 +303,7 @@ fn kind_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream>
         ElementKind::List => quote!(#rake::portable::ElementKind::List),
         ElementKind::ListItem => quote!(#rake::portable::ElementKind::ListItem),
         ElementKind::Button => quote!(#rake::portable::ElementKind::Button),
+        _ if element.display_name() == "label" => quote!(#rake::portable::ElementKind::Span),
         other => {
             return Err(syn::Error::new_spanned(
                 &element.tag,
@@ -260,6 +336,166 @@ fn direction(lower: &Lower<'_>, element: &Element) -> TokenStream {
     }
 }
 
+/// The literal text of an element whose children are all literal text.
+fn literal_text(element: &Element) -> Option<String> {
+    let text: Option<Vec<_>> = element
+        .children
+        .iter()
+        .map(|child| match child {
+            Node::Text(text) => Some(text.value()),
+            _ => None,
+        })
+        .collect();
+
+    text.filter(|text| !text.is_empty())
+        .map(|text| text.join(" "))
+}
+
+const ROLES: [(&str, &str); 11] = [
+    ("button", "Button"),
+    ("checkbox", "Checkbox"),
+    ("switch", "Switch"),
+    ("link", "Link"),
+    ("heading", "Heading"),
+    ("list", "List"),
+    ("listitem", "ListItem"),
+    ("article", "Article"),
+    ("group", "Group"),
+    ("textbox", "TextBox"),
+    ("tab", "Tab"),
+];
+
+fn role_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
+    let rake = lower.rake;
+
+    let Some(expression) = attribute(element, "role") else {
+        return Ok(quote!(::core::option::Option::None));
+    };
+
+    let Some(name) = literal_string(expression) else {
+        return Ok(quote!(::core::option::Option::Some(#expression)));
+    };
+
+    let Some((_, variant)) = ROLES.iter().find(|(role, _)| *role == name) else {
+        let known = ROLES.map(|(role, _)| role).join(", ");
+
+        return Err(syn::Error::new_spanned(
+            expression,
+            format!("unknown portable role `{name}`; expected one of {known}"),
+        ));
+    };
+
+    let variant = Ident::new(variant, expression.span());
+
+    Ok(quote!(::core::option::Option::Some(#rake::portable::Role::#variant)))
+}
+
+/// An authored value as a `Bound`: a literal is fixed, anything else follows
+/// the signals it reads. An inline GPUI render already follows them.
+fn bound_tokens(lower: &Lower<'_>, expression: &Expr, value: TokenStream) -> TokenStream {
+    let rake = lower.rake;
+    let cx = lower.cx;
+
+    let literal = matches!(expression, Expr::Lit(_));
+
+    let bound = if literal || lower.inline {
+        quote!(#rake::portable::Bound::Fixed(#value))
+    } else {
+        quote!(#rake::portable::Bound::computed(move |#cx| {
+            let _ = &#cx;
+            #value
+        }))
+    };
+
+    quote!(::core::option::Option::Some(#bound))
+}
+
+fn state_tokens(lower: &Lower<'_>, element: &Element, name: &str) -> TokenStream {
+    attribute(element, name).map_or_else(
+        || quote!(::core::option::Option::None),
+        |expression| bound_tokens(lower, expression, quote!(#expression)),
+    )
+}
+
+/// The text of the elements `aria-labelledby` names.
+fn labelled_by(lower: &Lower<'_>, element: &Element) -> syn::Result<Option<String>> {
+    let Some(expression) = attribute(element, "aria-labelledby") else {
+        return Ok(None);
+    };
+
+    let ids = literal_string(expression).ok_or_else(|| {
+        syn::Error::new_spanned(expression, "portable aria-labelledby requires literal ids")
+    })?;
+
+    let labels = ids
+        .split_whitespace()
+        .map(|id| {
+            lower.labels.get(id).cloned().flatten().ok_or_else(|| {
+                syn::Error::new_spanned(
+                    expression,
+                    format!(
+                        "portable aria-labelledby needs one element with id=\"{id}\" and literal text in this view!; use aria-label={{…}} for a computed name"
+                    ),
+                )
+            })
+        })
+        .collect::<syn::Result<Vec<_>>>()?;
+
+    Ok(Some(labels.join(" ")))
+}
+
+/// The `aria_label` and `semantics` fields shared by both specs.
+fn semantic_fields(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
+    let rake = lower.rake;
+    let labelled_by = labelled_by(lower, element)?;
+    let aria_label = attribute(element, "aria-label");
+
+    let mut label = labelled_by.clone();
+    let mut name = quote!(::core::option::Option::None);
+
+    if labelled_by.is_none()
+        && let Some(expression) = aria_label
+    {
+        match literal_string(expression) {
+            Some(literal) => label = Some(literal),
+            None => {
+                name = bound_tokens(
+                    lower,
+                    expression,
+                    quote!(::std::string::ToString::to_string(&(#expression))),
+                );
+            }
+        }
+    }
+
+    let label = label.map_or_else(
+        || quote!(::core::option::Option::None),
+        |label| {
+            let literal = LitStr::new(&label, proc_macro2::Span::call_site());
+
+            quote!(::core::option::Option::Some(::std::string::String::from(#literal)))
+        },
+    );
+
+    let role = role_tokens(lower, element)?;
+    let checked = state_tokens(lower, element, "aria-checked");
+    let disabled = state_tokens(lower, element, "disabled");
+    let expanded = state_tokens(lower, element, "aria-expanded");
+    let selected = state_tokens(lower, element, "aria-selected");
+
+    Ok(quote! {
+        aria_label: #label,
+        semantics: #rake::portable::Semantics {
+            role: #role,
+            name: #name,
+            checked: #checked,
+            disabled: #disabled,
+            expanded: #expanded,
+            selected: #selected,
+        },
+    })
+}
+
 pub(super) fn spec_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
     let rake = lower.rake;
 
@@ -280,16 +516,7 @@ pub(super) fn spec_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<T
     let style = style_tokens(lower, element)?;
     let direction = direction(lower, element);
     let kind = kind_tokens(lower, element)?;
-
-    let aria = attribute(element, "aria-label").and_then(literal_string).map_or_else(
-        || quote!(aria_label: ::core::option::Option::None,),
-        |label| {
-            let literal = LitStr::new(&label, proc_macro2::Span::call_site());
-
-            quote!(aria_label: ::core::option::Option::Some(::std::string::String::from(#literal)),)
-        },
-    );
-
+    let semantics = semantic_fields(lower, element)?;
     let location = location(element.tag.span(), rake);
 
     Ok(quote! {
@@ -299,7 +526,7 @@ pub(super) fn spec_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<T
             #class
             style: #style,
             direction: #direction,
-            #aria
+            #semantics
             location: #location,
         }
     })
@@ -317,15 +544,6 @@ pub(super) fn button_spec_tokens(
         |expression| quote!(id: ::core::option::Option::Some(::std::string::ToString::to_string(&(#expression))),),
     );
 
-    let aria = attribute(element, "aria-label").and_then(literal_string).map_or_else(
-        || quote!(aria_label: ::core::option::Option::None,),
-        |label| {
-            let literal = LitStr::new(&label, proc_macro2::Span::call_site());
-
-            quote!(aria_label: ::core::option::Option::Some(::std::string::String::from(#literal)),)
-        },
-    );
-
     let class = class_literals(element)?.map_or_else(
         || quote!(class: ::core::option::Option::None,),
         |(classes, _)| {
@@ -336,16 +554,17 @@ pub(super) fn button_spec_tokens(
     );
 
     let style = style_tokens(lower, element)?;
+    let semantics = semantic_fields(lower, element)?;
     let location = lower.locate(element.tag.span());
     let label = LitStr::new(label, proc_macro2::Span::call_site());
 
     Ok(quote! {
         #rake::portable::ButtonSpec {
             #id
-            #aria
             label: ::std::string::String::from(#label),
             #class
             style: #style,
+            #semantics
             location: #location,
         }
     })
@@ -378,10 +597,8 @@ fn adapt_key_handler(expression: &Expr, cx: &Ident) -> syn::Result<TokenStream> 
     adapt_click_handler(expression, cx)
 }
 
-pub(super) fn events_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
-    let cx = lower.cx;
-    let rake = lower.rake;
-
+/// Rejects attributes outside the portable vocabulary.
+fn validate_attributes(lower: &Lower<'_>, element: &Element) -> syn::Result<()> {
     for attribute in &element.attributes {
         if attribute.action().is_some() {
             return Err(syn::Error::new(
@@ -392,7 +609,17 @@ pub(super) fn events_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result
 
         let portable = matches!(
             attribute.name.as_str(),
-            "id" | "class" | "aria-label" | "on:click" | "on:key-down" | "on:key-up"
+            "id" | "class"
+                | "role"
+                | "disabled"
+                | "aria-label"
+                | "aria-labelledby"
+                | "aria-checked"
+                | "aria-expanded"
+                | "aria-selected"
+                | "on:click"
+                | "on:key-down"
+                | "on:key-up"
         ) || (lower.inline && attribute.name.starts_with("gpui:"));
 
         if !portable {
@@ -417,6 +644,15 @@ pub(super) fn events_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result
             return Err(syn::Error::new(attribute.span, escape));
         }
     }
+
+    Ok(())
+}
+
+pub(super) fn events_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
+    let cx = lower.cx;
+    let rake = lower.rake;
+
+    validate_attributes(lower, element)?;
 
     let mut click = None;
     let mut key_down = None;
@@ -472,6 +708,7 @@ impl<'a> Lower<'a> {
             ElementKind::Button => self.button(element),
             ElementKind::Native => self.native(element),
             ElementKind::Component => self.component(element, false),
+            _ if element.display_name() == "label" => self.container(element),
             other => Err(syn::Error::new_spanned(
                 &element.tag,
                 format!(
@@ -562,6 +799,8 @@ impl<'a> Lower<'a> {
                 ));
             }
         }
+
+        validate_attributes(self, element)?;
 
         let handler = self.click_handler(handler.expression()?)?;
         let spec = button_spec_tokens(self, element, &label)?;

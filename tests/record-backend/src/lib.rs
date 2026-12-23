@@ -19,4 +19,4 @@ mod style;
 pub use backend::RecordBackend;
 pub use host::{Host, Painted, Window};
 pub use node::{Node, NodeKind, View};
-pub use style::{Paint, Radius, Resolved};
+pub use style::{Paint, Radius, Resolved, State};

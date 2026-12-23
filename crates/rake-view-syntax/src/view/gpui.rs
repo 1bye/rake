@@ -37,6 +37,7 @@ impl View {
         let mut lower = Lower::new(rake, &param, &cx, None);
 
         lower.inline = true;
+        lower.collect_labels(root);
 
         let view = lower.element(root)?.into_single()?;
         let line = root.tag.span().start().line as u32;
@@ -97,6 +98,15 @@ fn literal_label(element: &Element) -> Option<String> {
         .map(|labels| labels.join(" "))
 }
 
+/// Keeps the `disabled` state for the handlers, before the spec is consumed.
+fn disabled_binding(element: &Element) -> Option<TokenStream> {
+    element
+        .attributes
+        .iter()
+        .any(|attribute| attribute.name.starts_with("on:"))
+        .then(|| quote!(let __rake_disabled = __rake_spec.semantics.disabled.clone();))
+}
+
 fn has_attribute(element: &Element, name: &str) -> bool {
     element
         .attributes
@@ -118,8 +128,8 @@ impl Lower<'_> {
         }
     }
 
-    /// `let __rake_node = …;` statements for the `aria-label` and `gpui:`
-    /// attributes of one element.
+    /// `let __rake_node = …;` statements for the `gpui:` attributes of one
+    /// element.
     fn hooks(&self, element: &Element) -> syn::Result<TokenStream> {
         let rake = self.rake;
         let node_ext = quote!(#rake::portable::gpui::NodeExt);
@@ -128,10 +138,8 @@ impl Lower<'_> {
         for (index, hook_attribute) in element.attributes.iter().enumerate() {
             let name = hook_attribute.name.as_str();
 
-            let hook = match name.strip_prefix("gpui:") {
-                Some(hook) => hook,
-                None if name == "aria-label" => name,
-                None => continue,
+            let Some(hook) = name.strip_prefix("gpui:") else {
+                continue;
             };
 
             let value = hook_attribute.expression()?;
@@ -203,8 +211,12 @@ impl Lower<'_> {
 
         Ok(quote! {
             let __rake_events = #events;
-            let __rake_node =
-                #rake::portable::gpui::events(__rake_node, &mut *#cx, __rake_events);
+            let __rake_node = #rake::portable::gpui::events(
+                __rake_node,
+                &mut *#cx,
+                __rake_events,
+                __rake_disabled,
+            );
         })
     }
 
@@ -230,11 +242,13 @@ impl Lower<'_> {
         let cx = self.cx;
         let spec = self.read(&spec_tokens(self, element)?);
         let fallback = fallback_id(element.tag.span());
+        let disabled = disabled_binding(element);
 
         self.finish(
             element,
             quote! {
                 let __rake_spec = #spec;
+                #disabled
                 let __rake_node =
                     #rake::portable::gpui::container(&mut *#cx, __rake_spec, #fallback);
             },
@@ -256,22 +270,27 @@ impl Lower<'_> {
         let fallback = fallback_id(element.tag.span());
 
         let label = (!has_attribute(element, "aria-label")
+            && !has_attribute(element, "aria-labelledby")
             && !has_attribute(element, "gpui:aria-label"))
         .then(|| literal_label(element))
         .flatten()
         .map(|label| {
             let label = LitStr::new(&label, Span::call_site());
 
-            quote!(let __rake_node = #rake::portable::gpui::NodeExt::gpui_aria_label(__rake_node, #label);)
+            quote!(__rake_spec.aria_label = ::core::option::Option::Some(::std::string::String::from(#label));)
         });
+
+        let mutable = label.is_some().then(|| quote!(mut));
+        let disabled = disabled_binding(element);
 
         self.finish(
             element,
             quote! {
-                let __rake_spec = #spec;
+                let #mutable __rake_spec = #spec;
+                #label
+                #disabled
                 let __rake_node =
                     #rake::portable::gpui::button(&mut *#cx, __rake_spec, #fallback);
-                #label
             },
         )
     }

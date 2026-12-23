@@ -4,7 +4,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use rake_view_core::portable::{
-    Cx, ElementKind, EventHandlers, SourceLocation, Style, ThemeColor, ThemeRadius,
+    Cx, ElementKind, EventHandlers, Role, SemanticValues, SourceLocation, Style, ThemeColor,
+    ThemeRadius,
 };
 
 use crate::style::Resolved;
@@ -40,8 +41,11 @@ pub struct Node {
     pub kind: NodeKind,
     /// The authored identifier.
     pub id: Option<String>,
-    /// The accessible name: the `aria-label`, else a button's visible label.
+    /// The static accessible name: the `aria-label`, else a button's visible
+    /// label.
     pub aria_label: Option<String>,
+    /// The authored role, else the tag's.
+    pub role: Option<Role>,
     /// The authored element location.
     pub location: SourceLocation,
     /// The authored style, unchanged.
@@ -54,6 +58,11 @@ pub struct Node {
     /// The reactive context event handlers run in.
     pub(crate) handler_cx: Option<Cx>,
     pub(crate) _guard: Option<OwnerGuard>,
+    /// The computed name and states, kept current by an effect.
+    pub(crate) values: RefCell<SemanticValues>,
+    pub(crate) _values_guard: Option<OwnerGuard>,
+    /// A button, or a control role with a handler.
+    pub(crate) control: bool,
 }
 
 impl Node {
@@ -70,7 +79,35 @@ impl Node {
             events: RefCell::default(),
             handler_cx: None,
             _guard: None,
+            role: None,
+            values: RefCell::default(),
+            _values_guard: None,
+            control: false,
         }
+    }
+
+    /// The accessible name now.
+    pub fn name(&self) -> Option<String> {
+        self.values
+            .borrow()
+            .name
+            .clone()
+            .or_else(|| self.aria_label.clone())
+    }
+
+    /// The computed name and states now.
+    pub fn values(&self) -> SemanticValues {
+        self.values.borrow().clone()
+    }
+
+    /// Whether the `disabled` state is true now.
+    pub fn is_disabled(&self) -> bool {
+        self.values.borrow().disabled == Some(true)
+    }
+
+    /// Whether Tab stops here now.
+    pub fn is_focusable(&self) -> bool {
+        self.control && !self.is_disabled()
     }
 
     /// A static text node, also the backend's native view for `<native>`.

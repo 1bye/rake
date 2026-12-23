@@ -9,9 +9,9 @@ use futures::future::{AbortHandle, abortable};
 use futures::task::LocalSpawnExt;
 
 use rake_view_core::portable::{
-    BackendHooks, ClickEvent, Color, Cx, ElementKind, Key, KeyEvent, KeyEventKind, LocalBoxFuture,
-    Modifiers, Owner, Point, PointerButton, Runtime, Setup, StyleItem, TaskCancellation,
-    UnsupportedOperation, WeakRuntime, mount_owned, warn_unsupported,
+    BackendHooks, ClickEvent, Color, Cx, Key, KeyEvent, KeyEventKind, LocalBoxFuture, Modifiers,
+    Owner, Point, PointerButton, Runtime, Setup, StyleItem, TaskCancellation, UnsupportedOperation,
+    WeakRuntime, mount_owned, warn_unsupported,
 };
 
 use taffy::prelude::{AvailableSpace, Dimension, LengthPercentageAuto};
@@ -19,7 +19,7 @@ use taffy::{FlexDirection, NodeId, Size, TaffyTree};
 
 use crate::RecordBackend;
 use crate::node::{Node, NodeKind, View};
-use crate::style::Radius;
+use crate::style::{self, Radius, State};
 
 /// The advance of one character and the height of one line of recorded text.
 const GLYPH: (f32, f32) = (8., 16.);
@@ -125,6 +125,8 @@ pub struct Painted {
     pub border_width: f32,
     /// Corner radius.
     pub radius: f32,
+    /// Colour of the focus ring around the box.
+    pub ring: Option<Color>,
 }
 
 impl Painted {
@@ -137,6 +139,7 @@ impl Painted {
 struct Boxed {
     id: NodeId,
     node: View,
+    resolved: crate::Resolved,
     children: Vec<Boxed>,
 }
 
@@ -151,34 +154,83 @@ fn flatten(view: &View, output: &mut Vec<View>) {
     }
 }
 
-fn layout_children(tree: &mut TaffyTree, views: &[View]) -> Vec<Boxed> {
-    let mut boxes = Vec::new();
-
-    for view in views {
-        flatten(view, &mut boxes);
-    }
-
-    boxes.into_iter().map(|view| layout(tree, view)).collect()
+/// What the pointer and the keyboard are on.
+#[derive(Clone, Default)]
+struct Interaction {
+    /// The innermost element under the pointer and those enclosing it.
+    hovered: Vec<Weak<Node>>,
+    /// The elements a held press started on.
+    pressed: Vec<Weak<Node>>,
+    focus: Weak<Node>,
+    /// The keyboard moved the focus.
+    keyboard: bool,
 }
 
-fn layout(tree: &mut TaffyTree, node: View) -> Boxed {
-    let children = layout_children(tree, &node.children());
-    let mut style = node.resolved.layout.clone();
+impl Interaction {
+    fn state(&self, node: &View) -> State {
+        let node_is = |candidate: &Weak<Node>| std::ptr::eq(candidate.as_ptr(), Rc::as_ptr(node));
+        let focus = node_is(&self.focus);
 
-    if node.kind == NodeKind::Text {
-        style.min_size = Size {
-            width: LengthPercentageAuto::length(node.text().chars().count() as f32 * GLYPH.0),
-            height: LengthPercentageAuto::length(GLYPH.1),
-        };
+        State {
+            hover: self.hovered.iter().any(node_is),
+            active: self.pressed.iter().any(node_is),
+            focus,
+            focus_visible: focus && self.keyboard,
+            disabled: node.is_disabled(),
+        }
+    }
+}
+
+struct Layout<'a> {
+    tree: TaffyTree,
+    interaction: &'a Interaction,
+    window: &'a Window,
+}
+
+impl Layout<'_> {
+    fn children(&mut self, views: &[View]) -> Vec<Boxed> {
+        let mut boxes = Vec::new();
+
+        for view in views {
+            flatten(view, &mut boxes);
+        }
+
+        boxes.into_iter().map(|view| self.node(view)).collect()
     }
 
-    let ids = children.iter().map(|child| child.id).collect::<Vec<_>>();
+    fn node(&mut self, node: View) -> Boxed {
+        let children = self.children(&node.children());
 
-    let id = tree
-        .new_with_children(style, &ids)
-        .expect("a fresh layout tree accepts nodes");
+        let resolved = style::in_state(
+            node.resolved.clone(),
+            &node.style,
+            self.interaction.state(&node),
+            self.window,
+        );
 
-    Boxed { id, node, children }
+        let mut style = resolved.layout.clone();
+
+        if node.kind == NodeKind::Text {
+            style.min_size = Size {
+                width: LengthPercentageAuto::length(node.text().chars().count() as f32 * GLYPH.0),
+                height: LengthPercentageAuto::length(GLYPH.1),
+            };
+        }
+
+        let ids = children.iter().map(|child| child.id).collect::<Vec<_>>();
+
+        let id = self
+            .tree
+            .new_with_children(style, &ids)
+            .expect("a fresh layout tree accepts nodes");
+
+        Boxed {
+            id,
+            node,
+            resolved,
+            children,
+        }
+    }
 }
 
 /// A mounted view in a headless window.
@@ -188,7 +240,7 @@ pub struct Host {
     window: Rc<Window>,
     size: (f32, f32),
     root: Option<(View, Owner)>,
-    focus: Weak<Node>,
+    interaction: Interaction,
     frame: Vec<Painted>,
     /// Text painted since the last [`Host::mark`].
     presented: Vec<String>,
@@ -214,7 +266,7 @@ impl Host {
             window: Rc::default(),
             size: (width, height),
             root: None,
-            focus: Weak::new(),
+            interaction: Interaction::default(),
             frame: Vec::new(),
             presented: Vec::new(),
         }
@@ -292,8 +344,17 @@ impl Host {
             return;
         };
 
-        let mut tree = TaffyTree::new();
-        let children = layout_children(&mut tree, std::slice::from_ref(root));
+        let interaction = self.interaction.clone();
+        let shared = Rc::clone(&self.window);
+
+        let mut layout = Layout {
+            tree: TaffyTree::new(),
+            interaction: &interaction,
+            window: &shared,
+        };
+
+        let children = layout.children(std::slice::from_ref(root));
+        let mut tree = layout.tree;
         let ids = children.iter().map(|child| child.id).collect::<Vec<_>>();
 
         let window = taffy::Style {
@@ -331,7 +392,7 @@ impl Host {
         parent: Option<usize>,
     ) {
         let node = &boxed.node;
-        let resolved = &node.resolved;
+        let resolved = &boxed.resolved;
 
         if resolved.invisible || resolved.layout.display == taffy::Display::None {
             return;
@@ -365,6 +426,9 @@ impl Host {
                 Some(Radius::Role(role)) => theme.radius(role),
                 None => 0.,
             },
+            ring: resolved
+                .ring
+                .then(|| theme.color(rake_view_core::portable::ThemeColor::Focus)),
         });
 
         for child in &boxed.children {
@@ -389,23 +453,54 @@ impl Host {
         path
     }
 
-    /// Presses and releases `button` at a position, then settles.
-    pub fn pointer(&mut self, x: f32, y: f32, button: PointerButton, modifiers: Modifiers) {
+    /// The painted elements under a position, inner first.
+    fn hit(&self, x: f32, y: f32) -> Vec<(usize, View)> {
         let hit = self
             .frame
             .iter()
             .rposition(|painted| painted.contains(x, y));
 
-        let path = self.path(hit);
+        self.path(hit)
+    }
 
-        self.focus = path
+    fn repaint(&mut self) {
+        self.window.invalidate();
+        self.settle();
+    }
+
+    /// Moves the pointer to a position, then settles.
+    pub fn pointer_move(&mut self, x: f32, y: f32) {
+        self.interaction.hovered = weak(&self.hit(x, y));
+        self.repaint();
+    }
+
+    /// Presses a pointer button down at a position, then settles.
+    pub fn pointer_down(&mut self, x: f32, y: f32) {
+        let path = self.hit(x, y);
+
+        self.interaction.hovered = weak(&path);
+        self.interaction.pressed = weak(&path);
+        self.interaction.keyboard = false;
+        self.interaction.focus = path
             .iter()
-            .find(|(_, node)| node.kind == NodeKind::Element(ElementKind::Button))
+            .find(|(_, node)| node.is_focusable())
             .map_or_else(Weak::new, |(_, node)| Rc::downgrade(node));
+
+        self.repaint();
+    }
+
+    /// Releases the pointer button, activating the innermost element with a
+    /// handler that the press also started on, then settles.
+    pub fn pointer_up(&mut self, x: f32, y: f32, button: PointerButton, modifiers: Modifiers) {
+        let path = self.hit(x, y);
+        let pressed = std::mem::take(&mut self.interaction.pressed);
 
         if let Some((_, node)) = path
             .iter()
             .find(|(_, node)| node.events.borrow().on_click.is_some())
+            && pressed
+                .iter()
+                .any(|pressed| std::ptr::eq(pressed.as_ptr(), Rc::as_ptr(node)))
         {
             activate(
                 node,
@@ -417,20 +512,61 @@ impl Host {
             );
         }
 
-        self.settle();
+        self.repaint();
     }
 
-    /// Delivers a key to the focused button and its ancestors, then settles.
-    /// Enter and Space also activate the button.
+    /// Presses and releases `button` at a position, then settles.
+    pub fn pointer(&mut self, x: f32, y: f32, button: PointerButton, modifiers: Modifiers) {
+        self.pointer_down(x, y);
+        self.pointer_up(x, y, button, modifiers);
+    }
+
+    /// Moves the focus to the next or previous focusable element.
+    fn move_focus(&mut self, backwards: bool) {
+        let stops = self
+            .frame
+            .iter()
+            .filter_map(|painted| painted.node.upgrade())
+            .filter(|node| node.is_focusable())
+            .collect::<Vec<_>>();
+
+        if stops.is_empty() {
+            return;
+        }
+
+        let current = stops
+            .iter()
+            .position(|node| std::ptr::eq(self.interaction.focus.as_ptr(), Rc::as_ptr(node)));
+
+        let last = stops.len() - 1;
+
+        let next = match (current, backwards) {
+            (None, false) => 0,
+            (None, true) => last,
+            (Some(current), false) => (current + 1) % stops.len(),
+            (Some(0), true) => last,
+            (Some(current), true) => current - 1,
+        };
+
+        self.interaction.focus = Rc::downgrade(&stops[next]);
+        self.interaction.keyboard = true;
+    }
+
+    /// Delivers a key to the focused element and its ancestors, then settles.
+    /// Enter and Space also activate it, and Tab and Shift-Tab move the focus.
     pub fn key(&mut self, event: KeyEvent) {
         let focused = self
             .frame
             .iter()
-            .position(|painted| painted.node.ptr_eq(&self.focus));
+            .position(|painted| painted.node.ptr_eq(&self.interaction.focus));
 
         let path = self.path(focused);
 
         for (_, node) in &path {
+            if node.is_disabled() {
+                continue;
+            }
+
             let mut events = node.events.borrow_mut();
 
             let handler = match event.kind {
@@ -441,6 +577,13 @@ impl Host {
             if let (Some(handler), Some(cx)) = (handler, &node.handler_cx) {
                 handler(event.clone(), &mut cx.clone());
             }
+        }
+
+        let plain = !event.modifiers.control && !event.modifiers.alt && !event.modifiers.meta;
+
+        if event.kind == KeyEventKind::Down && matches!(event.key, Key::Tab) && plain {
+            self.move_focus(event.modifiers.shift);
+            self.window.invalidate();
         }
 
         if event.kind == KeyEventKind::Down
@@ -467,7 +610,15 @@ impl Host {
     }
 }
 
+fn weak(path: &[(usize, View)]) -> Vec<Weak<Node>> {
+    path.iter().map(|(_, node)| Rc::downgrade(node)).collect()
+}
+
 fn activate(node: &Node, event: ClickEvent) {
+    if node.is_disabled() {
+        return;
+    }
+
     if let (Some(handler), Some(cx)) =
         (node.events.borrow_mut().on_click.as_mut(), &node.handler_cx)
     {

@@ -19,17 +19,20 @@ use rake_reactive::{
     BackendHooks, Cx, LocalBoxFuture, Owner, Runtime, TaskCancellation, WeakRuntime,
 };
 use rake_view_core::portable::{
-    Align, Backend, ButtonSpec, Capabilities, ClickEvent, ContainerSpec, Cursor, Direction,
+    Align, Backend, Bound, ButtonSpec, Capabilities, ClickEvent, ContainerSpec, Cursor, Direction,
     Display, ElementKind, EventHandlers, FlexWrap, Justify, Key, KeyEvent, KeyEventKind, KeyedItem,
-    Length, Modifiers, Overflow, Point, PointerButton, Setup, SourceLocation, Style, StyleProperty,
-    TextAlign, ThemeColor, ThemeRadius, ThemeText, Visibility, warn_unsupported,
+    Length, Modifiers, Overflow, Point, PointerButton, Role, Semantics, Setup, SourceLocation,
+    StateVariant, Style, StyleItem, StyleProperty, TextAlign, ThemeColor, ThemeRadius, ThemeText,
+    Visibility, warn_unsupported,
 };
 
 pub use rake_view_core::portable;
 pub use rake_view_core::portable::mount;
 pub use rake_view_core::portable::{Backend as PortableBackend, Setup as PortableSetup};
 use zgx::compose::{self, View};
-use zgx::input::{EventPhase, InputEvent as ZgxInputEvent, Key as ZgxKey};
+use zgx::input::{
+    EventPhase, InputEvent as ZgxInputEvent, Key as ZgxKey, Modifiers as ZgxModifiers,
+};
 use zgx::reactive::Runtime as ZgxRuntime;
 use zgx::style::Styled;
 
@@ -200,12 +203,12 @@ fn unsupported(item: &rake_view_core::portable::StyleItem) {
     warn_unsupported("zgx", &item.name(), &item.location);
 }
 
-fn with_length(
-    view: View,
+fn with_length<S: Styled>(
+    view: S,
     length: Length,
     item: &rake_view_core::portable::StyleItem,
-    apply: impl FnOnce(View, f32) -> View,
-) -> View {
+    apply: impl FnOnce(S, f32) -> S,
+) -> S {
     match logical_px(length) {
         Some(value) => apply(view, value),
         None => {
@@ -234,12 +237,12 @@ fn zgx_percent(fraction: f32) -> f32 {
 
 /// Applies a sized dimension that zgx expresses as separate pixel and
 /// percent setters. `Auto` is the layout default and maps to no setter.
-fn with_dimension(
-    view: View,
+fn with_dimension<S: Styled>(
+    view: S,
     length: Length,
-    px: impl FnOnce(View, f32) -> View,
-    percent: impl FnOnce(View, f32) -> View,
-) -> View {
+    px: impl FnOnce(S, f32) -> S,
+    percent: impl FnOnce(S, f32) -> S,
+) -> S {
     match length {
         Length::Px(value) => px(view, value),
         Length::Rem(value) => px(view, value * 16.),
@@ -250,13 +253,13 @@ fn with_dimension(
 
 /// Applies one margin edge. Margins accept `auto` (centering), percents of
 /// the containing block, and pixel/rem lengths.
-fn with_margin_edge(
-    view: View,
+fn with_margin_edge<S: Styled>(
+    view: S,
     edge: Option<Length>,
-    px: fn(View, f32) -> View,
-    percent: fn(View, f32) -> View,
-    auto: fn(View) -> View,
-) -> View {
+    px: fn(S, f32) -> S,
+    percent: fn(S, f32) -> S,
+    auto: fn(S) -> S,
+) -> S {
     match edge {
         Some(Length::Px(value)) => px(view, value),
         Some(Length::Rem(value)) => px(view, value * 16.),
@@ -268,13 +271,13 @@ fn with_margin_edge(
 
 /// Applies one padding edge. Padding accepts percents and pixel/rem
 /// lengths; `auto` is not a padding value and warns through the caller.
-fn with_padding_edge(
-    view: View,
+fn with_padding_edge<S: Styled>(
+    view: S,
     edge: Option<Length>,
     item: &rake_view_core::portable::StyleItem,
-    px: fn(View, f32) -> View,
-    percent: fn(View, f32) -> View,
-) -> View {
+    px: fn(S, f32) -> S,
+    percent: fn(S, f32) -> S,
+) -> S {
     match edge {
         Some(Length::Px(value)) => px(view, value),
         Some(Length::Rem(value)) => px(view, value * 16.),
@@ -350,14 +353,25 @@ fn track_pointer_position(view: View, position: Rc<Cell<Option<(f32, f32)>>>) ->
 /// activates nodes only on primary press or keyboard, and its `Activate`
 /// event has no position or button payload. Key events fire on target and
 /// bubble phases with the same key/modifier mapping `expand_zgx` documents.
-fn attach_events(mut view: View, events: EventHandlers, owner_cx: Cx, runtime: Runtime) -> View {
+///
+/// zgx follows the platform habit of leaving Enter alone on a checkbox or a
+/// switch. Portable controls take both Space and Enter on every backend, so
+/// `enter` adds Enter for those two roles; it holds their disabled state.
+fn attach_events(
+    mut view: View,
+    events: EventHandlers,
+    enter: Option<Option<Bound<bool>>>,
+    owner_cx: Cx,
+    runtime: Runtime,
+) -> View {
     let EventHandlers {
         on_click,
         on_key_down,
         on_key_up,
     } = events;
 
-    if let Some(mut handler) = on_click {
+    if let Some(handler) = on_click {
+        let handler = Rc::new(RefCell::new(handler));
         let position = Rc::new(Cell::new(None::<(f32, f32)>));
 
         view = track_pointer_position(view, position.clone());
@@ -365,11 +379,11 @@ fn attach_events(mut view: View, events: EventHandlers, owner_cx: Cx, runtime: R
         let click_cx = owner_cx.clone();
         let click_runtime = runtime.clone();
 
-        view = view.on_click_with(move |modifiers| {
+        let activate = Rc::new(move |modifiers: ZgxModifiers| {
             let (x, y) = position.get().unwrap_or((0., 0.));
             let mut ncx = click_cx.clone();
 
-            handler(
+            (handler.borrow_mut())(
                 ClickEvent {
                     modifiers: portable_modifiers(modifiers),
                     position: Point { x, y },
@@ -379,6 +393,37 @@ fn attach_events(mut view: View, events: EventHandlers, owner_cx: Cx, runtime: R
             );
             click_runtime.flush();
         });
+
+        if let Some(disabled) = enter {
+            let activate = activate.clone();
+            let mut state_cx = owner_cx.clone();
+
+            view = view.on_event(move |cx| {
+                if cx.phase != EventPhase::Target {
+                    return;
+                }
+
+                let ZgxInputEvent::KeyDown {
+                    key: ZgxKey::Enter,
+                    modifiers,
+                    repeat: false,
+                } = &cx.event
+                else {
+                    return;
+                };
+
+                if disabled
+                    .as_ref()
+                    .is_some_and(|disabled| disabled.get(&mut state_cx))
+                {
+                    return;
+                }
+
+                activate(*modifiers);
+            });
+        }
+
+        view = view.on_click_with(move |modifiers| activate(modifiers));
     }
 
     if on_key_down.is_some() || on_key_up.is_some() {
@@ -438,6 +483,7 @@ enum ThemedProp {
     BorderColor(ThemeColor),
     Radius(ThemeRadius),
     Text(ThemeText),
+    FocusRing,
 }
 
 /// The bridged zgx-side copy of the installed neutral theme signal.
@@ -466,49 +512,146 @@ fn theme_signal(cx: &mut Cx, zgx: &ZgxRuntime) -> Option<ZgxThemeSignal> {
     Some(ZgxThemeSignal(signal))
 }
 
-fn themed_view(view: View, theme: &rake_theme::Theme, prop: ThemedProp) -> View {
+const FOCUS_RING_WIDTH: f32 = 2.;
+
+fn themed<S: Styled>(styles: S, theme: &rake_theme::Theme, prop: ThemedProp) -> S {
     match prop {
-        ThemedProp::Background(role) => view.bg(zgx_color(theme.color(role))),
-        ThemedProp::Foreground(role) => view.text_color(zgx_color(theme.color(role))),
-        ThemedProp::BorderColor(role) => view.border_color(zgx_color(theme.color(role))),
-        ThemedProp::Radius(role) => view.rounded(theme.radius(role)),
+        ThemedProp::Background(role) => styles.bg(zgx_color(theme.color(role))),
+        ThemedProp::Foreground(role) => styles.text_color(zgx_color(theme.color(role))),
+        ThemedProp::BorderColor(role) => styles.border_color(zgx_color(theme.color(role))),
+        ThemedProp::Radius(role) => styles.rounded(theme.radius(role)),
         ThemedProp::Text(role) => {
             let text = theme.text_style(role);
 
-            view.text_size(text.size)
+            styles
+                .text_size(text.size)
                 .line_height(text.line_height)
                 .font_weight(text.weight)
+        }
+        // An outline takes no room in layout.
+        ThemedProp::FocusRing => {
+            styles.outline(FOCUS_RING_WIDTH, zgx_color(theme.color(ThemeColor::Focus)))
         }
     }
 }
 
-fn themed_styles(theme: &rake_theme::Theme, props: &[ThemedProp]) -> zgx::style::Styles {
-    let mut styles = zgx::style::Styles::new();
+fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, view: View, style: &Style) -> View {
+    let mut props = Vec::new();
+    let mut view = apply_zgx_items(view, &style.items, &mut props);
 
-    for prop in props {
-        styles = match *prop {
-            ThemedProp::Background(role) => styles.bg(zgx_color(theme.color(role))),
-            ThemedProp::Foreground(role) => styles.text_color(zgx_color(theme.color(role))),
-            ThemedProp::BorderColor(role) => styles.border_color(zgx_color(theme.color(role))),
-            ThemedProp::Radius(role) => styles.rounded(theme.radius(role)),
-            ThemedProp::Text(role) => {
-                let text = theme.text_style(role);
+    if !props.is_empty() {
+        view = match theme_signal(cx, zgx) {
+            Some(ZgxThemeSignal(signal)) => {
+                // As for bound text, the node keeps its runtime.
+                let holder = cx.clone();
 
-                styles
-                    .text_size(text.size)
-                    .line_height(text.line_height)
-                    .font_weight(text.weight)
+                view.reactive_style(move || {
+                    let _ = &holder;
+                    let theme = signal.get();
+
+                    props
+                        .iter()
+                        .fold(zgx::style::Styles::new(), |styles, prop| {
+                            themed(styles, &theme, *prop)
+                        })
+                })
             }
+            None => props.iter().fold(view, |view, prop| {
+                themed(view, &rake_theme::resolve(cx), *prop)
+            }),
         };
     }
 
-    styles
+    view
 }
 
-fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style) -> View {
-    let mut themed = Vec::new();
+/// The styles of one interaction state, without its theme tokens.
+struct Interaction {
+    styles: zgx::style::Styles,
+    props: Vec<ThemedProp>,
+}
 
-    for item in &style.items {
+/// Layers the state variants of `style` over `view`.
+///
+/// zgx applies its focus styles to keyboard focus only, so `focus:` behaves as
+/// `focus-visible:` here. `quiet` drops zgx's own hover and press styles, which
+/// would repaint an authored background.
+fn apply_zgx_variants(
+    cx: &mut Cx,
+    zgx: &ZgxRuntime,
+    view: View,
+    style: &Style,
+    quiet: bool,
+) -> View {
+    if style.variants.is_empty() {
+        return if quiet {
+            view.hover(|styles| styles).active(|styles| styles)
+        } else {
+            view
+        };
+    }
+
+    let state = |states: &[StateVariant], quiet: bool| {
+        let items: Vec<&StyleItem> = states
+            .iter()
+            .flat_map(|state| style.variant(*state))
+            .collect();
+
+        (quiet || !items.is_empty()).then(|| {
+            let mut props = Vec::new();
+            let styles = apply_zgx_items(zgx::style::Styles::new(), items, &mut props);
+
+            Interaction { styles, props }
+        })
+    };
+
+    // zgx's order: hover, active, focus, disabled.
+    let states = [
+        state(&[StateVariant::Hover], quiet),
+        state(&[StateVariant::Active], quiet),
+        state(&[StateVariant::Focus, StateVariant::FocusVisible], false),
+        state(&[StateVariant::Disabled], false),
+    ];
+
+    let signal = theme_signal(cx, zgx);
+    let fallback = rake_theme::resolve(cx);
+    let holder = cx.clone();
+    let mut drawn = None;
+
+    view.reactive_interaction(move || {
+        let _ = &holder;
+
+        let theme = signal
+            .as_ref()
+            .map_or_else(|| fallback.clone(), |signal| signal.0.get());
+
+        if drawn.as_ref() == Some(&theme) {
+            return None;
+        }
+
+        let styles = states.each_ref().map(|state| {
+            state.as_ref().map(|state| {
+                state
+                    .props
+                    .iter()
+                    .fold(state.styles.clone(), |styles, prop| {
+                        themed(styles, &theme, *prop)
+                    })
+            })
+        });
+
+        drawn = Some(theme);
+
+        Some(styles)
+    })
+}
+
+fn apply_zgx_items<'a, S: Styled>(
+    mut view: S,
+    items: impl IntoIterator<Item = &'a StyleItem>,
+    themed: &mut Vec<ThemedProp>,
+) -> S {
+    for item in items {
         view = match &item.property {
             StyleProperty::Display(Display::Flex) => view.flex(),
             StyleProperty::Display(Display::Grid) => view.grid(),
@@ -612,12 +755,12 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
                 for (edge, px, percent) in [
                     (
                         edges.top,
-                        View::pt as fn(View, f32) -> View,
-                        View::pt_percent as fn(View, f32) -> View,
+                        S::pt as fn(S, f32) -> S,
+                        S::pt_percent as fn(S, f32) -> S,
                     ),
-                    (edges.right, View::pr, View::pr_percent),
-                    (edges.bottom, View::pb, View::pb_percent),
-                    (edges.left, View::pl, View::pl_percent),
+                    (edges.right, S::pr, S::pr_percent),
+                    (edges.bottom, S::pb, S::pb_percent),
+                    (edges.left, S::pl, S::pl_percent),
                 ] {
                     view = with_padding_edge(view, edge, item, px, percent);
                 }
@@ -627,13 +770,13 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
                 for (edge, px, percent, auto) in [
                     (
                         edges.top,
-                        View::mt as fn(View, f32) -> View,
-                        View::mt_percent as fn(View, f32) -> View,
-                        View::mt_auto as fn(View) -> View,
+                        S::mt as fn(S, f32) -> S,
+                        S::mt_percent as fn(S, f32) -> S,
+                        S::mt_auto as fn(S) -> S,
                     ),
-                    (edges.right, View::mr, View::mr_percent, View::mr_auto),
-                    (edges.bottom, View::mb, View::mb_percent, View::mb_auto),
-                    (edges.left, View::ml, View::ml_percent, View::ml_auto),
+                    (edges.right, S::mr, S::mr_percent, S::mr_auto),
+                    (edges.bottom, S::mb, S::mb_percent, S::mb_auto),
+                    (edges.left, S::ml, S::ml_percent, S::ml_auto),
                 ] {
                     view = with_margin_edge(view, edge, px, percent, auto);
                 }
@@ -735,6 +878,10 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
                 themed.push(ThemedProp::Text(*role));
                 view
             }
+            StyleProperty::FocusRing => {
+                themed.push(ThemedProp::FocusRing);
+                view
+            }
             StyleProperty::SelectedTextColor(_)
             | StyleProperty::Shadow
             | StyleProperty::Unsupported(_) => {
@@ -744,23 +891,112 @@ fn apply_zgx_style(cx: &mut Cx, zgx: &ZgxRuntime, mut view: View, style: &Style)
         };
     }
 
-    if !themed.is_empty() {
-        view = match theme_signal(cx, zgx) {
-            Some(ZgxThemeSignal(signal)) => {
-                let props = themed;
-                // As for bound text, the node keeps its runtime.
-                let holder = cx.clone();
+    view
+}
 
-                view.reactive_style(move || {
-                    let _ = &holder;
+fn zgx_role(role: Role) -> zgx::semantics::Role {
+    use zgx::semantics::Role as ZgxRole;
 
-                    themed_styles(&signal.get(), &props)
-                })
+    match role {
+        Role::Button => ZgxRole::Button,
+        Role::Checkbox => ZgxRole::CheckBox,
+        Role::Switch => ZgxRole::Switch,
+        Role::Link => ZgxRole::Link,
+        Role::Heading => ZgxRole::Heading,
+        Role::List => ZgxRole::List,
+        Role::ListItem => ZgxRole::ListItem,
+        Role::Article => ZgxRole::Article,
+        Role::Group => ZgxRole::Group,
+        Role::TextBox => ZgxRole::TextInput,
+        Role::Tab => ZgxRole::Tab,
+    }
+}
+
+/// A zgx reader of a portable value. A computed value gets a zgx signal that a
+/// neutral effect rewrites, as bound text does.
+fn bridge<T: Clone + PartialEq + 'static>(
+    cx: &mut Setup<ZgxBackend>,
+    value: &Bound<T>,
+) -> Box<dyn FnMut() -> T> {
+    let compute = match value {
+        Bound::Fixed(value) => {
+            let value = value.clone();
+
+            return Box::new(move || value.clone());
+        }
+        Bound::Computed(_) => value.clone(),
+    };
+
+    let zgx = cx.ambient().clone();
+    let initial = compute.get(cx.cx());
+    let out = zgx.signal(initial);
+    let writer = out.clone();
+    let watcher = OwnerGuard::child_of(cx.cx());
+
+    watcher.cx.clone().effect(move |cx| {
+        writer.set(compute.get(cx));
+    });
+
+    cx.cx().runtime().flush();
+
+    Box::new(move || {
+        let _ = &watcher;
+
+        out.get()
+    })
+}
+
+/// Reports the role, name and states of one element.
+fn apply_zgx_semantics(
+    cx: &mut Setup<ZgxBackend>,
+    mut view: View,
+    role: Option<Role>,
+    label: Option<String>,
+    semantics: &Semantics,
+) -> View {
+    let named = label.is_some() || semantics.has_values();
+
+    if let Some(role) = role.or(named.then_some(Role::Group)) {
+        view = view.role(zgx_role(role));
+    }
+
+    match &semantics.name {
+        Some(name) => {
+            let mut name = bridge(cx, name);
+            let fallback = label.unwrap_or_default();
+
+            view = view.accessible_label_when(move || {
+                let name = name();
+
+                if name.is_empty() {
+                    fallback.clone()
+                } else {
+                    name
+                }
+            });
+        }
+        None => {
+            if let Some(label) = label {
+                view = view.accessible_label(label);
             }
-            None => themed.iter().fold(view, |view, prop| {
-                themed_view(view, &rake_theme::resolve(cx), *prop)
-            }),
-        };
+        }
+    }
+
+    if let Some(checked) = &semantics.checked {
+        view = view.checked_when(bridge(cx, checked));
+    }
+
+    if let Some(expanded) = &semantics.expanded {
+        view = view.expanded_when(bridge(cx, expanded));
+    }
+
+    if let Some(selected) = &semantics.selected {
+        view = view.selected_when(bridge(cx, selected));
+    }
+
+    // zgx gives a disabled view no clicks and no focus.
+    if let Some(disabled) = &semantics.disabled {
+        view = view.disabled_when(bridge(cx, disabled));
     }
 
     view
@@ -836,13 +1072,8 @@ impl Backend for ZgxBackend {
             Direction::Column => compose::column(),
         };
 
-        view = match spec.kind.as_ref() {
-            Some(ElementKind::Article) => view.role(zgx::semantics::Role::Article),
-            Some(ElementKind::List) => view.role(zgx::semantics::Role::List),
-            Some(ElementKind::ListItem) => view.role(zgx::semantics::Role::ListItem),
-            Some(ElementKind::Heading(level)) => view.heading(usize::from(*level)),
-            _ => view,
-        };
+        let role = spec.role();
+        let focusable = spec.is_focusable(&events);
 
         if spec.kind == Some(ElementKind::Strong) {
             view = view.font_bold();
@@ -853,17 +1084,30 @@ impl Backend for ZgxBackend {
         if let Some(id) = spec.id {
             view = view.id(id);
         }
-        if let Some(label) = spec.aria_label {
-            view = view.accessible_label(label);
+
+        view = apply_zgx_semantics(cx, view, role, spec.aria_label, &spec.semantics);
+
+        if let Some(ElementKind::Heading(level)) = spec.kind
+            && role == Some(Role::Heading)
+        {
+            view = view.heading(usize::from(level));
+        }
+
+        if focusable {
+            view = view.focusable(true);
         }
 
         let zgx = cx.ambient().clone();
         let owner_cx = cx.cx().clone();
         let runtime = cx.cx().runtime();
 
-        view = apply_zgx_style(cx.cx(), &zgx, view, &spec.style).children(children);
+        view = apply_zgx_style(cx.cx(), &zgx, view, &spec.style);
+        view = apply_zgx_variants(cx.cx(), &zgx, view, &spec.style, false).children(children);
 
-        attach_events(view, events, owner_cx, runtime)
+        let enter = matches!(role, Some(Role::Checkbox | Role::Switch))
+            .then(|| spec.semantics.disabled.clone());
+
+        attach_events(view, events, enter, owner_cx, runtime)
     }
 
     fn text(_cx: &mut Setup<Self>, text: &str) -> Self::View {
@@ -946,16 +1190,25 @@ impl Backend for ZgxBackend {
 
         // zgx's default button styles repaint the background on hover and
         // press. As on the web, an authored background wins over them.
-        if authored_background {
-            view = view.hover(|styles| styles).active(|styles| styles);
-        }
+        view = apply_zgx_variants(cx.cx(), &zgx, view, &spec.style, authored_background);
 
-        if let Some(id) = spec.id {
+        if let Some(id) = spec.id.clone() {
             view = view.id(id);
         }
 
+        let role = spec.semantics.role;
+
         // The id is an identity, never the accessible name.
-        view.accessible_label(spec.aria_label.unwrap_or(spec.label))
+        let label = spec.aria_label.unwrap_or(spec.label);
+
+        let view = apply_zgx_semantics(cx, view, role, Some(label), &spec.semantics);
+
+        // The button keeps its own role unless one was authored.
+        if role.is_none() {
+            view.role(zgx::semantics::Role::Button)
+        } else {
+            view
+        }
     }
 
     fn keyed<T, K>(
