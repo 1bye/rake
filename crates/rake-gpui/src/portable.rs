@@ -16,6 +16,7 @@ use ::gpui::{
     AnyElement, App, Context, Div, Entity, IntoElement, Render, Styled, Window, div, prelude::*,
 };
 
+use rake_reactive::WeakRuntime;
 pub use rake_view_core::portable::{
     Align, Backend, BackendHooks, ButtonSpec, Capabilities, Capability, Children, ClickEvent,
     Color, ContainerSpec, Cursor, Cx, Direction, Display, Edges, ElementKind, EventHandlers,
@@ -72,7 +73,8 @@ fn share_events(events: EventHandlers) -> SharedEvents {
 pub struct GpuiHooks {
     executor: ::gpui::ForegroundExecutor,
     app: ::gpui::AsyncApp,
-    runtime: Rc<OnceCell<Runtime>>,
+    /// Weak, because the runtime owns these hooks.
+    runtime: Rc<OnceCell<WeakRuntime>>,
     scheduled: Rc<Cell<bool>>,
     roots: Rc<RefCell<Vec<::gpui::WeakEntity<PortableRoot>>>>,
     dirty_sinks: Rc<RefCell<Vec<DirtySink>>>,
@@ -115,6 +117,11 @@ impl GpuiHooks {
     }
 
     /// Creates the neutral runtime driven by these hooks.
+    ///
+    /// The hooks do not keep it alive: hold the handle, or give it or a context
+    /// made from it to a [`PortableRoot`] or a
+    /// [`DirectRoot`](crate::portable_direct::DirectRoot), for as long as the
+    /// view is shown.
     pub fn runtime(self) -> Runtime {
         self.runtime_with_handle().0
     }
@@ -124,7 +131,7 @@ impl GpuiHooks {
         let slot = self.runtime.clone();
         let roots = self.roots.clone();
         let runtime = Runtime::with_hooks(self);
-        let _ = slot.set(runtime.clone());
+        let _ = slot.set(runtime.downgrade());
 
         (runtime, GpuiRuntimeHandle { roots })
     }
@@ -154,9 +161,13 @@ impl BackendHooks for GpuiHooks {
             .spawn(async move {
                 scheduled.set(false);
 
-                if let Some(runtime) = runtime.get() {
-                    runtime.flush();
-                }
+                // Every root holds its runtime, so without one nothing is left
+                // to update.
+                let Some(runtime) = runtime.get().and_then(WeakRuntime::upgrade) else {
+                    return;
+                };
+
+                runtime.flush();
 
                 app.update(|app| {
                     for sink in dirty_sinks.borrow().iter().filter_map(Weak::upgrade) {
@@ -1067,6 +1078,9 @@ pub mod theme {
     /// Installs the neutral theme for `runtime` and tracks `window`'s
     /// appearance. Returns the theme signal for manual overrides via
     /// [`Signal::set_if_changed`].
+    ///
+    /// The application theme keeps `runtime` alive until another install
+    /// replaces it.
     pub fn install(
         cx: &mut App,
         window: &mut Window,
@@ -1146,6 +1160,12 @@ pub mod theme {
                 rake_theme::install(&mut ncx, theme);
             }
         }
+    }
+
+    /// Drops the application theme and its hold on the runtime.
+    #[cfg(test)]
+    pub(super) fn forget(cx: &mut App) {
+        cx.remove_global::<Selection>();
     }
 
     /// Changes the appearance preference and re-resolves the theme.

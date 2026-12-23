@@ -26,12 +26,21 @@
 //! disposed — keyed/conditional nodes purge row/branch owners explicitly,
 //! [`Backend::owners_disposed`] covers pass-swept scopes, and [`DirectRoot`]
 //! clears the whole map on release.
+//!
+//! # Ownership
+//!
+//! The host of a tree owns both its [`GpuiAmbient`] and, through a [`Cx`], its
+//! runtime: a [`DirectRoot::new`] entity, a
+//! [`setup`](crate::portable::gpui::setup) entity, or a caller of
+//! [`Backend::root`] that keeps the ambient it passed in. The registry, the
+//! entities it retains and the effects in the runtime never own the ambient or
+//! each other in a cycle, so dropping the host frees all of them.
 
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use gpui::{
     AnyElement, App, AsyncApp, Context, Div, Entity, EntityId, IntoElement, Render, RenderOnce,
@@ -296,7 +305,8 @@ fn reset_direct_stats() {
 ///
 /// `Clone` shares the node registry and dirty sink; each mounted tree gets
 /// its own ambient from [`super::portable::GpuiHooks::ambient`] or
-/// [`GpuiAmbient::new`].
+/// [`GpuiAmbient::new`]. The ambient owns the retained nodes: keep it for as
+/// long as the view is shown.
 #[derive(Clone)]
 pub struct GpuiAmbient {
     app: AsyncApp,
@@ -325,6 +335,15 @@ impl GpuiAmbient {
         sinks.borrow_mut().push(Rc::downgrade(&ambient.dirty));
 
         ambient
+    }
+
+    /// A handle for state that the registry or the runtime retains.
+    pub(crate) fn downgrade(&self) -> WeakAmbient {
+        WeakAmbient {
+            app: self.app.clone(),
+            nodes: Rc::downgrade(&self.nodes),
+            dirty: Rc::downgrade(&self.dirty),
+        }
     }
 
     /// The app handle for scheduling work outside construction.
@@ -374,6 +393,28 @@ impl GpuiAmbient {
     #[cfg(test)]
     pub(crate) fn root_count(&self) -> usize {
         self.nodes.borrow().roots.len()
+    }
+}
+
+/// A [`GpuiAmbient`] that does not keep its tree alive.
+///
+/// Everything the registry or the runtime retains holds one of these; a strong
+/// ambient there would be part of the registry it owns.
+#[derive(Clone)]
+pub(crate) struct WeakAmbient {
+    app: AsyncApp,
+    nodes: Weak<RefCell<DirectNodes>>,
+    dirty: Weak<RefCell<Vec<DirtyThunk>>>,
+}
+
+impl WeakAmbient {
+    /// Returns the ambient while the tree's host still owns it.
+    pub(crate) fn upgrade(&self) -> Option<GpuiAmbient> {
+        Some(GpuiAmbient {
+            app: self.app.clone(),
+            nodes: self.nodes.upgrade()?,
+            dirty: self.dirty.upgrade()?,
+        })
     }
 }
 
@@ -480,13 +521,18 @@ fn schedule_notify<V: 'static>(ambient: &GpuiAmbient, entity: Entity<V>) {
 }
 
 fn register_bound_text_effect(slot: &Rc<BoundTextSlot>, ncx: &Cx, ambient: &GpuiAmbient) {
-    let slot = Rc::clone(slot);
-    let ambient = ambient.clone();
+    // The registry owns the slot; the effect only follows it.
+    let slot = Rc::downgrade(slot);
+    let ambient = ambient.downgrade();
     let mut effect_cx = ncx.clone();
 
     let mut first_run = true;
 
     effect_cx.effect(move |ncx| {
+        let Some(slot) = slot.upgrade() else {
+            return;
+        };
+
         #[cfg(test)]
         slot.effect_runs.set(slot.effect_runs.get() + 1);
 
@@ -504,7 +550,9 @@ fn register_bound_text_effect(slot: &Rc<BoundTextSlot>, ncx: &Cx, ambient: &Gpui
             return;
         }
 
-        if let Some(entity) = slot.entity.borrow().clone() {
+        if let Some(entity) = slot.entity.borrow().clone()
+            && let Some(ambient) = ambient.upgrade()
+        {
             schedule_notify(&ambient, entity);
         }
     });
@@ -536,12 +584,13 @@ struct KeyedShared<T, K> {
     key: Rc<RefCell<KeyCompute<T, K>>>,
     row: Rc<RefCell<RowCompute<T>>>,
     state: RefCell<KeyedState<T, K>>,
-    ambient: GpuiAmbient,
+    ambient: WeakAmbient,
 }
 
 struct KeyedRowsNode<T, K> {
     ncx: Cx,
-    keyed: Rc<KeyedShared<T, K>>,
+    /// Weak, because the shared state holds this node's entity.
+    keyed: Weak<KeyedShared<T, K>>,
 }
 
 impl<T, K> Render for KeyedRowsNode<T, K>
@@ -553,13 +602,22 @@ where
         #[cfg(test)]
         bump(|stats| stats.keyed_rows_rendered += 1);
 
-        if !self.keyed.state.borrow().evaluated {
+        // Gone once the list's owner is disposed or its tree is released.
+        let Some((keyed, ambient)) = self
+            .keyed
+            .upgrade()
+            .and_then(|keyed| Some((Rc::clone(&keyed), keyed.ambient.upgrade()?)))
+        else {
+            return gpui::Empty.into_any_element();
+        };
+
+        if !keyed.state.borrow().evaluated {
             let mut ncx = self.ncx.clone();
 
-            keyed_evaluate(&self.keyed, &mut ncx);
+            keyed_evaluate(&keyed, &mut ncx);
         }
 
-        let state = self.keyed.state.borrow();
+        let state = keyed.state.borrow();
         let mut element = div().flex().flex_col();
 
         for key in &state.order {
@@ -571,10 +629,10 @@ where
                 continue;
             };
 
-            let mut setup = Setup::<GpuiDirectBackend>::new(row_cx, self.keyed.ambient.clone());
+            let mut setup = Setup::<GpuiDirectBackend>::new(row_cx, ambient.clone());
 
             let view = {
-                let mut row = self.keyed.row.borrow_mut();
+                let mut row = keyed.row.borrow_mut();
 
                 (**row)(item, &mut setup)
             };
@@ -612,7 +670,7 @@ where
         // rake-lint: allow(gpui-render-new) Deferred materialization: per-slot entity created exactly once, cached in DirectNodes, reused on every later render.
         let entity = cx.new(|_cx| KeyedRowsNode {
             ncx: self.ncx,
-            keyed: Rc::clone(&self.keyed),
+            keyed: Rc::downgrade(&self.keyed),
         });
 
         *self.keyed.entity.borrow_mut() = Some(entity.clone());
@@ -697,7 +755,10 @@ where
         bump(|stats| stats.keyed_rows_disposed += 1);
 
         owner.dispose(&row_cx);
-        purge_owner(&keyed.ambient, owner.id());
+
+        if let Some(ambient) = keyed.ambient.upgrade() {
+            purge_owner(&ambient, owner.id());
+        }
     }
 
     {
@@ -707,8 +768,10 @@ where
         state.evaluated = true;
     }
 
-    if let Some(entity) = keyed.entity.borrow().clone() {
-        schedule_notify(&keyed.ambient, entity);
+    if let Some(entity) = keyed.entity.borrow().clone()
+        && let Some(ambient) = keyed.ambient.upgrade()
+    {
+        schedule_notify(&ambient, entity);
     }
 }
 
@@ -717,11 +780,13 @@ where
     T: Clone + 'static,
     K: Eq + Hash + Clone + 'static,
 {
-    let keyed = Rc::clone(keyed);
+    let keyed = Rc::downgrade(keyed);
     let mut effect_cx = ncx.clone();
 
     effect_cx.effect(move |ncx| {
-        keyed_evaluate(&keyed, ncx);
+        if let Some(keyed) = keyed.upgrade() {
+            keyed_evaluate(&keyed, ncx);
+        }
     });
 }
 
@@ -731,12 +796,13 @@ struct ConditionalShared<K> {
     branch: Rc<RefCell<BranchCompute<K>>>,
     current: RefCell<Option<(K, Owner, Cx)>>,
     evaluated: Cell<bool>,
-    ambient: GpuiAmbient,
+    ambient: WeakAmbient,
 }
 
 struct ConditionalNode<K> {
     ncx: Cx,
-    conditional: Rc<ConditionalShared<K>>,
+    /// Weak, because the shared state holds this node's entity.
+    conditional: Weak<ConditionalShared<K>>,
 }
 
 impl<K> Render for ConditionalNode<K>
@@ -747,27 +813,31 @@ where
         #[cfg(test)]
         bump(|stats| stats.conditional_renders += 1);
 
-        if !self.conditional.evaluated.get() {
+        // Gone once the branch's owner is disposed or its tree is released.
+        let Some((conditional, ambient)) = self
+            .conditional
+            .upgrade()
+            .and_then(|shared| Some((Rc::clone(&shared), shared.ambient.upgrade()?)))
+        else {
+            return gpui::Empty.into_any_element();
+        };
+
+        if !conditional.evaluated.get() {
             let mut ncx = self.ncx.clone();
 
-            conditional_evaluate(&self.conditional, &mut ncx);
+            conditional_evaluate(&conditional, &mut ncx);
         }
 
-        let (selected, _, branch_cx) = self
-            .conditional
+        let (selected, _, branch_cx) = conditional
             .current
             .borrow()
             .clone()
             .expect("evaluated conditional must have a branch");
 
-        let mut setup =
-            Setup::<GpuiDirectBackend>::new(branch_cx, self.conditional.ambient.clone());
+        let mut setup = Setup::<GpuiDirectBackend>::new(branch_cx, ambient);
+        let mut branch = conditional.branch.borrow_mut();
 
-        {
-            let mut branch = self.conditional.branch.borrow_mut();
-
-            (**branch)(selected, &mut setup)
-        }
+        (**branch)(selected, &mut setup)
     }
 }
 
@@ -793,7 +863,7 @@ where
         // rake-lint: allow(gpui-render-new) Deferred materialization: per-slot entity created exactly once, cached in DirectNodes, reused on every later render.
         let entity = cx.new(|_cx| ConditionalNode {
             ncx: self.ncx,
-            conditional: Rc::clone(&self.conditional),
+            conditional: Rc::downgrade(&self.conditional),
         });
 
         *self.conditional.entity.borrow_mut() = Some(entity.clone());
@@ -836,7 +906,10 @@ where
             bump(|stats| stats.conditional_disposed += 1);
 
             owner.dispose(&branch_cx);
-            purge_owner(&conditional.ambient, owner.id());
+
+            if let Some(ambient) = conditional.ambient.upgrade() {
+                purge_owner(&ambient, owner.id());
+            }
         }
 
         let next_cx = ncx.child();
@@ -853,12 +926,16 @@ fn register_conditional_effect<K>(conditional: &Rc<ConditionalShared<K>>, ncx: &
 where
     K: PartialEq + Clone + 'static,
 {
-    let conditional = Rc::clone(conditional);
+    let conditional = Rc::downgrade(conditional);
     let mut effect_cx = ncx.clone();
 
     let mut first_run = true;
 
     effect_cx.effect(move |ncx| {
+        let Some(conditional) = conditional.upgrade() else {
+            return;
+        };
+
         let changed = conditional_evaluate(&conditional, ncx);
 
         // As for bound text, the first run only subscribes unless the branch
@@ -867,8 +944,10 @@ where
             return;
         }
 
-        if let Some(entity) = conditional.entity.borrow().clone() {
-            schedule_notify(&conditional.ambient, entity);
+        if let Some(entity) = conditional.entity.borrow().clone()
+            && let Some(ambient) = conditional.ambient.upgrade()
+        {
+            schedule_notify(&ambient, entity);
         }
     });
 }
@@ -1177,7 +1256,7 @@ impl Backend for GpuiDirectBackend {
             key: Rc::new(RefCell::new(key)),
             row: Rc::new(RefCell::new(row)),
             state: RefCell::new(keyed_state()),
-            ambient: ambient.clone(),
+            ambient: ambient.downgrade(),
         });
 
         ambient
@@ -1223,7 +1302,7 @@ impl Backend for GpuiDirectBackend {
             branch: Rc::new(RefCell::new(branch)),
             current: RefCell::new(None),
             evaluated: Cell::new(false),
-            ambient: ambient.clone(),
+            ambient: ambient.downgrade(),
         });
 
         ambient
@@ -1264,8 +1343,9 @@ impl RenderOnce for LazyDirectRoot {
         }
 
         let build = Rc::clone(&self.slot.build);
+        let ambient = RootAmbient::Retained(self.ambient.downgrade());
         // rake-lint: allow(gpui-render-new) Deferred materialization: Backend::root has no &mut App, so the DirectRoot entity is created once here when the element materializes.
-        let entity = cx.new(|_cx| DirectRoot::shared(self.ncx, self.ambient, build));
+        let entity = cx.new(|_cx| DirectRoot::shared(self.ncx, ambient, build));
 
         *self.slot.entity.borrow_mut() = Some(entity.clone());
 
@@ -1282,23 +1362,46 @@ impl RenderOnce for LazyDirectRoot {
 /// occurrence counters reset through the owner's construction serial.
 pub struct DirectRoot {
     ncx: Cx,
-    ambient: GpuiAmbient,
+    ambient: RootAmbient,
     build: DirectBuild,
     #[cfg(test)]
     render_count: usize,
 }
 
+/// How a [`DirectRoot`] holds its tree's services.
+enum RootAmbient {
+    /// Created by the host, which this root is.
+    Owned(GpuiAmbient),
+    /// Created by [`Backend::root`] and stored in the registry it draws from.
+    Retained(WeakAmbient),
+}
+
+impl RootAmbient {
+    fn upgrade(&self) -> Option<GpuiAmbient> {
+        match self {
+            Self::Owned(ambient) => Some(ambient.clone()),
+            Self::Retained(ambient) => ambient.upgrade(),
+        }
+    }
+}
+
 impl DirectRoot {
     /// Creates a root that rebuilds `build` on each draw.
+    ///
+    /// The root keeps `ncx`'s runtime and `ambient` alive until it is released.
     pub fn new(
         ncx: Cx,
         ambient: GpuiAmbient,
         build: impl FnMut(&mut Setup<GpuiDirectBackend>) -> AnyElement + 'static,
     ) -> Self {
-        Self::shared(ncx, ambient, Rc::new(RefCell::new(Box::new(build))))
+        Self::shared(
+            ncx,
+            RootAmbient::Owned(ambient),
+            Rc::new(RefCell::new(Box::new(build))),
+        )
     }
 
-    fn shared(ncx: Cx, ambient: GpuiAmbient, build: DirectBuild) -> Self {
+    fn shared(ncx: Cx, ambient: RootAmbient, build: DirectBuild) -> Self {
         Self {
             ncx,
             ambient,
@@ -1319,12 +1422,19 @@ impl Drop for DirectRoot {
         // Nested roots share the ambient registry; releasing one must not wipe
         // siblings' state. The runtime root owner still clears everything.
         let root = self.ncx.runtime().root_owner();
+        let owned = matches!(self.ambient, RootAmbient::Owned(_));
 
-        let Ok(mut nodes) = self.ambient.nodes.try_borrow_mut() else {
+        let Some(ambient) = self.ambient.upgrade() else {
             return;
         };
 
-        let purged = if self.ncx.owner() == root {
+        let Ok(mut nodes) = ambient.nodes.try_borrow_mut() else {
+            return;
+        };
+
+        // A retained root is released from within the registry, which must not
+        // be wiped for it.
+        let purged = if owned && self.ncx.owner() == root {
             nodes.clear()
         } else {
             // A root released because its owner was disposed has usually been
@@ -1352,11 +1462,19 @@ impl Render for DirectRoot {
             self.render_count += 1;
         }
 
-        let purged = self.ambient.nodes.borrow_mut().sweep(&self.ncx);
+        let Some(ambient) = self.ambient.upgrade() else {
+            warn_unsupported(
+                GpuiDirectBackend::NAME,
+                "root drawn after its ambient was dropped",
+                &SourceLocation::default(),
+            );
 
-        drop(purged);
+            return gpui::Empty.into_any_element();
+        };
 
-        let mut setup = Setup::<GpuiDirectBackend>::new(self.ncx.clone(), self.ambient.clone());
+        ambient.sweep(&self.ncx);
+
+        let mut setup = Setup::<GpuiDirectBackend>::new(self.ncx.clone(), ambient);
 
         let mut build = self.build.borrow_mut();
 

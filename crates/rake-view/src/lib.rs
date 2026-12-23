@@ -1760,6 +1760,10 @@ pub mod portable {
     ///
     /// Construction routes through [`Backend::root`], so backends that retain
     /// reactive nodes receive a root view that re-runs `build` per draw.
+    ///
+    /// A runtime's hooks do not keep it alive; see the backend for what does.
+    /// The zgx view holds its runtime until its root node is removed. A GPUI
+    /// caller must keep `ambient` for as long as the view is drawn.
     pub fn mount<B: Backend>(
         runtime: &Runtime,
         ambient: B::Ambient,

@@ -15,7 +15,9 @@ use std::collections::HashMap;
 use std::hash::Hash;
 use std::rc::Rc;
 
-use rake_reactive::{BackendHooks, Cx, LocalBoxFuture, Owner, Runtime, TaskCancellation};
+use rake_reactive::{
+    BackendHooks, Cx, LocalBoxFuture, Owner, Runtime, TaskCancellation, WeakRuntime,
+};
 use rake_view_core::portable::{
     Align, Backend, ButtonSpec, Capabilities, ClickEvent, ContainerSpec, Cursor, Direction,
     Display, ElementKind, EventHandlers, FlexWrap, Justify, Key, KeyEvent, KeyEventKind, Length,
@@ -80,7 +82,8 @@ impl TaskCancellation for HeadlessToken {}
 
 /// zgx task-runner scheduling for the neutral runtime.
 pub struct ZgxHooks {
-    runtime: Rc<OnceCell<Runtime>>,
+    /// Weak, because the runtime owns these hooks.
+    runtime: Rc<OnceCell<WeakRuntime>>,
     scheduled: Rc<Cell<bool>>,
     spawner: Rc<dyn ZgxSpawn>,
 }
@@ -110,10 +113,14 @@ impl ZgxHooks {
     }
 
     /// Creates the neutral runtime driven by these hooks.
+    ///
+    /// The hooks do not keep it alive. A view returned by [`mount`] does, from
+    /// construction until zgx removes its root node; hold the handle for
+    /// anything that must outlive that.
     pub fn runtime(self) -> Runtime {
         let slot = self.runtime.clone();
         let runtime = Runtime::with_hooks(self);
-        let _ = slot.set(runtime.clone());
+        let _ = slot.set(runtime.downgrade());
 
         runtime
     }
@@ -157,7 +164,7 @@ impl BackendHooks for ZgxHooks {
         self.spawner.spawn(Box::pin(async move {
             scheduled.set(false);
 
-            if let Some(runtime) = runtime.get() {
+            if let Some(runtime) = runtime.get().and_then(WeakRuntime::upgrade) {
                 runtime.flush();
             }
         }));
@@ -935,7 +942,9 @@ impl Backend for ZgxBackend {
         let writer_values = values.clone();
         let writer_keys = keys_signal.clone();
         let key = Rc::new(key);
-        let owners: Rc<RefCell<HashMap<K, (Owner, Cx)>>> = Rc::new(RefCell::new(HashMap::new()));
+        // Owners only: the effect below is stored in the runtime, so a context
+        // held here would keep the runtime alive.
+        let owners: Rc<RefCell<HashMap<K, Owner>>> = Rc::new(RefCell::new(HashMap::new()));
         let writer_owners = owners.clone();
 
         {
@@ -957,8 +966,8 @@ impl Backend for ZgxBackend {
                     .collect::<Vec<_>>();
 
                 for owner_key in removed {
-                    if let Some((owner, owner_cx)) = writer_owners.borrow_mut().remove(&owner_key) {
-                        owner.dispose(&owner_cx);
+                    if let Some(owner) = writer_owners.borrow_mut().remove(&owner_key) {
+                        owner.dispose(cx);
                     }
                 }
 
@@ -984,25 +993,25 @@ impl Backend for ZgxBackend {
                         // A retained guard disposes the owner when zgx removes
                         // the row's node; the map entry can outlive it, so a
                         // dead owner is replaced rather than reused.
-                        let alive = row_owners
+                        let existing = row_owners
                             .borrow()
                             .get(&keyed)
-                            .is_some_and(|(owner, _)| owner.is_alive(&row_cx));
+                            .copied()
+                            .filter(|owner| owner.is_alive(&row_cx));
 
-                        if !alive {
-                            let child_cx = row_cx.child();
-                            let owner = child_cx.owner();
+                        let child_cx = match existing {
+                            Some(owner) => Cx::new(row_cx.runtime(), owner),
+                            None => {
+                                let child_cx = row_cx.child();
 
-                            row_owners
-                                .borrow_mut()
-                                .insert(keyed.clone(), (owner, child_cx));
-                        }
+                                row_owners
+                                    .borrow_mut()
+                                    .insert(keyed.clone(), child_cx.owner());
 
-                        let (owner, child_cx) = row_owners
-                            .borrow()
-                            .get(&keyed)
-                            .map(|(owner, child_cx)| (*owner, child_cx.clone()))
-                            .expect("inserted keyed row owner");
+                                child_cx
+                            }
+                        };
+                        let owner = child_cx.owner();
 
                         zgx_cx.retain(OwnerGuard {
                             owner,
@@ -1098,7 +1107,7 @@ pub mod theme {
     use std::cell::Cell;
     use std::rc::Rc;
 
-    use rake_reactive::{Cx, Signal};
+    use rake_reactive::{Cx, Signal, WeakRuntime};
     use zgx::reactive::Runtime as ZgxRuntime;
     use zgx::theme::{Appearance, DARK, LIGHT, Themes};
 
@@ -1165,7 +1174,7 @@ pub mod theme {
             preference: selection.preference.clone(),
             themes: selection.themes.clone(),
             signal: selection.signal,
-            cx: selection.cx.clone(),
+            runtime: cx.runtime().downgrade(),
         });
 
         // The effect must outlive this call: dropping a zgx `Effect` handle
@@ -1190,15 +1199,21 @@ pub mod theme {
         preference: Rc<Cell<ModePreference>>,
         themes: Rc<Themes>,
         signal: Signal<Theme>,
-        cx: Cx,
+        /// Weak: the zgx runtime holds this for as long as the window exists,
+        /// which can be longer than any root of the neutral runtime.
+        runtime: WeakRuntime,
     }
 
     impl Bridge {
         fn resolve(&self) {
+            let Some(runtime) = self.runtime.upgrade() else {
+                return;
+            };
+
             let dark = matches!(self.themes.system_appearance(), Appearance::Dark);
             let theme = Theme::for_preference(self.preference.get(), dark);
 
-            self.signal.set_if_changed(&self.cx, theme);
+            self.signal.set_if_changed(&runtime.root_cx(), theme);
         }
     }
 }

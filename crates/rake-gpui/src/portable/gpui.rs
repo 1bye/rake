@@ -236,10 +236,15 @@ impl Drop for HostSetup {
         self.ambient.sweep(&self.cx);
 
         if let Some(tracking) = self.tracking.take() {
-            let ambient = self.ambient.clone();
+            // The runtime stores the callback, so it must not own the tree.
+            let ambient = self.ambient.downgrade();
             let entity = self.entity;
 
-            *self.changes.borrow_mut() = tracking.subscribe(move || ambient.notify(entity));
+            *self.changes.borrow_mut() = tracking.subscribe(move || {
+                if let Some(ambient) = ambient.upgrade() {
+                    ambient.notify(entity);
+                }
+            });
         }
     }
 }
@@ -365,6 +370,80 @@ pub fn expect_observed(cx: &mut Setup<GpuiDirectBackend>, file: &'static str, li
             GpuiDirectBackend::NAME,
             "view!(gpui) outside rake::portable::gpui::setup does not observe signal reads",
             &SourceLocation::new(file, line, 1),
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use portable_counter::{Counter, CounterProps};
+
+    use super::*;
+    use crate::portable::theme;
+    // The parent module would otherwise shadow the crate.
+    use ::gpui;
+
+    struct Hosted {
+        /// Captured by every row, so it counts the lists still retained.
+        probe: Rc<()>,
+    }
+
+    impl gpui::Render for Hosted {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let mut host = setup(window, cx);
+            let probe = self.probe.clone();
+
+            let rows = GpuiDirectBackend::keyed(
+                &mut host,
+                SourceLocation::new("test", 0, 0),
+                |_| vec![1_u32, 2],
+                |row| *row,
+                move |_, setup| {
+                    let _ = &probe;
+
+                    GpuiDirectBackend::text(setup, "row")
+                },
+            );
+
+            let counter = Counter::<GpuiDirectBackend>::new(CounterProps {}).instantiate(&mut host);
+
+            div().child(rows).child(counter)
+        }
+    }
+
+    #[gpui::test]
+    fn releasing_hosted_views_frees_their_nodes_and_runtime(cx: &mut gpui::TestAppContext) {
+        let probe = Rc::new(());
+        let row_probe = probe.clone();
+        let window = cx.add_window(move |_, _| Hosted { probe: row_probe });
+
+        cx.run_until_parked();
+
+        assert!(Rc::strong_count(&probe) > 2, "the keyed rows were built");
+
+        window
+            .update(cx, |_, window, _| window.remove_window())
+            .expect("the window is open");
+        cx.run_until_parked();
+
+        assert_eq!(
+            Rc::strong_count(&probe),
+            1,
+            "a released view kept its retained nodes"
+        );
+
+        let weak = cx.update(|app| runtime(app).downgrade());
+
+        // The application's own holders of the shared runtime.
+        cx.update(|app| {
+            app.remove_global::<Hosts>();
+            theme::forget(app);
+        });
+        cx.run_until_parked();
+
+        assert!(
+            weak.upgrade().is_none(),
+            "the hosted runtime outlived its holders"
         );
     }
 }
