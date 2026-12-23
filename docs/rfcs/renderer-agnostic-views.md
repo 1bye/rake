@@ -1032,7 +1032,7 @@ Implemented:
 | 4. Keyed | order, state, disposal, per-row events, item data, layout, duplicate keys | layout | layout, item data |
 | 5. Conditional/match | ownership, state, guards, layout participation | none | none |
 | 6. Style/layout | spacing, sizing, flex, color, border, radius, theme replacement | none | none |
-| 7. Events | click data, secondary click, key bubbling, keyboard activation | secondary click | secondary click |
+| 7. Events | click data, first click after mount, secondary click, key bubbling, keyboard activation | secondary click | secondary click |
 | 8. Context | components, keyed rows, branches, markup children | markup children | markup children |
 | 9. `RouteMount`/`WindowHost` | not covered: portable views have no route or window contract yet | | |
 | 10. Checkpoint/reload | not covered: no backend claims it for portable views | | |
@@ -1052,6 +1052,8 @@ Fixed while adding the suite:
   activate them and key handlers around them never ran.
 - GPUI: `theme::set_mode` and theme signal writes did not repaint direct
   roots.
+- GPUI: element ids changed after a node's first draw, so the first click on a
+  button in a freshly built component or branch could be dropped.
 - `view!`: component tags and zero-argument handlers emitted unused-`cx`
   warnings.
 
@@ -1069,3 +1071,5 @@ Open gaps:
 - GPUI: dropping a `DirectRoot` does not dispose the owner it was given; its
   effects and tasks live until the caller disposes it.
 - zgx: a retained keyed row keeps the item value it was first built from.
+- GPUI: a focused portable button draws no focus ring, and GPUI does not move
+  focus on Tab by itself; the app has to bind it.
