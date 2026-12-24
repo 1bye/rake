@@ -632,9 +632,9 @@ fn reject_gpui_signature(function: &ItemFn) -> syn::Result<()> {
     let constrained_view = function.sig.generics.type_params().any(|param| {
         param.bounds.iter().any(|bound| {
             matches!(bound, syn::TypeParamBound::Trait(bound)
-                if bound.path.segments.last().is_some_and(|segment| {
-                    matches!(&segment.arguments, syn::PathArguments::AngleBracketed(_))
-                }))
+            if bound.path.segments.last().is_some_and(|segment| {
+                matches!(&segment.arguments, syn::PathArguments::AngleBracketed(_))
+            }))
         })
     });
 
@@ -690,9 +690,9 @@ fn holds_any_element(ty: &Type) -> bool {
 
     (segment.ident == "Vec" || segment.ident == "Option")
         && matches!(&segment.arguments, syn::PathArguments::AngleBracketed(arguments)
-            if arguments.args.iter().any(|argument| {
-                matches!(argument, syn::GenericArgument::Type(inner) if holds_any_element(inner))
-            }))
+        if arguments.args.iter().any(|argument| {
+            matches!(argument, syn::GenericArgument::Type(inner) if holds_any_element(inner))
+        }))
 }
 
 fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<TokenStream> {

@@ -1,0 +1,21 @@
+//! What is left to rewrite once a component has its backend parameter.
+
+use rake::portable::{Backend, Children, Setup, Signal};
+
+#[rake::component]
+pub fn Card<B: Backend>(heading: String, children: Children<B>, cx: &mut Setup<B>) -> B::View {
+    view! {
+        cx =>
+        <div class="flex flex-col gap-2">
+            <h2>{heading}</h2>
+            <div>{children}</div>
+        </div>
+    }
+}
+
+#[rake::component]
+pub fn Toggle<B: Backend>(open: Signal<bool>, cx: &mut Setup<B>) -> B::View {
+    rake::view! {
+        <button on:click={move |cx| open.update(cx, |open| *open = !*open)}>"Toggle"</button>
+    }
+}

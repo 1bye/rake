@@ -19,6 +19,7 @@ doc = false
 [dependencies]
 rake-view-syntax = { version = "=0.1.0-alpha.7", path = "../rake-view-syntax" }
 proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
 syn = { version = "2", features = ["full", "visit"] }
 toml = "0.9"
 tempfile = "3"

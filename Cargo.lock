@@ -7421,6 +7421,7 @@ dependencies = [
  "mime_guess",
  "percent-encoding",
  "proc-macro2",
+ "quote",
  "rake-app",
  "rake-client",
  "rake-diagnostics",
