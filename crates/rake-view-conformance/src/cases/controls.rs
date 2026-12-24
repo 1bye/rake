@@ -230,6 +230,74 @@ pub fn disabled_controls_refuse_activation<H: Harness>(harness: &mut H) -> Outco
     Ok(())
 }
 
+/// A control that listens for every way of pressing it.
+fn pressable<B: Backend>(cx: &mut Setup<B>, hits: Signal<Vec<u32>>, off: Signal<bool>) -> B::View {
+    rake::view! { portable cx =>
+        <div class="flex flex-col">
+            <div
+                role="checkbox"
+                aria-label="Pressed"
+                class="bg-surface-raised w-40 h-6"
+                disabled={off.get(cx)}
+                on:click={
+                    move |_, cx| {
+                        hits.update(cx, |hits| hits.push(1));
+                    }
+                }
+                on:pointer-down={
+                    move |_, cx| {
+                        hits.update(cx, |hits| hits.push(2));
+                    }
+                }
+                on:pointer-up={
+                    move |_, cx| {
+                        hits.update(cx, |hits| hits.push(3));
+                    }
+                }
+                on:secondary-click={
+                    move |_, cx| {
+                        hits.update(cx, |hits| hits.push(4));
+                    }
+                }
+            >
+                "pressable"
+            </div>
+        </div>
+    }
+}
+
+pub fn disabled_controls_refuse_presses<H: Harness>(harness: &mut H) -> Outcome {
+    let hits = harness.cx().signal(Vec::new());
+    let off = harness.cx().signal(true);
+
+    harness.mount(move |cx| pressable(cx, hits, off));
+
+    let boxes = harness.marked(ThemeColor::SurfaceRaised);
+
+    let [painted] = boxes[..] else {
+        return Err(format!("expected the control: {boxes:?}"));
+    };
+
+    let (x, y) = painted.center();
+
+    harness.click_at(x, y, Modifiers::default());
+    harness.secondary_click_at(x, y);
+    ensure_eq!(hits.get(&harness.cx()), Vec::<u32>::new(), "while disabled");
+
+    off.set(&harness.cx(), false);
+    harness.settle();
+    harness.rest_pointer();
+    harness.click_at(x, y, Modifiers::default());
+
+    // GPUI reports the click before the release, the others after it.
+    let mut taken = hits.get(&harness.cx());
+
+    taken.sort_unstable();
+    ensure_eq!(taken, [1, 2, 3], "once enabled");
+
+    Ok(())
+}
+
 /// Which of the three controls wears the focus-visible colour.
 fn focused<H: Harness>(harness: &mut H) -> Option<usize> {
     let ring = harness.marked(ThemeColor::Danger);

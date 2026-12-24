@@ -337,6 +337,7 @@ macro_rules! conformance_suite {
             controls::roles_names_and_states_are_reported
             controls::states_and_computed_names_follow_signals
             controls::disabled_controls_refuse_activation
+            controls::disabled_controls_refuse_presses
             controls::tab_and_shift_tab_move_focus
             controls::tab_moves_through_a_text_field
             controls::focus_visible_style_follows_the_keyboard

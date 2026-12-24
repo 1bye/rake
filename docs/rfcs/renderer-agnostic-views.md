@@ -1247,7 +1247,7 @@ executor. CI runs it in the `portable` job.
 
 Results:
 
-- Conformance suite: 78 cases, 77 pass. One known gap,
+- Conformance suite: 79 cases, 78 pass. One known gap,
   `context_reaches_children_passed_as_markup`, which every backend has.
 - `examples/portable-counter` (the component, the leaf component and the view
   helper) mounts and responds unchanged. Its only skipped utility is
@@ -1391,6 +1391,8 @@ Known gaps:
   reported.
 - No selection or caret API, no multiline, no password or other input types.
   Line breaks in a written value are not shown.
+- GPUI runs `on:click` before `on:pointer-up`; zgx and the record backend run
+  it after.
 - zgx enter and leave events carry no position of their own: they report the
   last position the element saw, which is the origin before it saw any.
 - GPUI: keys that the field binds, such as Backspace and the arrows, do not
