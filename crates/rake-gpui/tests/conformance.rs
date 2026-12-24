@@ -536,3 +536,37 @@ conformance_suite!(Gpui, GAPS);
 widget_suite!(Gpui, &[]);
 
 portable_matrix::matrix_suite!(Gpui);
+
+#[test]
+fn a_custom_palette_follows_the_mode() {
+    let mut harness = Gpui::new();
+
+    harness.install_theme(false);
+
+    let mut dark = theme::Theme::dark();
+
+    dark.colors.accent = Color::rgb(1, 2, 3);
+
+    let palette = theme::Palette {
+        dark,
+        ..theme::Palette::default()
+    };
+    let cx = harness.cx();
+    let accent = |harness: &mut Gpui| {
+        harness.settle();
+        rake_theme::resolve(&cx).colors.accent
+    };
+
+    assert!(
+        harness
+            .app
+            .update(|app| theme::set_palette(app, palette.clone()))
+    );
+    assert_eq!(accent(&mut harness), theme::Theme::light().colors.accent);
+
+    harness.set_theme(true);
+    assert_eq!(accent(&mut harness), Color::rgb(1, 2, 3));
+
+    harness.set_theme(false);
+    assert_eq!(accent(&mut harness), theme::Theme::light().colors.accent);
+}

@@ -6,7 +6,7 @@
 use rake::gpui::prelude::*;
 use rake::gpui::{self, App, Context, IntoElement, Render, Window, WindowOptions};
 use rake::portable::Color;
-use rake::portable::theme::{self, ModePreference, Theme};
+use rake::portable::theme::{self, ModePreference, Palette, Theme};
 
 mod view;
 
@@ -28,17 +28,21 @@ impl Render for Cover {
 /// window backdrop shows through them.
 fn install_palette(window: &mut Window, cx: &mut App) {
     let runtime = rake::portable::gpui::runtime(cx);
-    let mut palette = Theme::dark();
+    let mut dark = Theme::dark();
 
-    palette.colors.surface = Color::rgba(0x15, 0x23, 0x32, 0x66);
-    palette.colors.surface_raised = Color::rgba(0x30, 0x47, 0x66, 0x88);
-    palette.colors.ink = Color::rgb(0xff, 0xff, 0xff);
-    palette.colors.accent = Color::rgb(0x28, 0x57, 0xa4);
+    dark.colors.surface = Color::rgba(0x15, 0x23, 0x32, 0x66);
+    dark.colors.surface_raised = Color::rgba(0x30, 0x47, 0x66, 0x88);
+    dark.colors.ink = Color::rgb(0xff, 0xff, 0xff);
+    dark.colors.accent = Color::rgb(0x28, 0x57, 0xa4);
 
-    // A fixed mode: under `System`, the next appearance change would put the
-    // built-in palette back.
-    theme::install(cx, window, runtime.clone(), ModePreference::Dark)
-        .set_if_changed(&runtime.root_cx(), palette);
+    // The fixture is always dark. Under `ModePreference::System` it would take
+    // the light theme of the palette in a light appearance.
+    let palette = Palette {
+        dark,
+        ..Palette::default()
+    };
+
+    theme::install_palette(cx, window, runtime, ModePreference::Dark, palette);
 }
 // end snippet
 
