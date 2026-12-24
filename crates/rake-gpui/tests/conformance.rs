@@ -158,6 +158,7 @@ fn keystroke(key: &Key, modifiers: Modifiers) -> Keystroke {
         Key::Escape => ("escape".to_owned(), None),
         Key::ArrowLeft => ("left".to_owned(), None),
         Key::PageDown => ("pagedown".to_owned(), None),
+        Key::Backspace => ("backspace".to_owned(), None),
         Key::Character(value) => (value.clone(), plain.then(|| value.clone())),
         other => unimplemented!("no case sends {other:?}"),
     };
@@ -231,7 +232,11 @@ impl Harness for Gpui {
 
         let handle = app.open_window(window_size(), |_, _| Host { root: None });
         let host = handle.root(&mut app).expect("window has a root");
-        let window = VisualTestContext::from_window(handle.into(), &app);
+        let mut window = VisualTestContext::from_window(handle.into(), &app);
+
+        // GPUI reports focus changes only in the active window.
+        window.update(|window, _| window.activate_window());
+        app.run_until_parked();
 
         Self {
             app,
@@ -392,6 +397,20 @@ impl Harness for Gpui {
         self.settle();
     }
 
+    fn move_pointer(&mut self, x: f32, y: f32) {
+        self.window.simulate_mouse_move(
+            point(px(x), px(y)),
+            None::<MouseButton>,
+            gpui::Modifiers::default(),
+        );
+        self.settle();
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.window.simulate_input(text);
+        self.settle();
+    }
+
     // GPUI's test platform never activates accessibility, so no tree is built.
     fn accessibility(&mut self) -> Option<Vec<Accessible>> {
         None
@@ -453,9 +472,9 @@ const GAPS: &[KnownGap] = &[
         reason: "KeyedRowsNode wraps the rows in its own flex column",
     },
     KnownGap {
-        case: "secondary_click_reports_secondary_button",
-        symptom: "secondary activation is not delivered",
-        reason: "GPUI on_click reports the primary button and keyboard only",
+        case: "input_is_exposed_to_accessibility",
+        symptom: "no accessibility tree is exposed headlessly",
+        reason: "the test platform builds no accessibility tree",
     },
     KnownGap {
         case: "skipped_items_are_recorded_for_inspection",

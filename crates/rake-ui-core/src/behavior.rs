@@ -43,6 +43,11 @@ impl<T> Change<T> {
     pub fn new(handler: impl FnMut(T, &mut Cx) + 'static) -> Self {
         Self(Rc::new(RefCell::new(handler)))
     }
+
+    /// Reports `value` to the handler.
+    pub(crate) fn report(&self, value: T, cx: &mut Cx) {
+        (self.0.borrow_mut())(value, cx);
+    }
 }
 
 impl<T> fmt::Debug for Change<T> {

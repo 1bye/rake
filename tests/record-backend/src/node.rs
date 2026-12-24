@@ -1,10 +1,11 @@
 //! The retained tree: what [`crate::RecordBackend`] records.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rake_view_core::portable::{
-    Cx, ElementKind, EventHandlers, SourceLocation, Style, ThemeColor, ThemeRadius,
+    Cx, ElementKind, EventHandlers, Signal, SourceLocation, Style, TextState, ThemeColor,
+    ThemeRadius,
 };
 
 use crate::style::Resolved;
@@ -34,6 +35,13 @@ impl Drop for OwnerGuard {
     }
 }
 
+/// What a text field node adds to its element.
+pub(crate) struct Field {
+    pub(crate) state: RefCell<TextState>,
+    pub(crate) value: Signal<String>,
+    pub(crate) disabled: Cell<bool>,
+}
+
 /// One node of the recorded tree.
 pub struct Node {
     /// What the node stands for.
@@ -41,6 +49,8 @@ pub struct Node {
     /// The authored identifier.
     pub id: Option<String>,
     /// The accessible name: the `aria-label`, else a button's visible label.
+    /// A text field's child is its visible text: the value, or the placeholder
+    /// while the value is empty.
     pub aria_label: Option<String>,
     /// The authored element location.
     pub location: SourceLocation,
@@ -53,6 +63,7 @@ pub struct Node {
     pub(crate) events: RefCell<EventHandlers>,
     /// The reactive context event handlers run in.
     pub(crate) handler_cx: Option<Cx>,
+    pub(crate) field: Option<Field>,
     pub(crate) _guard: Option<OwnerGuard>,
 }
 
@@ -69,6 +80,7 @@ impl Node {
             children: RefCell::default(),
             events: RefCell::default(),
             handler_cx: None,
+            field: None,
             _guard: None,
         }
     }

@@ -69,6 +69,7 @@ fn zgx_key(key: &Key) -> ZgxKey {
         Key::Enter => ZgxKey::Enter,
         Key::Space => ZgxKey::Space,
         Key::Escape => ZgxKey::Escape,
+        Key::Backspace => ZgxKey::Backspace,
         Key::ArrowLeft => ZgxKey::ArrowLeft,
         Key::PageDown => ZgxKey::PageDown,
         Key::Character(value) => ZgxKey::Character(value.clone()),
@@ -229,6 +230,31 @@ impl Harness for Zgx {
         );
     }
 
+    fn move_pointer(&mut self, x: f32, y: f32) {
+        self.dispatch(InputEvent::PointerMove { x, y }, Modifiers::default());
+    }
+
+    fn type_text(&mut self, text: &str) {
+        for character in text.chars() {
+            let key = ZgxKey::Character(character.to_string());
+            let modifiers = ZgxModifiers::default();
+
+            self.dispatch(
+                InputEvent::KeyDown {
+                    key: key.clone(),
+                    modifiers,
+                    repeat: false,
+                },
+                Modifiers::default(),
+            );
+            self.dispatch(
+                InputEvent::Text(character.to_string()),
+                Modifiers::default(),
+            );
+            self.dispatch(InputEvent::KeyUp { key, modifiers }, Modifiers::default());
+        }
+    }
+
     fn accessibility(&mut self) -> Option<Vec<Accessible>> {
         let semantics = self.ui.semantics.borrow();
 
@@ -242,6 +268,7 @@ impl Harness for Zgx {
                         Role::Article => "article".to_owned(),
                         Role::List => "list".to_owned(),
                         Role::ListItem => "list-item".to_owned(),
+                        Role::TextInput => "text-input".to_owned(),
                         other => format!("{other:?}"),
                     },
                     name: node.label.clone(),
@@ -287,11 +314,6 @@ const GAPS: &[KnownGap] = &[
         case: "keyed_rows_follow_the_parent_layout",
         symptom: "rows ignore the parent's row direction and gap",
         reason: "compose::keyed wraps the rows in its own column container",
-    },
-    KnownGap {
-        case: "secondary_click_reports_secondary_button",
-        symptom: "secondary activation is not delivered",
-        reason: "zgx activates a node on the primary button and keyboard only",
     },
     KnownGap {
         case: "skipped_items_are_recorded_for_inspection",

@@ -1,3 +1,3 @@
 fn main() {
-    let _ = rake::view! { <input/> };
+    let _ = rake::view! { <video/> };
 }

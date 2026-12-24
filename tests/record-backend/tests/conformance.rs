@@ -122,6 +122,14 @@ impl Harness for Record {
         self.key(KeyEventKind::Up, key, modifiers, false);
     }
 
+    fn move_pointer(&mut self, x: f32, y: f32) {
+        self.host.move_pointer(x, y);
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.host.type_text(text);
+    }
+
     fn accessibility(&mut self) -> Option<Vec<Accessible>> {
         Some(
             self.host
@@ -135,6 +143,7 @@ impl Harness for Record {
 
                     let role = match kind {
                         ElementKind::Button => "button",
+                        ElementKind::TextInput => "text-input",
                         ElementKind::Heading(_) => "heading",
                         ElementKind::Article => "article",
                         ElementKind::List => "list",

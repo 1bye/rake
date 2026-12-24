@@ -9,9 +9,10 @@ use futures::future::{AbortHandle, abortable};
 use futures::task::LocalSpawnExt;
 
 use rake_view_core::portable::{
-    BackendHooks, ClickEvent, Color, Cx, ElementKind, Key, KeyEvent, KeyEventKind, LocalBoxFuture,
-    Modifiers, Owner, Point, PointerButton, Runtime, Setup, StyleItem, TaskCancellation,
-    UnsupportedOperation, WeakRuntime, mount_owned, warn_unsupported,
+    BackendHooks, ClickEvent, Color, Cx, ElementKind, EventHandlers, FocusEvent, InputEvent, Key,
+    KeyEvent, KeyEventKind, LocalBoxFuture, Modifiers, Owner, Point, PointerButton, PointerEvent,
+    Runtime, Setup, StyleItem, TaskCancellation, UnsupportedOperation, WeakRuntime, mount_owned,
+    warn_unsupported,
 };
 
 use taffy::prelude::{AvailableSpace, Dimension, LengthPercentageAuto};
@@ -189,6 +190,10 @@ pub struct Host {
     size: (f32, f32),
     root: Option<(View, Owner)>,
     focus: Weak<Node>,
+    /// The elements under the pointer, inner first.
+    hovered: Vec<Weak<Node>>,
+    /// The elements each held button was pressed on.
+    pressed: Vec<(PointerButton, Vec<Weak<Node>>)>,
     frame: Vec<Painted>,
     /// Text painted since the last [`Host::mark`].
     presented: Vec<String>,
@@ -215,6 +220,8 @@ impl Host {
             size: (width, height),
             root: None,
             focus: Weak::new(),
+            hovered: Vec::new(),
+            pressed: Vec::new(),
             frame: Vec::new(),
             presented: Vec::new(),
         }
@@ -389,39 +396,142 @@ impl Host {
         path
     }
 
-    /// Presses and releases `button` at a position, then settles.
-    pub fn pointer(&mut self, x: f32, y: f32, button: PointerButton, modifiers: Modifiers) {
+    /// The elements under a position, inner first.
+    fn hit(&self, x: f32, y: f32) -> Vec<View> {
         let hit = self
             .frame
             .iter()
             .rposition(|painted| painted.contains(x, y));
 
-        let path = self.path(hit);
+        self.path(hit).into_iter().map(|(_, node)| node).collect()
+    }
 
-        self.focus = path
-            .iter()
-            .find(|(_, node)| node.kind == NodeKind::Element(ElementKind::Button))
-            .map_or_else(Weak::new, |(_, node)| Rc::downgrade(node));
+    /// Moves the pointer to a position, reporting the elements it enters and
+    /// leaves, then settles.
+    pub fn move_pointer(&mut self, x: f32, y: f32) {
+        let path = self.hit(x, y);
+        let event = pointer_event(x, y, None, Modifiers::default());
 
-        if let Some((_, node)) = path
+        let previous = std::mem::take(&mut self.hovered);
+
+        for left in previous
             .iter()
-            .find(|(_, node)| node.events.borrow().on_click.is_some())
+            .filter_map(Weak::upgrade)
+            .filter(|left| !path.iter().any(|node| Rc::ptr_eq(node, left)))
         {
-            activate(
-                node,
-                ClickEvent {
-                    modifiers,
-                    position: Point { x, y },
-                    button,
-                },
-            );
+            report(&left, event, |events| events.on_pointer_leave.as_mut());
+        }
+
+        // Entered outer first, as the pointer crosses the boxes.
+        for entered in path.iter().rev() {
+            let entered_now = !previous
+                .iter()
+                .any(|hovered| hovered.ptr_eq(&Rc::downgrade(entered)));
+
+            if entered_now {
+                report(entered, event, |events| events.on_pointer_enter.as_mut());
+            }
+        }
+
+        self.hovered = path.iter().map(Rc::downgrade).collect();
+        self.settle();
+    }
+
+    /// Presses a button at a position, moving focus, then settles.
+    pub fn pointer_down(&mut self, x: f32, y: f32, button: PointerButton, modifiers: Modifiers) {
+        self.move_pointer(x, y);
+
+        let path = self.hit(x, y);
+        let event = pointer_event(x, y, Some(button), modifiers);
+
+        for node in &path {
+            report(node, event, |events| events.on_pointer_down.as_mut());
+        }
+
+        let focused = path.iter().find(|node| focusable(node));
+
+        self.focus_node(focused);
+        self.pressed.retain(|(held, _)| *held != button);
+        self.pressed
+            .push((button, path.iter().map(Rc::downgrade).collect()));
+        self.settle();
+    }
+
+    /// Releases a button at a position, completing a click on the elements it
+    /// was also pressed on, then settles.
+    pub fn pointer_up(&mut self, x: f32, y: f32, button: PointerButton, modifiers: Modifiers) {
+        let path = self.hit(x, y);
+        let event = pointer_event(x, y, Some(button), modifiers);
+
+        for node in &path {
+            report(node, event, |events| events.on_pointer_up.as_mut());
+        }
+
+        let pressed = self
+            .pressed
+            .iter()
+            .position(|(held, _)| *held == button)
+            .map(|index| self.pressed.remove(index).1)
+            .unwrap_or_default();
+
+        let clicked = |node: &&View| pressed.iter().any(|down| down.ptr_eq(&Rc::downgrade(node)));
+
+        if button == PointerButton::Primary {
+            if let Some(node) = path
+                .iter()
+                .filter(clicked)
+                .find(|node| node.events.borrow().on_click.is_some())
+            {
+                activate(
+                    node,
+                    ClickEvent {
+                        modifiers,
+                        position: Point { x, y },
+                        button,
+                    },
+                );
+            }
+        } else if button == PointerButton::Secondary
+            && let Some(node) = path
+                .iter()
+                .filter(clicked)
+                .find(|node| node.events.borrow().on_secondary_click.is_some())
+        {
+            report(node, event, |events| events.on_secondary_click.as_mut());
         }
 
         self.settle();
     }
 
-    /// Delivers a key to the focused button and its ancestors, then settles.
-    /// Enter and Space also activate the button.
+    /// Presses and releases `button` at a position, then settles.
+    pub fn pointer(&mut self, x: f32, y: f32, button: PointerButton, modifiers: Modifiers) {
+        self.pointer_down(x, y, button, modifiers);
+        self.pointer_up(x, y, button, modifiers);
+    }
+
+    /// Moves focus, reporting the blur and then the focus.
+    fn focus_node(&mut self, next: Option<&View>) {
+        let next = next.map_or_else(Weak::new, Rc::downgrade);
+
+        if self.focus.ptr_eq(&next) {
+            return;
+        }
+
+        if let Some(previous) = self.focus.upgrade() {
+            commit(&previous);
+            focus_change(&previous, |events| events.on_blur.as_mut());
+        }
+
+        self.focus = next;
+
+        if let Some(node) = self.focus.upgrade() {
+            focus_change(&node, |events| events.on_focus.as_mut());
+        }
+    }
+
+    /// Delivers a key to the focused element and its ancestors, then settles.
+    /// Enter and Space also activate a focused button; a focused text field is
+    /// edited by characters and Backspace, and committed by Enter.
     pub fn key(&mut self, event: KeyEvent) {
         let focused = self
             .frame
@@ -444,26 +554,148 @@ impl Host {
         }
 
         if event.kind == KeyEventKind::Down
-            && !event.repeat
-            && matches!(event.key, Key::Enter | Key::Space)
             && let Some((index, node)) = path.first()
         {
-            let painted = &self.frame[*index];
+            if node.field.is_some() {
+                edit(node, &event);
+            } else if !event.repeat
+                && node.kind == NodeKind::Element(ElementKind::Button)
+                && matches!(event.key, Key::Enter | Key::Space)
+            {
+                let painted = &self.frame[*index];
 
-            activate(
-                node,
-                ClickEvent {
-                    modifiers: event.modifiers,
-                    position: Point {
-                        x: painted.x + painted.width / 2.,
-                        y: painted.y + painted.height / 2.,
+                activate(
+                    node,
+                    ClickEvent {
+                        modifiers: event.modifiers,
+                        position: Point {
+                            x: painted.x + painted.width / 2.,
+                            y: painted.y + painted.height / 2.,
+                        },
+                        button: PointerButton::Primary,
                     },
-                    button: PointerButton::Primary,
-                },
-            );
+                );
+            }
         }
 
         self.settle();
+    }
+
+    /// Types characters into the focused element, one key press each.
+    pub fn type_text(&mut self, text: &str) {
+        for character in text.chars() {
+            let key = Key::Character(character.to_string());
+
+            for kind in [KeyEventKind::Down, KeyEventKind::Up] {
+                self.key(KeyEvent {
+                    kind,
+                    key: key.clone(),
+                    modifiers: Modifiers::default(),
+                    text: Some(character.to_string()),
+                    repeat: false,
+                });
+            }
+        }
+    }
+}
+
+fn focusable(node: &Node) -> bool {
+    match &node.field {
+        Some(field) => !field.disabled.get(),
+        None => node.kind == NodeKind::Element(ElementKind::Button),
+    }
+}
+
+fn pointer_event(
+    x: f32,
+    y: f32,
+    button: Option<PointerButton>,
+    modifiers: Modifiers,
+) -> PointerEvent {
+    PointerEvent {
+        modifiers,
+        position: Point { x, y },
+        button,
+    }
+}
+
+type PointerHandler = Box<dyn FnMut(PointerEvent, &mut Cx)>;
+type FocusHandler = Box<dyn FnMut(FocusEvent, &mut Cx)>;
+
+fn report(
+    node: &Node,
+    event: PointerEvent,
+    handler: impl FnOnce(&mut EventHandlers) -> Option<&mut PointerHandler>,
+) {
+    if let (Some(handler), Some(cx)) = (handler(&mut node.events.borrow_mut()), &node.handler_cx) {
+        handler(event, &mut cx.clone());
+    }
+}
+
+fn focus_change(
+    node: &Node,
+    handler: impl FnOnce(&mut EventHandlers) -> Option<&mut FocusHandler>,
+) {
+    if let (Some(handler), Some(cx)) = (handler(&mut node.events.borrow_mut()), &node.handler_cx) {
+        handler(FocusEvent::default(), &mut cx.clone());
+    }
+}
+
+/// Applies one key to a focused text field.
+fn edit(node: &Node, event: &KeyEvent) {
+    let (Some(field), Some(cx)) = (&node.field, &node.handler_cx) else {
+        return;
+    };
+
+    if field.disabled.get() || event.modifiers.control || event.modifiers.meta {
+        return;
+    }
+
+    let mut text = field.value.get(cx);
+
+    match &event.key {
+        Key::Character(character) => text.push_str(character),
+        Key::Space => text.push(' '),
+        Key::Backspace => {
+            text.pop();
+        }
+        Key::Enter => {
+            commit(node);
+
+            return;
+        }
+        _ => return,
+    }
+
+    let Some(input) = field.state.borrow_mut().edit(&text) else {
+        return;
+    };
+
+    field.value.set_if_changed(cx, input.text.clone());
+    input_report(node, input, |events| events.on_input.as_mut());
+}
+
+fn commit(node: &Node) {
+    let Some(change) = node
+        .field
+        .as_ref()
+        .and_then(|field| field.state.borrow_mut().commit())
+    else {
+        return;
+    };
+
+    input_report(node, change, |events| events.on_change.as_mut());
+}
+
+type InputHandler = Box<dyn FnMut(InputEvent, &mut Cx)>;
+
+fn input_report(
+    node: &Node,
+    event: InputEvent,
+    handler: impl FnOnce(&mut EventHandlers) -> Option<&mut InputHandler>,
+) {
+    if let (Some(handler), Some(cx)) = (handler(&mut node.events.borrow_mut()), &node.handler_cx) {
+        handler(event, &mut cx.clone());
     }
 }
 

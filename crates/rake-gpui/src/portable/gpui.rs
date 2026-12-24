@@ -36,8 +36,8 @@ use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use ::gpui::{
-    App, AsyncApp, Context, Div, ElementId, EntityId, FocusHandle, Global, KeyContext, Role,
-    ScrollHandle, SharedString, Stateful, Window, div, prelude::*,
+    AnyElement, App, AsyncApp, Context, Div, ElementId, EntityId, FocusHandle, Global, KeyContext,
+    Role, ScrollHandle, SharedString, Stateful, Window, div, prelude::*,
 };
 
 use rake_reactive::{Cx, Memo, Runtime, Signal, Subscription, Tracking};
@@ -48,7 +48,10 @@ use rake_view_core::portable::{
 };
 
 use super::{DirtySink, GpuiHooks, apply_style};
-use crate::portable_direct::{GpuiAmbient, GpuiDirectBackend, add_events, base_container};
+
+use crate::portable_direct::{
+    Dispatch, GpuiAmbient, GpuiDirectBackend, add_events, base_container, listen, scoped_id,
+};
 
 struct HostState {
     cx: Cx,
@@ -360,6 +363,59 @@ pub fn events(
     let ambient = cx.ambient().clone();
 
     add_events(element, events, cx.cx(), &ambient)
+}
+
+/// Qualifies an element's id with its owner, for the hover state GPUI keeps by
+/// id, which `for` rows built at one location must not share.
+#[doc(hidden)]
+pub fn hover_id(
+    cx: &mut Setup<GpuiDirectBackend>,
+    id: &mut Option<String>,
+    fallback_id: &'static str,
+) {
+    *id = Some(scoped_id(cx.cx(), id.as_deref().unwrap_or(fallback_id)));
+}
+
+/// The key one element's focus handle is kept under.
+#[doc(hidden)]
+pub fn focus_key(
+    cx: &mut Setup<GpuiDirectBackend>,
+    id: Option<&str>,
+    fallback_id: &'static str,
+) -> String {
+    format!(
+        "{}/{}",
+        scoped_id(cx.cx(), fallback_id),
+        id.unwrap_or_default()
+    )
+}
+
+/// The focus listeners of one `view!(gpui …)` element, attached once it has its
+/// children.
+#[doc(hidden)]
+pub struct FocusTarget {
+    key: String,
+    dispatch: Dispatch,
+}
+
+/// [`events`] for an element that also reports focus changes.
+#[doc(hidden)]
+pub fn focus_events(
+    element: Stateful<Div>,
+    cx: &mut Setup<GpuiDirectBackend>,
+    events: EventHandlers,
+    key: String,
+) -> (Stateful<Div>, FocusTarget) {
+    let ambient = cx.ambient().clone();
+    let dispatch = Dispatch::new(Rc::new(RefCell::new(events)), cx.cx(), &ambient);
+
+    (listen(element, &dispatch), FocusTarget { key, dispatch })
+}
+
+/// Finishes an element built by [`focus_events`].
+#[doc(hidden)]
+pub fn observe_focus(element: Stateful<Div>, target: FocusTarget) -> AnyElement {
+    crate::portable_direct::observe_focus(element, target.key, &target.dispatch)
 }
 
 /// Warns when `view!(gpui …)` is built where nothing observes its reads.

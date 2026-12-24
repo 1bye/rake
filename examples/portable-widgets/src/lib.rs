@@ -5,7 +5,8 @@ use rake::portable::{Backend, Setup, Signal};
 use rake_ui_core::{
     Button, ButtonOptions, ButtonProps, ButtonVariant, Checkbox, CheckboxOptions, CheckboxProps,
     Divider, DividerProps, ListOptions, Orientation, SpacingStep, Stack, StackOptions, StackProps,
-    Surface, Text, TextOptions, TextProps, TextRole, button, list, stack, text,
+    Surface, Text, TextInput, TextInputOptions, TextInputProps, TextOptions, TextProps, TextRole,
+    button, list, stack, text,
 };
 
 /// The notes, one keyed row each. The generic list is not a tag, so it is
@@ -54,6 +55,7 @@ pub fn Gallery<B: Backend>(cx: &mut Setup<B>) -> B::View {
     let next = cx.signal(4_u32);
     let locked = cx.signal(false);
     let empty = cx.memo(move |cx| notes.get(cx).is_empty());
+    let title = cx.signal(String::new());
 
     rake::view! { cx =>
         <Stack
@@ -64,7 +66,20 @@ pub fn Gallery<B: Backend>(cx: &mut Setup<B>) -> B::View {
                     .surface(Surface::Page)
             }
         >
-            <Text props={TextOptions::new("Portable widgets").role(TextRole::Heading(1))} />
+            <Text
+                props={
+                    TextOptions::bound(move |cx| {
+                        let title = title.get(cx);
+
+                        if title.is_empty() {
+                            "Portable widgets".to_owned()
+                        } else {
+                            title
+                        }
+                    })
+                    .role(TextRole::Heading(1))
+                }
+            />
             <Text
                 props={
                     TextOptions::bound(move |cx| format!("Notes: {}", notes.get(cx).len()))
@@ -79,6 +94,13 @@ pub fn Gallery<B: Backend>(cx: &mut Setup<B>) -> B::View {
                         .surface(Surface::Card)
                 }
             >
+                <TextInput
+                    props={
+                        TextInputOptions::new("title", "Title", title)
+                            .placeholder("Name this list")
+                            .disabled(locked)
+                    }
+                />
                 <Checkbox props={CheckboxOptions::new("lock", "Lock notes", locked)} />
                 <Divider orientation={Orientation::Horizontal} />
                 <Notes notes={notes} locked={locked} />
