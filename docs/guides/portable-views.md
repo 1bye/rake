@@ -169,8 +169,11 @@ A handler is `|| …`, `|cx| …` or `|event, cx| …`, with the neutral events 
 ### Keyed loops and control flow
 
 `if`, `if let` and `match` work as in Rust. A `for` loop has one element child
-with a stable `id` taken from the data. Items are `Clone + PartialEq`, so a
-backend can tell which rows changed:
+with a stable `id` taken from the data. It loops over a `Vec`, so collect a range
+or another iterator first. On GPUI and zgx the rows sit in a column of their own,
+which the parent's `gap` and direction do not reach: put the spacing on the row,
+as `mb-2`. Items are `Clone + PartialEq`, so a backend can tell which rows
+changed:
 
 <!-- sample: tests/portable-matrix/src/guide.rs#plan -->
 
@@ -328,6 +331,73 @@ fn Meter<B: Backend<NativeView = AnyElement>>(percent: u16, cx: &mut Setup<B>) -
 }
 ```
 
+### Window effects and your own palette
+
+A portable component has no window. Keep the choice in a `Signal` that the
+component writes, and apply it in the host that owns the window, as
+`examples/preview` does for its backdrop:
+
+<!-- sample: examples/preview/src/main.rs#window-effect -->
+
+```rust
+impl Render for Preview {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut setup = rake::portable::gpui::setup(window, cx);
+        // The component writes this; reading it here renders the host again.
+        let blurred = setup.signal(true);
+        let wanted = blurred.get(setup.cx());
+
+        if wanted != self.blurred {
+            let appearance = if wanted {
+                gpui::WindowBackgroundAppearance::Blurred
+            } else {
+                gpui::WindowBackgroundAppearance::Opaque
+            };
+
+            self.blurred = wanted;
+            window.defer(cx, move |window, _| {
+                window.set_background_appearance(appearance);
+            });
+        }
+
+        rake::view!(gpui setup =>
+            <PreviewScreen blurred={blurred} />
+        )
+    }
+}
+```
+
+`theme::install` takes a light or dark preference. For your own colors, install
+with a fixed preference and replace the theme through the signal it returns:
+
+<!-- sample: examples/preview/src/main.rs#palette -->
+
+```rust
+/// Installs the fixture's palette. Its surfaces are translucent, so the native
+/// window backdrop shows through them.
+fn install_palette(window: &mut Window, cx: &mut App) {
+    let runtime = rake::portable::gpui::runtime(cx);
+    let mut palette = Theme::dark();
+
+    palette.colors.surface = Color::rgba(0x15, 0x23, 0x32, 0x66);
+    palette.colors.surface_raised = Color::rgba(0x30, 0x47, 0x66, 0x88);
+    palette.colors.ink = Color::rgb(0xff, 0xff, 0xff);
+    palette.colors.accent = Color::rgb(0x28, 0x57, 0xa4);
+
+    // A fixed mode: under `System`, the next appearance change would put the
+    // built-in palette back.
+    theme::install(cx, window, runtime.clone(), ModePreference::Dark)
+        .set_if_changed(&runtime.root_cx(), palette);
+}
+```
+
+### Inspector
+
+With `devtools`, the GPUI inspector lists the containers, buttons and computed
+text of portable components under their `id`, box and markup location. It does
+not yet get fixed text such as `"Save"`, authored styles or handlers, or the
+containers and buttons written directly in `view!(gpui)`. zgx has no inspection.
+
 ## Run it
 
 ### GPUI
@@ -440,6 +510,9 @@ rake migrate portable src --component Greeting --write
 
 It parses the source and never builds it, so build afterwards. It rewrites only
 what follows from the source and prints the rest as `manual` or `degrades`.
+It converts `#[component]` functions only. A screen written inside a `Render`
+implementation has none to name: move it into a component by hand, and leave
+what needs the window in the `Render` host.
 Move one component at a time, leaves first: once a component is generic, a plain
 `view!` can no longer use its tag, and the command lists those places.
 

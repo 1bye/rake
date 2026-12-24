@@ -42,16 +42,21 @@ use std::rc::{Rc, Weak};
 use gpui::{
     AnyElement, App, AsyncApp, Bounds, Context, Div, Element, ElementId, Entity, EntityId,
     GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Render, RenderOnce,
-    SharedString, Stateful, TextLayout, ViewElement, Window, accesskit, div, prelude::*,
+    SharedString, Stateful, ViewElement, Window, accesskit, div, prelude::*,
 };
 
 use rake_reactive::{Cx, Owner, OwnerId, Runtime, Signal};
 
 use rake_view_core::portable::{
     Backend, ButtonSpec, Capabilities, Capability, ContainerSpec, Direction, ElementKind,
-    EventHandlers, KeyedItem, SemanticValues, Semantics, Setup, SourceLocation, TextInputSpec,
-    warn_unsupported,
+    EventHandlers, KeyedItem, Overflow, SemanticValues, Semantics, Setup, SourceLocation,
+    StyleProperty, TextInputSpec, warn_unsupported,
 };
+
+use crate::inspection;
+// The builders are trait methods when inspection is compiled out.
+#[cfg(not(feature = "devtools"))]
+use crate::inspection::InspectElement as _;
 
 use super::portable::{
     DirtySink, DirtyThunk, accesskit_role, apply_semantics, apply_style, apply_variants,
@@ -517,6 +522,8 @@ struct BoundTextSlot {
     compute: TextCompute,
     /// The text of the node's last draw.
     drawn: RefCell<Option<String>>,
+    /// Kept for the inspector, so only when one is compiled in.
+    location: Option<SourceLocation>,
     #[cfg(test)]
     effect_runs: Rc<Cell<u32>>,
 }
@@ -539,7 +546,7 @@ impl IntoElement for BoundText {
 }
 
 impl Element for BoundText {
-    type RequestLayoutState = (SharedString, TextLayout);
+    type RequestLayoutState = AnyElement;
     type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
@@ -552,8 +559,8 @@ impl Element for BoundText {
 
     fn request_layout(
         &mut self,
-        id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
@@ -574,35 +581,40 @@ impl Element for BoundText {
             drawn => *drawn = Some(text.clone()),
         }
 
-        let mut text = SharedString::from(text);
-        let (layout_id, layout) = text.request_layout(id, inspector_id, window, cx);
+        // Not erased first: the inspector reads text from the text element.
+        let mut element = match &self.slot.location {
+            Some(location) => boundary(SharedString::from(text), None, location),
+            None => text_element(text),
+        };
 
-        (layout_id, (text, layout))
+        let layout_id = element.request_layout(window, cx);
+
+        (layout_id, element)
     }
 
     fn prepaint(
         &mut self,
-        id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        (text, layout): &mut Self::RequestLayoutState,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        element: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        text.prepaint(id, inspector_id, bounds, layout, window, cx);
+        element.prepaint(window, cx);
     }
 
     fn paint(
         &mut self,
-        id: Option<&GlobalElementId>,
-        inspector_id: Option<&InspectorElementId>,
-        bounds: Bounds<Pixels>,
-        (text, layout): &mut Self::RequestLayoutState,
-        prepaint: &mut Self::PrepaintState,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        element: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        text.paint(id, inspector_id, bounds, layout, prepaint, window, cx);
+        element.paint(window, cx);
     }
 }
 
@@ -617,6 +629,42 @@ fn bound_text_materialized(slot: &Rc<BoundTextSlot>, ncx: Cx) -> AnyElement {
 /// A text node: the string itself, so it costs one layout node and no wrapper.
 fn text_element(text: String) -> AnyElement {
     SharedString::from(text).into_any_element()
+}
+
+/// Reports one markup element to the inspector, under its authored `id` and at
+/// its authored location. Without devtools this only erases the type.
+fn boundary(
+    element: impl IntoElement,
+    id: Option<String>,
+    location: &SourceLocation,
+) -> AnyElement {
+    let element =
+        inspection::inspect(element).authored_at(&location.file, location.line, location.column);
+
+    match id {
+        Some(id) => element.semantic_id(id).into_any_element(),
+        None => element.into_any_element(),
+    }
+}
+
+/// The id to report to the inspector, copied only when one is compiled in.
+fn inspected_id(authored: &Option<String>) -> Option<String> {
+    cfg!(feature = "devtools")
+        .then(|| authored.clone())
+        .flatten()
+}
+
+/// Whether the element scrolls its content. GPUI keeps the offset by element
+/// id, so such an element needs one even when nothing else does.
+fn scrolls(spec: &ContainerSpec) -> bool {
+    spec.style.items.iter().any(|item| {
+        matches!(
+            item.property,
+            StyleProperty::Overflow(Overflow::Scroll)
+                | StyleProperty::OverflowX(Overflow::Scroll)
+                | StyleProperty::OverflowY(Overflow::Scroll)
+        )
+    })
 }
 
 fn schedule_notify<V: 'static>(ambient: &GpuiAmbient, entity: Entity<V>) {
@@ -1342,14 +1390,17 @@ impl Backend for GpuiDirectBackend {
             (spec.kind == Some(ElementKind::Paragraph)).then_some(accesskit::Role::Paragraph)
         });
 
+        let authored = inspected_id(&spec.id);
+
         // A plain element needs no id.
         if events.is_empty()
             && role.is_none()
             && spec.aria_label.is_none()
             && spec.semantics.is_empty()
             && spec.style.variants.is_empty()
+            && !scrolls(&spec)
         {
-            return element.into_any_element();
+            return boundary(element, authored, &spec.location);
         }
 
         let focusable = spec.is_focusable(&events);
@@ -1376,7 +1427,9 @@ impl Backend for GpuiDirectBackend {
         element = apply_semantics(element, role, level, label, &values);
         ambient.log_accessibility(&element, disabled);
 
-        add_events(element, events, spec.semantics.disabled, cx.cx(), &ambient).into_any_element()
+        let element = add_events(element, events, spec.semantics.disabled, cx.cx(), &ambient);
+
+        boundary(element, authored, &spec.location)
     }
 
     fn text(_cx: &mut Setup<Self>, text: &str) -> Self::View {
@@ -1411,6 +1464,7 @@ impl Backend for GpuiDirectBackend {
             view: Cell::new(None),
             compute: RefCell::new(compute),
             drawn: RefCell::new(None),
+            location: cfg!(feature = "devtools").then(|| location.clone()),
             #[cfg(test)]
             effect_runs: Rc::new(Cell::new(0)),
         });
@@ -1431,6 +1485,7 @@ impl Backend for GpuiDirectBackend {
         let role = accesskit_role(spec.role());
         let values = semantic_values(cx, &spec.semantics, &spec.location);
         let disabled = values.disabled == Some(true);
+        let authored = inspected_id(&spec.id);
         let id = element_id(cx, spec.id, &spec.location);
 
         let label = values
@@ -1464,7 +1519,9 @@ impl Backend for GpuiDirectBackend {
         let dispatch = Dispatch::new(Rc::new(RefCell::new(events)), &ncx, &ambient)
             .refusing(spec.semantics.disabled);
 
-        observe_focus(listen(element, &dispatch), focus_key, &dispatch)
+        let element = observe_focus(listen(element, &dispatch), focus_key, &dispatch);
+
+        boundary(element, authored, &spec.location)
     }
 
     fn text_input(
@@ -1769,6 +1826,149 @@ mod tests {
     use super::*;
     use crate::portable::GpuiHooks;
     use portable_counter::{direct_leaf_setup, twin_card};
+    use rake_view_core::portable::{Style, UtilityUse};
+
+    /// The spec of an element written at `markup.rs:7` with these classes.
+    fn styled(classes: &str, id: &str) -> ContainerSpec {
+        let location = SourceLocation::new("markup.rs", 7, 3);
+
+        let uses: Vec<_> = classes
+            .split_whitespace()
+            .map(|name| UtilityUse::new(name.to_owned(), location.clone()))
+            .collect();
+
+        ContainerSpec {
+            id: Some(id.to_owned()),
+            style: Style::from_utilities(&uses),
+            location,
+            ..ContainerSpec::default()
+        }
+    }
+
+    /// GPUI keeps a scroll offset by element id, which an element with neither
+    /// events nor a role would not otherwise get.
+    #[gpui::test]
+    fn a_plain_container_with_overflow_scroll_scrolls(cx: &mut gpui::TestAppContext) {
+        let (ncx, ambient) = cx.update(|app| {
+            let hooks = GpuiHooks::new(app);
+            let ambient = hooks.ambient();
+
+            (hooks.runtime().root_cx(), ambient)
+        });
+
+        let (_root, cx) = cx.add_window_view(move |_window, _cx| {
+            DirectRoot::new(ncx, ambient, |setup| {
+                let content = div()
+                    .flex_none()
+                    .w(gpui::px(50.))
+                    .h(gpui::px(200.))
+                    .debug_selector(|| "content".to_owned())
+                    .into_any_element();
+
+                GpuiDirectBackend::container(
+                    setup,
+                    styled("h-[40px] overflow-y-scroll", "scroller"),
+                    vec![content],
+                    EventHandlers::default(),
+                    Default::default(),
+                )
+            })
+        });
+
+        cx.run_until_parked();
+
+        let before = cx.debug_bounds("content").expect("painted").origin.y;
+
+        cx.simulate_event(gpui::ScrollEvent {
+            position: gpui::point(gpui::px(10.), gpui::px(10.)),
+            delta: gpui::ScrollDelta::Pixels(gpui::point(gpui::px(0.), gpui::px(-30.))),
+            ..Default::default()
+        });
+        cx.run_until_parked();
+
+        let after = cx.debug_bounds("content").expect("painted").origin.y;
+
+        assert_eq!(before - after, gpui::px(30.));
+    }
+
+    #[cfg(feature = "devtools")]
+    struct InspectedRoot {
+        store: crate::inspection::Store,
+        root: Entity<DirectRoot>,
+    }
+
+    #[cfg(feature = "devtools")]
+    impl Render for InspectedRoot {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            inspection::inspect(div().size_full().child(self.root.clone())).root(
+                self.store.clone(),
+                0,
+                crate::router::WindowId(1),
+            )
+        }
+    }
+
+    #[cfg(feature = "devtools")]
+    #[gpui::test]
+    fn markup_is_inspected_under_its_id_at_its_authored_location(cx: &mut gpui::TestAppContext) {
+        let (ncx, ambient) = cx.update(|app| {
+            let hooks = GpuiHooks::new(app);
+            let ambient = hooks.ambient();
+
+            (hooks.runtime().root_cx(), ambient)
+        });
+
+        let store = crate::inspection::Store::default();
+
+        store.attach();
+
+        let attached = store.clone();
+
+        let (_view, cx) = cx.add_window_view(move |_window, cx| InspectedRoot {
+            store: attached,
+            root: cx.new(|_| {
+                DirectRoot::new(ncx, ambient, |setup| {
+                    let text = GpuiDirectBackend::bound_text(
+                        setup,
+                        SourceLocation::new("markup.rs", 9, 5),
+                        |_| "Clicks: 0".to_owned(),
+                    );
+
+                    GpuiDirectBackend::container(
+                        setup,
+                        styled("p-2", "card"),
+                        vec![text],
+                        EventHandlers::default(),
+                        Default::default(),
+                    )
+                })
+            }),
+        });
+
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        let elements = store.snapshot().elements;
+
+        let line = |element: &crate::inspection::Element| {
+            let source = element.source.as_ref().expect("a source");
+
+            (source.file.clone(), source.line)
+        };
+
+        let card = elements
+            .iter()
+            .find(|element| element.semantic_id.as_deref() == Some("card"))
+            .expect("the container");
+
+        assert_eq!(line(card), ("markup.rs".to_owned(), 7));
+
+        let text = elements
+            .iter()
+            .find(|element| element.text.as_deref() == Some("Clicks: 0"))
+            .expect("the bound text");
+
+        assert_eq!(line(text), ("markup.rs".to_owned(), 9));
+    }
 
     /// Keeps GPUI element state under an id every instance shares, and records
     /// which state it was given.

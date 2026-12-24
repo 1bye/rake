@@ -40,6 +40,13 @@ mod view {
             self
         }
 
+        /// Returns the original value without retaining a location.
+        #[doc(hidden)]
+        #[inline(always)]
+        fn authored_at(self, _: &str, _: u32, _: u32) -> Self {
+            self
+        }
+
         /// Returns the original value without retaining handler metadata.
         #[inline(always)]
         fn inspect_handler(self, _: impl Into<String>) -> Self {

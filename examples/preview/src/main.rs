@@ -1,7 +1,16 @@
 //! Native preview fixture: real behind-window blur, an atomic click and a scroll container.
+//!
+//! The screen is a portable component in [`view`]. This host keeps what needs a
+//! GPUI window: the backdrop, the palette and the cover window of the tests.
 
 use rake::gpui::prelude::*;
-use rake::gpui::{self, Context, IntoElement, Render, ScrollHandle, Window, WindowOptions};
+use rake::gpui::{self, App, Context, IntoElement, Render, Window, WindowOptions};
+use rake::portable::Color;
+use rake::portable::theme::{self, ModePreference, Theme};
+
+mod view;
+
+use view::{PreviewScreen, PreviewScreenProps};
 
 // Native regression fixture: fully cover the inspected window without hiding it.
 #[cfg(feature = "devtools")]
@@ -14,91 +23,57 @@ impl Render for Cover {
     }
 }
 
+// snippet:palette
+/// Installs the fixture's palette. Its surfaces are translucent, so the native
+/// window backdrop shows through them.
+fn install_palette(window: &mut Window, cx: &mut App) {
+    let runtime = rake::portable::gpui::runtime(cx);
+    let mut palette = Theme::dark();
+
+    palette.colors.surface = Color::rgba(0x15, 0x23, 0x32, 0x66);
+    palette.colors.surface_raised = Color::rgba(0x30, 0x47, 0x66, 0x88);
+    palette.colors.ink = Color::rgb(0xff, 0xff, 0xff);
+    palette.colors.accent = Color::rgb(0x28, 0x57, 0xa4);
+
+    // A fixed mode: under `System`, the next appearance change would put the
+    // built-in palette back.
+    theme::install(cx, window, runtime.clone(), ModePreference::Dark)
+        .set_if_changed(&runtime.root_cx(), palette);
+}
+// end snippet
+
 struct Preview {
-    count: usize,
+    /// The backdrop last asked of the window.
     blurred: bool,
-    scroll: ScrollHandle,
 }
 
+// snippet:window-effect
 impl Render for Preview {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let count = self.count;
-        let blurred = self.blurred;
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut setup = rake::portable::gpui::setup(window, cx);
+        // The component writes this; reading it here renders the host again.
+        let blurred = setup.signal(true);
+        let wanted = blurred.get(setup.cx());
 
-        rake::view! {
-            <div
-                id="preview-root"
-                class="size-full flex flex-col p-6 gap-4"
-                style={|s| s.bg(gpui::rgba(0x15233266)).text_color(gpui::rgb(0xffffff))}
-            >
-                <h1 class="text-2xl">"Native macOS preview"</h1>
-                <p>"The translucent area uses the real macOS window backdrop."</p>
-                <div class="flex gap-3">
-                    <button
-                        id="preview-increment"
-                        aria-label={format!("Clicks: {count}")}
-                        class="px-4 py-2 rounded-md"
-                        style={|s| s.bg(gpui::rgb(0x2857a4))}
-                        on:click={
-                            cx.listener(|this, _, _, cx| {
-                                this.count += 1;
-                                cx.notify();
-                            })
-                        }
-                    >
-                        {format!("Clicks: {count}")}
-                    </button>
-                    <button
-                        id="preview-blur"
-                        aria-label={
-                            if blurred {
-                                "Backdrop: native blur"
-                            } else {
-                                "Backdrop: opaque"
-                            }
-                        }
-                        class="px-4 py-2 rounded-md"
-                        style={|s| s.bg(gpui::rgb(0x2857a4))}
-                        on:click={
-                            cx.listener(|this, _, window, cx| {
-                                this.blurred = !this.blurred;
-                                window.set_background_appearance(if this.blurred {
-                                    gpui::WindowBackgroundAppearance::Blurred
-                                } else {
-                                    gpui::WindowBackgroundAppearance::Opaque
-                                });
-                                cx.notify();
-                            })
-                        }
-                    >
-                        {
-                            if blurred {
-                                "Backdrop: native blur"
-                            } else {
-                                "Backdrop: opaque"
-                            }
-                        }
-                    </button>
-                </div>
-                <div
-                    id="preview-scroll"
-                    class="flex-1 min-h-0 overflow-y-scroll flex flex-col gap-2"
-                    scroll={&self.scroll}
-                >
-                    for row in 1..=40 {
-                        <p
-                            id={format!("preview-row-{row}")}
-                            class="p-3 rounded-md"
-                            style={|s| s.bg(gpui::rgba(0x30476688))}
-                        >
-                            {format!("Scrollable row {row}")}
-                        </p>
-                    }
-                </div>
-            </div>
+        if wanted != self.blurred {
+            let appearance = if wanted {
+                gpui::WindowBackgroundAppearance::Blurred
+            } else {
+                gpui::WindowBackgroundAppearance::Opaque
+            };
+
+            self.blurred = wanted;
+            window.defer(cx, move |window, _| {
+                window.set_background_appearance(appearance);
+            });
         }
+
+        rake::view!(gpui setup =>
+            <PreviewScreen blurred={blurred} />
+        )
     }
 }
+// end snippet
 
 fn main() -> Result<(), rake::AppError> {
     #[cfg(feature = "devtools")]
@@ -126,13 +101,10 @@ fn main() -> Result<(), rake::AppError> {
             })),
             ..Default::default()
         })
-        .root(|_, _, cx| {
-            cx.new(|_| Preview {
-                count: 0,
-                blurred: true,
-                scroll: ScrollHandle::new(),
-            })
-            .into()
+        .root(|_, window, cx| {
+            install_palette(window, cx);
+
+            cx.new(|_| Preview { blurred: true }).into()
         })
         .run()
 }
