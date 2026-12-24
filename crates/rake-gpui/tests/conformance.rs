@@ -158,6 +158,7 @@ fn keystroke(key: &Key, modifiers: Modifiers) -> Keystroke {
         Key::Escape => ("escape".to_owned(), None),
         Key::ArrowLeft => ("left".to_owned(), None),
         Key::PageDown => ("pagedown".to_owned(), None),
+        Key::Backspace => ("backspace".to_owned(), None),
         Key::Character(value) => (value.clone(), plain.then(|| value.clone())),
         other => unimplemented!("no case sends {other:?}"),
     };
@@ -260,6 +261,10 @@ impl Harness for Gpui {
         let handle = app.open_window(window_size(), |_, _| Host { root: None });
         let host = handle.root(&mut app).expect("window has a root");
         let mut window = VisualTestContext::from_window(handle.into(), &app);
+
+        // GPUI reports focus changes only in the active window.
+        window.update(|window, _| window.activate_window());
+        app.run_until_parked();
 
         // The test window starts with the pointer at its origin, on top of
         // whatever is mounted there. Other harnesses start with none.
@@ -394,7 +399,7 @@ impl Harness for Gpui {
     // A real pointer moves to where it presses, and GPUI tracks hover by those
     // moves alone.
     fn click_at(&mut self, x: f32, y: f32, modifiers: Modifiers) {
-        self.pointer_move(x, y);
+        self.move_pointer(x, y);
         self.window
             .simulate_click(point(px(x), px(y)), gpui_modifiers(modifiers));
         self.settle();
@@ -404,17 +409,11 @@ impl Harness for Gpui {
         let position = point(px(x), px(y));
         let modifiers = gpui::Modifiers::default();
 
-        self.pointer_move(x, y);
+        self.move_pointer(x, y);
         self.window
             .simulate_mouse_down(position, MouseButton::Right, modifiers);
         self.window
             .simulate_mouse_up(position, MouseButton::Right, modifiers);
-        self.settle();
-    }
-
-    fn pointer_move(&mut self, x: f32, y: f32) {
-        self.window
-            .simulate_mouse_move(point(px(x), px(y)), None, gpui::Modifiers::default());
         self.settle();
     }
 
@@ -449,6 +448,20 @@ impl Harness for Gpui {
         self.window.simulate_event(KeyUpEvent {
             keystroke: keystroke(&key, modifiers),
         });
+        self.settle();
+    }
+
+    fn move_pointer(&mut self, x: f32, y: f32) {
+        self.window.simulate_mouse_move(
+            point(px(x), px(y)),
+            None::<MouseButton>,
+            gpui::Modifiers::default(),
+        );
+        self.settle();
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.window.simulate_input(text);
         self.settle();
     }
 
@@ -515,11 +528,6 @@ const GAPS: &[KnownGap] = &[
         case: "keyed_rows_follow_the_parent_layout",
         symptom: "rows ignore the parent's row direction and gap",
         reason: "KeyedRowsNode wraps the rows in its own flex column",
-    },
-    KnownGap {
-        case: "secondary_click_reports_secondary_button",
-        symptom: "secondary activation is not delivered",
-        reason: "GPUI on_click reports the primary button and keyboard only",
     },
     KnownGap {
         case: "skipped_items_are_recorded_for_inspection",

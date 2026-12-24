@@ -48,15 +48,20 @@ use gpui::{
 use rake_reactive::{Cx, Owner, OwnerId, Runtime, Signal};
 
 use rake_view_core::portable::{
-    Backend, Bound, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Direction,
-    ElementKind, EventHandlers, KeyEventKind, KeyedItem, SemanticValues, Semantics, Setup,
-    SourceLocation, warn_unsupported,
+    Backend, ButtonSpec, Capabilities, Capability, ContainerSpec, Direction, ElementKind,
+    EventHandlers, KeyedItem, SemanticValues, Semantics, Setup, SourceLocation, TextInputSpec,
+    warn_unsupported,
 };
 
 use super::portable::{
     DirtySink, DirtyThunk, accesskit_role, apply_semantics, apply_style, apply_variants,
-    enable_tab_navigation, portable_click, portable_key,
+    enable_tab_navigation,
 };
+
+mod events;
+mod input;
+
+pub(crate) use events::{Dispatch, add_events, listen, observe_focus};
 
 /// Per-node extension payload built from `gpui:`-namespaced attributes.
 ///
@@ -384,6 +389,28 @@ impl GpuiAmbient {
         let mut node = accesskit::Node::new(role);
 
         element.write_a11y_info(&mut node);
+
+        if disabled {
+            node.set_disabled();
+        }
+
+        log.push(node);
+    }
+
+    /// Logs a text field. Its node is built by the field itself, so this one is
+    /// made from what the field was given.
+    fn log_field(&self, label: Option<SharedString>, disabled: bool) {
+        let mut nodes = self.nodes.borrow_mut();
+
+        let Some(log) = nodes.accessibility.as_mut() else {
+            return;
+        };
+
+        let mut node = accesskit::Node::new(accesskit::Role::TextInput);
+
+        if let Some(label) = label {
+            node.set_label(label.to_string());
+        }
 
         if disabled {
             node.set_disabled();
@@ -1173,94 +1200,10 @@ where
     });
 }
 
-/// Wraps portable handlers in GPUI listeners that flush the runtime and drain
-/// the resulting notifications.
-pub(crate) fn add_events(
-    mut element: Stateful<Div>,
-    events: EventHandlers,
-    disabled: Option<Bound<bool>>,
-    ncx: &Cx,
-    ambient: &GpuiAmbient,
-) -> Stateful<Div> {
-    let EventHandlers {
-        on_click,
-        on_key_down,
-        on_key_up,
-    } = events;
-
-    let runtime = ncx.runtime();
-
-    // Read as the event arrives: a control disabled since it was drawn
-    // refuses it.
-    let refuses = move |cx: &mut Cx| disabled.as_ref().is_some_and(|disabled| disabled.get(cx));
-    let refuses = Rc::new(refuses);
-
-    if let Some(on_click) = on_click {
-        let refuses = Rc::clone(&refuses);
-        let ncx = ncx.clone();
-        let runtime = runtime.clone();
-        let ambient = ambient.clone();
-        let handler = Rc::new(RefCell::new(on_click));
-
-        element = element.on_click(move |event, _window, app| {
-            let mut handler_cx = ncx.clone();
-
-            if refuses(&mut handler_cx) {
-                return;
-            }
-
-            (**handler.borrow_mut())(portable_click(event), &mut handler_cx);
-            runtime.flush();
-            ambient.drain_dirty(app);
-        });
-    }
-
-    if let Some(on_key_down) = on_key_down {
-        let refuses = Rc::clone(&refuses);
-        let ncx = ncx.clone();
-        let runtime = runtime.clone();
-        let ambient = ambient.clone();
-        let handler = Rc::new(RefCell::new(on_key_down));
-
-        element = element.on_key_down(move |event, _window, app| {
-            let mut handler_cx = ncx.clone();
-
-            if refuses(&mut handler_cx) {
-                return;
-            }
-
-            (**handler.borrow_mut())(
-                portable_key(KeyEventKind::Down, &event.keystroke, event.is_held),
-                &mut handler_cx,
-            );
-            runtime.flush();
-            ambient.drain_dirty(app);
-        });
-    }
-
-    if let Some(on_key_up) = on_key_up {
-        let ncx = ncx.clone();
-        let runtime = runtime.clone();
-        let ambient = ambient.clone();
-        let handler = Rc::new(RefCell::new(on_key_up));
-
-        element = element.on_key_up(move |event, _window, app| {
-            let mut handler_cx = ncx.clone();
-
-            if refuses(&mut handler_cx) {
-                return;
-            }
-
-            (**handler.borrow_mut())(
-                portable_key(KeyEventKind::Up, &event.keystroke, false),
-                &mut handler_cx,
-            );
-            runtime.flush();
-            ambient.drain_dirty(app);
-        });
-    }
-
-    element
+/// An element id unique to the owner building it, for state GPUI keeps by id
+/// (hover and focus), which rows sharing a label or a location must not share.
+pub(crate) fn scoped_id(cx: &Cx, id: &str) -> String {
+    format!("{id}@{:?}", cx.owner().id())
 }
 
 /// The flex container of one markup element, before ids and events.
@@ -1309,7 +1252,7 @@ impl Backend for GpuiDirectBackend {
     }
 
     fn capabilities() -> Capabilities {
-        Capabilities::of(&[Capability::Inspection])
+        Capabilities::of(&[Capability::Inspection, Capability::TextInput])
     }
 
     fn root(
@@ -1458,7 +1401,7 @@ impl Backend for GpuiDirectBackend {
     fn button(
         cx: &mut Setup<Self>,
         spec: ButtonSpec,
-        on_click: impl FnMut(ClickEvent, &mut Cx) + 'static,
+        events: EventHandlers,
         _ext: Self::Ext,
     ) -> Self::View {
         let role = accesskit_role(spec.role());
@@ -1474,6 +1417,7 @@ impl Backend for GpuiDirectBackend {
 
         let ncx = cx.cx().clone();
         let ambient = cx.ambient().clone();
+        let focus_key = format!("{}/{id}", scoped_id(&ncx, &spec.location.display()));
         let theme = rake_theme::resolve(cx.cx());
 
         let mut element = div().child(spec.label);
@@ -1493,12 +1437,21 @@ impl Backend for GpuiDirectBackend {
 
         ambient.log_accessibility(&element, disabled);
 
-        let events = EventHandlers {
-            on_click: Some(Box::new(on_click)),
-            ..EventHandlers::default()
-        };
+        let dispatch = Dispatch::new(Rc::new(RefCell::new(events)), &ncx, &ambient)
+            .refusing(spec.semantics.disabled);
 
-        add_events(element, events, spec.semantics.disabled, &ncx, &ambient).into_any_element()
+        observe_focus(listen(element, &dispatch), focus_key, &dispatch)
+    }
+
+    fn text_input(
+        cx: &mut Setup<Self>,
+        spec: TextInputSpec,
+        value: Signal<String>,
+        disabled: impl FnMut(&mut Cx) -> bool + 'static,
+        events: EventHandlers,
+        _ext: Self::Ext,
+    ) -> Self::View {
+        input::text_input(cx, spec, value, Box::new(disabled), events)
     }
 
     fn keyed<T, K>(

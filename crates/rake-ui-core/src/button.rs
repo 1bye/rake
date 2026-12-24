@@ -1,6 +1,6 @@
 //! Buttons.
 
-use rake::portable::{Backend, ButtonSpec, Cx, Semantics, Setup};
+use rake::portable::{Backend, ButtonSpec, Cx, EventHandlers, Semantics, Setup};
 
 use crate::behavior::{Action, Flag, press};
 use crate::tokens;
@@ -175,9 +175,9 @@ pub fn button<B: Backend>(cx: &mut Setup<B>, options: ButtonOptions) -> B::View 
     B::button(
         cx,
         spec,
-        move |_, cx| {
+        EventHandlers::click(move |_, cx| {
             press(disabled, &on_press, cx);
-        },
+        }),
         Default::default(),
     )
 }

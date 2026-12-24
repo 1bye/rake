@@ -98,6 +98,15 @@ pub(crate) const RULE_HORIZONTAL: &str = "w-full h-[1px] shrink-0 bg-line";
 /// A vertical hairline, stretched by the row that holds it.
 pub(crate) const RULE_VERTICAL: &str = "w-[1px] shrink-0 bg-line";
 
+/// A text field with its visible label above it.
+pub(crate) const FIELD_GROUP: &str = "flex flex-col gap-1";
+
+/// Geometry and type of a text field.
+pub(crate) const FIELD: &str = "px-2 py-1 rounded-control border text-body";
+
+/// The colors of a text field that takes input.
+pub(crate) const FIELD_ENABLED: &str = "border-line bg-surface text-ink focus-ring";
+
 /// One row of a list.
 pub(crate) const LIST_ROW: &str = "flex flex-row items-center gap-2 py-1";
 
@@ -140,6 +149,10 @@ mod tests {
             RULE_HORIZONTAL,
             RULE_VERTICAL,
             LIST_ROW,
+            FIELD_GROUP,
+            FIELD,
+            FIELD_ENABLED,
+            "text-caption text-ink text-ink-muted",
         ];
 
         classes.extend(

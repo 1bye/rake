@@ -87,6 +87,7 @@ fn lower_element_with_key(
         }
         ElementKind::Button => quote!(#rake::zgx::compose::button()),
         ElementKind::Entity
+        | ElementKind::Input
         | ElementKind::Native
         | ElementKind::Image
         | ElementKind::Svg

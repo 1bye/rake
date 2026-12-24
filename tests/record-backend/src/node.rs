@@ -1,11 +1,11 @@
 //! The retained tree: what [`crate::RecordBackend`] records.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rake_view_core::portable::{
-    Cx, ElementKind, EventHandlers, Role, SemanticValues, SourceLocation, Style, ThemeColor,
-    ThemeRadius,
+    Cx, ElementKind, EventHandlers, Role, SemanticValues, Signal, SourceLocation, Style, TextState,
+    ThemeColor, ThemeRadius,
 };
 
 use crate::style::Resolved;
@@ -35,14 +35,22 @@ impl Drop for OwnerGuard {
     }
 }
 
+/// What a text field node adds to its element.
+pub(crate) struct Field {
+    pub(crate) state: RefCell<TextState>,
+    pub(crate) value: Signal<String>,
+    pub(crate) disabled: Cell<bool>,
+}
+
 /// One node of the recorded tree.
 pub struct Node {
     /// What the node stands for.
     pub kind: NodeKind,
     /// The authored identifier.
     pub id: Option<String>,
-    /// The static accessible name: the `aria-label`, else a button's visible
-    /// label.
+    /// The accessible name: the `aria-label`, else a button's visible label.
+    /// A text field's child is its visible text: the value, or the placeholder
+    /// while the value is empty.
     pub aria_label: Option<String>,
     /// The authored role, else the tag's.
     pub role: Option<Role>,
@@ -57,6 +65,7 @@ pub struct Node {
     pub(crate) events: RefCell<EventHandlers>,
     /// The reactive context event handlers run in.
     pub(crate) handler_cx: Option<Cx>,
+    pub(crate) field: Option<Field>,
     pub(crate) _guard: Option<OwnerGuard>,
     /// The computed name and states, kept current by an effect.
     pub(crate) values: RefCell<SemanticValues>,
@@ -78,6 +87,7 @@ impl Node {
             children: RefCell::default(),
             events: RefCell::default(),
             handler_cx: None,
+            field: None,
             _guard: None,
             role: None,
             values: RefCell::default(),
@@ -103,11 +113,15 @@ impl Node {
     /// Whether the `disabled` state is true now.
     pub fn is_disabled(&self) -> bool {
         self.values.borrow().disabled == Some(true)
+            || self
+                .field
+                .as_ref()
+                .is_some_and(|field| field.disabled.get())
     }
 
-    /// Whether Tab stops here now.
+    /// Whether it takes focus now: a control or a text field that is enabled.
     pub fn is_focusable(&self) -> bool {
-        self.control && !self.is_disabled()
+        (self.control || self.field.is_some()) && !self.is_disabled()
     }
 
     /// A static text node, also the backend's native view for `<native>`.

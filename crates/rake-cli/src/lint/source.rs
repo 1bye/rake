@@ -124,7 +124,7 @@ impl Checker<'_> {
             && [
                 "div", "section", "span", "nav", "header", "footer", "main", "aside", "article",
                 "p", "h1", "h2", "h3", "h4", "h5", "h6", "ul", "ol", "li", "button", "img", "svg",
-                "hr", "strong", "em", "a",
+                "hr", "strong", "em", "a", "input",
             ]
             .iter()
             .any(|name| element.tag.is_ident(name));

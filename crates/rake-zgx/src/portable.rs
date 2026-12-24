@@ -16,13 +16,14 @@ use std::hash::Hash;
 use std::rc::{Rc, Weak};
 
 use rake_reactive::{
-    BackendHooks, Cx, LocalBoxFuture, Owner, Runtime, TaskCancellation, WeakRuntime,
+    BackendHooks, Cx, LocalBoxFuture, Owner, Runtime, Signal, TaskCancellation, WeakRuntime,
 };
 use rake_view_core::portable::{
-    Align, Backend, Bound, ButtonSpec, Capabilities, ClickEvent, ContainerSpec, Cursor, Direction,
-    Display, ElementKind, EventHandlers, FlexWrap, Justify, Key, KeyEvent, KeyEventKind, KeyedItem,
-    Length, Modifiers, Overflow, Point, PointerButton, Role, Semantics, Setup, SourceLocation,
-    StateVariant, Style, StyleItem, StyleProperty, TextAlign, ThemeColor, ThemeRadius, ThemeText,
+    Align, Backend, Bound, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Cursor,
+    Direction, Display, ElementKind, EventHandlers, FlexWrap, FocusEvent, InputEvent, Justify, Key,
+    KeyEvent, KeyEventKind, KeyedItem, Length, Modifiers, Overflow, Point, PointerButton,
+    PointerEvent, Role, Semantics, Setup, SourceLocation, StateVariant, Style, StyleItem,
+    StyleProperty, TextAlign, TextInputSpec, TextState, ThemeColor, ThemeRadius, ThemeText,
     Visibility, warn_unsupported,
 };
 
@@ -32,6 +33,7 @@ pub use rake_view_core::portable::{Backend as PortableBackend, Setup as Portable
 use zgx::compose::{self, View};
 use zgx::input::{
     EventPhase, InputEvent as ZgxInputEvent, Key as ZgxKey, Modifiers as ZgxModifiers,
+    PointerButton as ZgxPointerButton,
 };
 use zgx::reactive::Runtime as ZgxRuntime;
 use zgx::style::Styled;
@@ -322,6 +324,15 @@ fn portable_key(key: &ZgxKey) -> Key {
     }
 }
 
+fn portable_button(button: ZgxPointerButton) -> PointerButton {
+    match button {
+        ZgxPointerButton::Primary => PointerButton::Primary,
+        ZgxPointerButton::Secondary => PointerButton::Secondary,
+        ZgxPointerButton::Middle => PointerButton::Middle,
+        ZgxPointerButton::Other(number) => PointerButton::Other(number),
+    }
+}
+
 fn portable_key_text(key: &ZgxKey) -> Option<String> {
     match key {
         ZgxKey::Character(value) => Some(value.clone()),
@@ -347,6 +358,19 @@ fn track_pointer_position(view: View, position: Rc<Cell<Option<(f32, f32)>>>) ->
     })
 }
 
+/// One portable handler, if the element has it.
+type Handler<E> = Option<Box<dyn FnMut(E, &mut Cx)>>;
+
+/// Runs a portable handler, then applies what it wrote.
+fn deliver<E>(handler: &mut Handler<E>, event: E, owner_cx: &Cx, runtime: &Runtime) {
+    if let Some(handler) = handler {
+        let mut ncx = owner_cx.clone();
+
+        handler(event, &mut ncx);
+        runtime.flush();
+    }
+}
+
 /// Bridges portable `EventHandlers` onto zgx node listeners.
 ///
 /// Click reports the tracked pointer position and always `Primary`: zgx
@@ -357,6 +381,9 @@ fn track_pointer_position(view: View, position: Rc<Cell<Option<(f32, f32)>>>) ->
 /// zgx follows the platform habit of leaving Enter alone on a checkbox or a
 /// switch. Portable controls take both Space and Enter on every backend, so
 /// `enter` adds Enter for those two roles; it holds their disabled state.
+///
+/// `on_input` and `on_change` belong to a text field, which takes them before
+/// calling this.
 fn attach_events(
     mut view: View,
     events: EventHandlers,
@@ -366,8 +393,17 @@ fn attach_events(
 ) -> View {
     let EventHandlers {
         on_click,
+        on_secondary_click,
         on_key_down,
         on_key_up,
+        on_pointer_down,
+        on_pointer_up,
+        on_pointer_enter,
+        on_pointer_leave,
+        on_focus,
+        on_blur,
+        on_input: _,
+        on_change: _,
     } = events;
 
     if let Some(handler) = on_click {
@@ -429,8 +465,8 @@ fn attach_events(
     if on_key_down.is_some() || on_key_up.is_some() {
         let mut key_down = on_key_down;
         let mut key_up = on_key_up;
-        let keys_cx = owner_cx;
-        let keys_runtime = runtime;
+        let keys_cx = owner_cx.clone();
+        let keys_runtime = runtime.clone();
 
         view = view.on_event(move |cx| {
             if cx.phase == EventPhase::Capture {
@@ -450,30 +486,130 @@ fn attach_events(
             };
 
             let handler = match kind {
-                KeyEventKind::Down => key_down.as_mut(),
-                KeyEventKind::Up => key_up.as_mut(),
+                KeyEventKind::Down => &mut key_down,
+                KeyEventKind::Up => &mut key_up,
             };
-            let Some(handler) = handler else {
+            let event = KeyEvent {
+                kind,
+                key: portable_key(key),
+                modifiers: portable_modifiers(*modifiers),
+                text: portable_key_text(key),
+                repeat,
+            };
+
+            deliver(handler, event, &keys_cx, &keys_runtime);
+        });
+    }
+
+    if on_secondary_click.is_some()
+        || on_pointer_down.is_some()
+        || on_pointer_up.is_some()
+        || on_pointer_enter.is_some()
+        || on_pointer_leave.is_some()
+    {
+        let mut secondary = on_secondary_click;
+        let mut down = on_pointer_down;
+        let mut up = on_pointer_up;
+        let mut enter = on_pointer_enter;
+        let mut leave = on_pointer_leave;
+        // A secondary click is a secondary press and release on the element.
+        let mut armed = false;
+        // zgx's enter and leave carry no position of their own.
+        let mut position = Point { x: 0., y: 0. };
+        let pointer_cx = owner_cx.clone();
+        let pointer_runtime = runtime.clone();
+
+        view = view.on_event(move |cx| {
+            if cx.phase == EventPhase::Capture {
                 return;
+            }
+
+            let modifiers = portable_modifiers(cx.pointer_modifiers());
+            let event = |position, button| PointerEvent {
+                modifiers,
+                position,
+                button,
             };
 
-            let mut ncx = keys_cx.clone();
+            match cx.event {
+                ZgxInputEvent::PointerMove { x, y } => position = Point { x, y },
+                ZgxInputEvent::PointerDown { x, y, button } => {
+                    position = Point { x, y };
+                    armed = button == ZgxPointerButton::Secondary;
 
-            handler(
-                KeyEvent {
-                    kind,
-                    key: portable_key(key),
-                    modifiers: portable_modifiers(*modifiers),
-                    text: portable_key_text(key),
-                    repeat,
-                },
-                &mut ncx,
-            );
-            keys_runtime.flush();
+                    let event = event(position, Some(portable_button(button)));
+
+                    deliver(&mut down, event, &pointer_cx, &pointer_runtime);
+                }
+                ZgxInputEvent::PointerUp { x, y, button } => {
+                    position = Point { x, y };
+
+                    let event = event(position, Some(portable_button(button)));
+
+                    deliver(&mut up, event, &pointer_cx, &pointer_runtime);
+
+                    // The innermost element with a handler answers. Marking
+                    // the release, not stopping it, leaves `pointer-up` to
+                    // the elements around.
+                    if button == ZgxPointerButton::Secondary
+                        && std::mem::take(&mut armed)
+                        && secondary.is_some()
+                        && !cx.default_prevented()
+                    {
+                        cx.prevent_default();
+                        deliver(&mut secondary, event, &pointer_cx, &pointer_runtime);
+                    }
+                }
+                ZgxInputEvent::PointerEnter => {
+                    let event = event(position, None);
+
+                    deliver(&mut enter, event, &pointer_cx, &pointer_runtime);
+                }
+                ZgxInputEvent::PointerLeave => {
+                    armed = false;
+
+                    let event = event(position, None);
+
+                    deliver(&mut leave, event, &pointer_cx, &pointer_runtime);
+                }
+                ZgxInputEvent::PointerCancel => armed = false,
+                _ => {}
+            }
+        });
+    }
+
+    if on_focus.is_some() || on_blur.is_some() {
+        let mut focus = on_focus;
+        let mut blur = on_blur;
+
+        view = view.on_event(move |cx| {
+            if cx.phase != EventPhase::Target {
+                return;
+            }
+
+            match cx.event {
+                ZgxInputEvent::Focus => {
+                    deliver(&mut focus, FocusEvent::default(), &owner_cx, &runtime);
+                }
+                ZgxInputEvent::Blur => {
+                    deliver(&mut blur, FocusEvent::default(), &owner_cx, &runtime);
+                }
+                _ => {}
+            }
         });
     }
 
     view
+}
+
+/// What a single-line editor makes of `value`. Writing the same to its signal
+/// keeps zgx from reporting the difference back as an edit.
+fn single_line(value: String) -> String {
+    if value.contains(['\r', '\n']) {
+        value.replace(['\r', '\n'], "")
+    } else {
+        value
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1018,7 +1154,7 @@ impl Backend for ZgxBackend {
     }
 
     fn capabilities() -> Capabilities {
-        Capabilities::EMPTY
+        Capabilities::of(&[Capability::TextInput])
     }
 
     fn root(
@@ -1145,39 +1281,13 @@ impl Backend for ZgxBackend {
     fn button(
         cx: &mut Setup<Self>,
         spec: ButtonSpec,
-        mut on_click: impl FnMut(ClickEvent, &mut Cx) + 'static,
+        events: EventHandlers,
         _ext: Self::Ext,
     ) -> Self::View {
         let runtime = cx.cx().runtime();
         let ncx = cx.cx().clone();
-        let position = Rc::new(Cell::new(None::<(f32, f32)>));
-
-        let mut view = compose::button()
-            .child(compose::text(spec.label.clone()))
-            .on_click_with({
-                let position = position.clone();
-                let runtime = runtime.clone();
-                let ncx = ncx.clone();
-
-                move |modifiers| {
-                    let (x, y) = position.get().unwrap_or((0., 0.));
-                    let mut ncx = ncx.clone();
-
-                    on_click(
-                        ClickEvent {
-                            modifiers: portable_modifiers(modifiers),
-                            position: Point { x, y },
-                            button: PointerButton::Primary,
-                        },
-                        &mut ncx,
-                    );
-                    runtime.flush();
-                }
-            });
-
-        view = track_pointer_position(view, position);
-
         let zgx = cx.ambient().clone();
+        let mut view = compose::button().child(compose::text(spec.label.clone()));
 
         view = apply_zgx_style(cx.cx(), &zgx, view, &spec.style);
 
@@ -1204,11 +1314,121 @@ impl Backend for ZgxBackend {
         let view = apply_zgx_semantics(cx, view, role, Some(label), &spec.semantics);
 
         // The button keeps its own role unless one was authored.
-        if role.is_none() {
+        let view = if role.is_none() {
             view.role(zgx::semantics::Role::Button)
         } else {
             view
+        };
+
+        attach_events(view, events, None, ncx, runtime)
+    }
+
+    fn text_input(
+        cx: &mut Setup<Self>,
+        spec: TextInputSpec,
+        value: Signal<String>,
+        mut disabled: impl FnMut(&mut Cx) -> bool + 'static,
+        mut events: EventHandlers,
+        _ext: Self::Ext,
+    ) -> Self::View {
+        let zgx = cx.ambient().clone();
+        let runtime = cx.cx().runtime();
+        let ncx = cx.cx().clone();
+        let watcher = OwnerGuard::child_of(cx.cx());
+        let initial = single_line(watcher.cx.untracked(|| value.get(&watcher.cx)));
+        let shown = zgx.signal(initial.clone());
+        let locked = zgx.signal(false);
+        let state = Rc::new(RefCell::new(TextState::new(initial)));
+
+        // The application's writes, copied out to zgx.
+        watcher.cx.clone().effect({
+            let state = state.clone();
+            let shown = shown.clone();
+            let locked = locked.clone();
+
+            move |cx| {
+                let next = single_line(value.get(cx));
+
+                state.borrow_mut().write(&next);
+                shown.set(next);
+                locked.set(disabled(cx));
+            }
+        });
+
+        runtime.flush();
+
+        // The user's edits, which the editor writes to its signal.
+        let edits = zgx.effect({
+            let state = state.clone();
+            let shown = shown.clone();
+            let zgx = zgx.clone();
+            let ncx = ncx.clone();
+            let runtime = runtime.clone();
+            let mut on_input = events.on_input.take();
+
+            move || {
+                let edit = state.borrow_mut().edit(&shown.get());
+                let Some(input) = edit else {
+                    return;
+                };
+
+                // What the handler reads must not subscribe this effect.
+                zgx.untracked(|| {
+                    value.set_if_changed(&ncx, input.text.clone());
+
+                    deliver::<InputEvent>(&mut on_input, input, &ncx, &runtime);
+                    runtime.flush();
+                });
+            }
+        });
+
+        let mut view = compose::text_input(spec.aria_label.unwrap_or_default(), shown)
+            .disabled_when(move || {
+                // The editor owns what keeps it in step with the signals.
+                let _ = (&watcher, &edits);
+
+                locked.get()
+            });
+
+        if !spec.placeholder.is_empty() {
+            view = view.placeholder(spec.placeholder);
         }
+
+        view = apply_zgx_style(cx.cx(), &zgx, view, &spec.style);
+        view = apply_zgx_variants(cx.cx(), &zgx, view, &spec.style, false);
+
+        if let Some(id) = spec.id {
+            view = view.id(id);
+        }
+
+        // Before the application's own listeners, so that `change` is
+        // reported before `blur`.
+        let mut on_change = events.on_change.take();
+        let commit_cx = ncx.clone();
+        let commit_runtime = runtime.clone();
+
+        view = view.on_event(move |cx| {
+            if cx.phase != EventPhase::Target {
+                return;
+            }
+
+            if matches!(
+                cx.event,
+                ZgxInputEvent::Blur
+                    | ZgxInputEvent::KeyDown {
+                        key: ZgxKey::Enter,
+                        ..
+                    }
+            ) {
+                let change = state.borrow_mut().commit();
+
+                if let Some(change) = change {
+                    deliver(&mut on_change, change, &commit_cx, &commit_runtime);
+                }
+            }
+        });
+
+        attach_events(view, events, None, ncx, runtime)
     }
 
     fn keyed<T, K>(
@@ -1995,7 +2215,24 @@ mod tests {
                     move |shown, setup| ZgxBackend::text(setup, if shown { "on" } else { "off" }),
                 );
 
-                compose::column().children(vec![keyed, conditional])
+                let name = setup.signal(String::from("Ada"));
+                let input = ZgxBackend::text_input(
+                    setup,
+                    TextInputSpec {
+                        id: None,
+                        aria_label: Some("Name".to_owned()),
+                        placeholder: "Your name".to_owned(),
+                        class: None,
+                        style: Style::default(),
+                        location: SourceLocation::new("test", 0, 0),
+                    },
+                    name,
+                    |_| false,
+                    EventHandlers::default(),
+                    (),
+                );
+
+                compose::column().children(vec![keyed, conditional, input])
             });
             let handle = ui.mount(view);
 

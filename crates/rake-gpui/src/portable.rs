@@ -20,12 +20,12 @@ use rake_reactive::WeakRuntime;
 pub use rake_view_core::portable::{
     Align, Backend, BackendHooks, Bound, ButtonSpec, Capabilities, Capability, Children,
     ClickEvent, Color, ContainerSpec, Cursor, Cx, Direction, Display, Edges, ElementKind,
-    EventHandlers, FlexWrap, InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind,
-    KeyedItem, Length, LocalBoxFuture, Memo, Modifiers, Overflow, Owner, OwnerId, Point,
-    PointerButton, Resource, ResourceStatus, Role, Runtime, SemanticValues, Semantics, Setup,
-    Signal, SourceLocation, StateVariant, Style, StyleItem, StyleProperty, TaskCancellation,
-    TextAlign, ThemeColor, UnsupportedOperation, UtilityUse, VariantStyle, Visibility, keyed_items,
-    warn_unsupported,
+    EventHandlers, FlexWrap, FocusEvent, InputEvent, InspectionMetadata, Justify, Key, KeyEvent,
+    KeyEventKind, KeyedItem, Length, LocalBoxFuture, Memo, Modifiers, Overflow, Owner, OwnerId,
+    Point, PointerButton, PointerEvent, Resource, ResourceStatus, Role, Runtime, SemanticValues,
+    Semantics, Setup, Signal, SourceLocation, StateVariant, Style, StyleItem, StyleProperty,
+    TaskCancellation, TextAlign, TextInputSpec, ThemeColor, UnsupportedOperation, UtilityUse,
+    VariantStyle, Visibility, keyed_items, warn_unsupported,
 };
 
 pub mod gpui;
@@ -158,7 +158,7 @@ fn gpui_length(length: Length) -> ::gpui::Length {
     }
 }
 
-fn color(color: rake_view_core::portable::Color) -> ::gpui::Hsla {
+pub(crate) fn color(color: rake_view_core::portable::Color) -> ::gpui::Hsla {
     ::gpui::rgba(
         (u32::from(color.r) << 24)
             | (u32::from(color.g) << 16)
@@ -247,6 +247,21 @@ fn apply_border<E: Styled>(mut element: E, edges: rake_view_core::portable::Edge
 
 pub(crate) fn apply_style<E: Styled>(element: E, style: &Style, theme: &rake_theme::Theme) -> E {
     apply_items(element, &style.items, theme)
+}
+
+/// Applies the focus styles of `style`, for a text field whose focus is on the
+/// editor inside the styled element. Like a browser's, a field shows where
+/// typing goes however it was focused.
+pub(crate) fn apply_focused<E: Styled>(
+    mut element: E,
+    style: &Style,
+    theme: &rake_theme::Theme,
+) -> E {
+    for variant in [StateVariant::Focus, StateVariant::FocusVisible] {
+        element = apply_items(element, style.variant(variant), theme);
+    }
+
+    element
 }
 
 /// Layers the state variants of `style` over `element`.
@@ -583,21 +598,47 @@ pub(crate) fn enable_tab_navigation(window: &Window, cx: &mut App) {
     }
 }
 
-pub(crate) fn portable_click(event: &::gpui::ClickEvent) -> ClickEvent {
-    let modifiers = event.modifiers();
-    let position = event.position();
+fn portable_modifiers(modifiers: ::gpui::Modifiers) -> rake_view_core::portable::Modifiers {
+    rake_view_core::portable::Modifiers {
+        shift: modifiers.shift,
+        control: modifiers.control,
+        alt: modifiers.alt,
+        meta: modifiers.platform,
+    }
+}
 
+fn portable_point(position: ::gpui::Point<::gpui::Pixels>) -> rake_view_core::portable::Point {
+    rake_view_core::portable::Point {
+        x: position.x.as_f32(),
+        y: position.y.as_f32(),
+    }
+}
+
+pub(crate) fn portable_pointer(
+    modifiers: ::gpui::Modifiers,
+    position: ::gpui::Point<::gpui::Pixels>,
+    button: Option<::gpui::MouseButton>,
+) -> rake_view_core::portable::PointerEvent {
+    use ::gpui::{MouseButton, NavigationDirection};
+    use rake_view_core::portable::PointerButton;
+
+    rake_view_core::portable::PointerEvent {
+        modifiers: portable_modifiers(modifiers),
+        position: portable_point(position),
+        button: button.map(|button| match button {
+            MouseButton::Left => PointerButton::Primary,
+            MouseButton::Right => PointerButton::Secondary,
+            MouseButton::Middle => PointerButton::Middle,
+            MouseButton::Navigate(NavigationDirection::Back) => PointerButton::Other(3),
+            MouseButton::Navigate(NavigationDirection::Forward) => PointerButton::Other(4),
+        }),
+    }
+}
+
+pub(crate) fn portable_click(event: &::gpui::ClickEvent) -> ClickEvent {
     ClickEvent {
-        modifiers: rake_view_core::portable::Modifiers {
-            shift: modifiers.shift,
-            control: modifiers.control,
-            alt: modifiers.alt,
-            meta: modifiers.platform,
-        },
-        position: rake_view_core::portable::Point {
-            x: position.x.as_f32(),
-            y: position.y.as_f32(),
-        },
+        modifiers: portable_modifiers(event.modifiers()),
+        position: portable_point(event.position()),
         button: if event.is_right_click() {
             rake_view_core::portable::PointerButton::Secondary
         } else {
@@ -633,17 +674,10 @@ pub(crate) fn portable_key(
         value => rake_view_core::portable::Key::Other(value.to_owned()),
     };
 
-    let modifiers = keystroke.modifiers;
-
     KeyEvent {
         kind,
         key,
-        modifiers: rake_view_core::portable::Modifiers {
-            shift: modifiers.shift,
-            control: modifiers.control,
-            alt: modifiers.alt,
-            meta: modifiers.platform,
-        },
+        modifiers: portable_modifiers(keystroke.modifiers),
         text: keystroke.key_char.clone(),
         repeat,
     }

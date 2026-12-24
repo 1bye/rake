@@ -10,6 +10,7 @@ struct Form {
     open: Signal<bool>,
     chosen: Signal<u32>,
     off: Signal<bool>,
+    search: Signal<String>,
 }
 
 fn form<B: Backend>(cx: &mut Setup<B>, form: Form) -> B::View {
@@ -18,6 +19,7 @@ fn form<B: Backend>(cx: &mut Setup<B>, form: Form) -> B::View {
         open,
         chosen,
         off,
+        search,
     } = form;
 
     rake::view! { portable cx =>
@@ -33,7 +35,8 @@ fn form<B: Backend>(cx: &mut Setup<B>, form: Form) -> B::View {
                 "switch"
             </div>
             <div role="link" aria-label="Documentation" on:click={move || {}}>"docs"</div>
-            <div role="textbox" aria-label="Search">"query"</div>
+            <label id="search">"Search"</label>
+            <input aria-labelledby="search" value={search} />
             <ul aria-labelledby="settings">
                 <li aria-selected={chosen.get(cx) == 1}>"One"</li>
             </ul>
@@ -55,6 +58,7 @@ fn mount_form<H: Harness>(harness: &mut H) -> Form {
         open: harness.cx().signal(false),
         chosen: harness.cx().signal(1),
         off: harness.cx().signal(false),
+        search: harness.cx().signal(String::new()),
     };
 
     harness.mount(move |cx| form(cx, state));
@@ -95,7 +99,7 @@ pub fn roles_names_and_states_are_reported<H: Harness>(harness: &mut H) -> Outco
     ensure_eq!(
         node(harness, "textbox")?,
         Accessible::new("textbox", "Search"),
-        "a text box"
+        "a text field labelled by another element"
     );
     ensure_eq!(
         node(harness, "list")?.name,
@@ -240,6 +244,7 @@ fn focused<H: Harness>(harness: &mut H) -> Option<usize> {
 
 pub fn tab_and_shift_tab_move_focus<H: Harness>(harness: &mut H) -> Outcome {
     let (hits, off) = mount_controls(harness);
+
     let back = Modifiers {
         shift: true,
         ..Modifiers::default()
@@ -288,6 +293,76 @@ pub fn focus_visible_style_follows_the_keyboard<H: Harness>(harness: &mut H) -> 
     Ok(())
 }
 
+/// A text field between two buttons.
+fn field<B: Backend>(cx: &mut Setup<B>, value: Signal<String>, off: Signal<bool>) -> B::View {
+    rake::view! { portable cx =>
+        <div class="flex flex-col gap-2">
+            <button class="bg-accent w-40 h-6 focus-visible:bg-danger" on:click={move || {}}>
+                "before"
+            </button>
+            <input
+                class="bg-surface-raised w-40 h-6 focus-visible:bg-danger disabled:bg-line"
+                aria-label="Name"
+                value={value}
+                disabled={off.get(cx)}
+            />
+            <button class="bg-accent w-40 h-6 focus-visible:bg-danger" on:click={move || {}}>
+                "after"
+            </button>
+        </div>
+    }
+}
+
+pub fn tab_moves_through_a_text_field<H: Harness>(harness: &mut H) -> Outcome {
+    let value = harness.cx().signal(String::new());
+    let off = harness.cx().signal(false);
+
+    let back = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+
+    harness.mount(move |cx| field(cx, value, off));
+
+    for expected in [1, 2] {
+        harness.press(Key::Tab);
+        ensure_eq!(focused(harness), Some(expected), "Tab moves forwards");
+    }
+
+    harness.type_text("x");
+    ensure_eq!(
+        value.get(&harness.cx()),
+        "x".to_owned(),
+        "the focused field"
+    );
+
+    harness.press(Key::Tab);
+    ensure_eq!(focused(harness), Some(3), "Tab leaves the field");
+
+    for expected in [2, 1] {
+        harness.key_down(Key::Tab, back, false);
+        harness.key_up(Key::Tab, back);
+        ensure_eq!(
+            focused(harness),
+            Some(expected),
+            "Shift-Tab moves backwards"
+        );
+    }
+
+    off.set(&harness.cx(), true);
+    harness.settle();
+    ensure_eq!(
+        harness.marked(ThemeColor::Line).len(),
+        1,
+        "the disabled style of a field"
+    );
+
+    harness.press(Key::Tab);
+    ensure_eq!(focused(harness), Some(3), "Tab skips a disabled field");
+
+    Ok(())
+}
+
 fn styled<B: Backend>(cx: &mut Setup<B>, off: Signal<bool>) -> B::View {
     rake::view! { portable cx =>
         <div class="flex flex-col">
@@ -323,7 +398,7 @@ pub fn hover_and_active_styles_follow_the_pointer<H: Harness>(harness: &mut H) -
 
     let (x, y) = only(harness, ThemeColor::Accent)?.center();
 
-    harness.pointer_move(x, y);
+    harness.move_pointer(x, y);
     only(harness, ThemeColor::Danger)?;
 
     harness.pointer_down(x, y);
@@ -345,7 +420,7 @@ pub fn disabled_style_replaces_hover<H: Harness>(harness: &mut H) -> Outcome {
 
     let (x, y) = only(harness, ThemeColor::SurfaceRaised)?.center();
 
-    harness.pointer_move(x, y);
+    harness.move_pointer(x, y);
     only(harness, ThemeColor::SurfaceRaised)?;
     ensure!(
         harness.marked(ThemeColor::Danger).is_empty(),
@@ -359,7 +434,7 @@ pub fn disabled_style_replaces_hover<H: Harness>(harness: &mut H) -> Outcome {
     harness.settle();
     only(harness, ThemeColor::Accent)?;
 
-    harness.pointer_move(x, y);
+    harness.move_pointer(x, y);
     only(harness, ThemeColor::Danger)?;
 
     Ok(())

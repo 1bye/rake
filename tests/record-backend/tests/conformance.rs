@@ -114,12 +114,9 @@ impl Harness for Record {
             .pointer(x, y, PointerButton::Secondary, Modifiers::default());
     }
 
-    fn pointer_move(&mut self, x: f32, y: f32) {
-        self.host.pointer_move(x, y);
-    }
-
     fn pointer_down(&mut self, x: f32, y: f32) {
-        self.host.pointer_down(x, y);
+        self.host
+            .pointer_down(x, y, PointerButton::Primary, Modifiers::default());
     }
 
     fn pointer_up(&mut self, x: f32, y: f32) {
@@ -133,6 +130,14 @@ impl Harness for Record {
 
     fn key_up(&mut self, key: Key, modifiers: Modifiers) {
         self.key(KeyEventKind::Up, key, modifiers, false);
+    }
+
+    fn move_pointer(&mut self, x: f32, y: f32) {
+        self.host.move_pointer(x, y);
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.host.type_text(text);
     }
 
     fn accessibility(&mut self) -> Option<Vec<Accessible>> {

@@ -9,6 +9,7 @@ pub mod conditional;
 pub mod context;
 pub mod controls;
 pub mod events;
+pub mod input;
 pub mod keyed;
 pub mod reactivity;
 pub mod resources;

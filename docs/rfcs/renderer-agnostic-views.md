@@ -257,29 +257,54 @@ A backend-specific requirement can still be expressed by choosing a typed native
 Portable events use owned neutral data and one context type:
 
 ```rust
-pub struct ClickEvent {
-    pub modifiers: Modifiers,
-    pub position: Point,
-    pub button: PointerButton,
-}
-
-pub enum KeyEventKind { Down, Up }
-pub struct KeyEvent {
-    pub kind: KeyEventKind,
-    pub key: Key,
-    pub modifiers: Modifiers,
-    pub text: Option<SharedText>,
-}
+pub struct ClickEvent { pub modifiers: Modifiers, pub position: Point, pub button: PointerButton }
+pub struct PointerEvent { pub modifiers: Modifiers, pub position: Point, pub button: Option<PointerButton> }
+pub struct KeyEvent { pub kind: KeyEventKind, pub key: Key, pub modifiers: Modifiers, pub text: Option<String>, pub repeat: bool }
+pub struct FocusEvent {}
+pub struct InputEvent { pub text: String }
 ```
 
-Handlers accept zero arguments for simple activation or `(event, cx)` for control:
+| Markup | Event | Elements | Runs when | Bubbles |
+| --- | --- | --- | --- | --- |
+| `on:click` | `ClickEvent` | containers, buttons | primary click, or Enter and Space on a focused control | yes |
+| `on:secondary-click` | `PointerEvent` | containers, buttons, inputs | secondary press and release on the element | yes, the innermost handler answers |
+| `on:key-down`, `on:key-up` | `KeyEvent` | containers, buttons, inputs | a key while focus is here or inside | yes |
+| `on:pointer-down`, `on:pointer-up` | `PointerEvent` | containers, buttons, inputs | any button is pressed or released | yes |
+| `on:pointer-enter`, `on:pointer-leave` | `PointerEvent` | containers, buttons, inputs | the pointer crosses the element's box; moving between its children reports nothing | no |
+| `on:focus`, `on:blur` | `FocusEvent` | buttons, inputs | the element takes or loses focus | no |
+| `on:input` | `InputEvent` | inputs | after each edit the user makes | no |
+| `on:change` | `InputEvent` | inputs | Enter or blur, if the user's edits changed the value | no |
+
+Handlers accept `()`, `(cx)` or `(event, cx)`. On a component tag, `on:pointer-down`
+is the `on_pointer_down` prop.
+
+`on:secondary-click` is its own event: `on:click` never reports the secondary
+button. `on:focus` and `on:blur` are compile errors on a container, `on:input`
+and `on:change` anywhere but an `<input>`, and `on:click` on an `<input>`.
+
+### Text input
 
 ```rust
-on:click={move || increment()}
-on:key-down={move |event, cx| if event.key == Key::Escape { close(cx) }}
+<input aria-label="Name" value={name} placeholder="Your name" disabled={locked.get(cx)} />
 ```
 
-The lowering translates GPUI's `(event, window, app)` handlers and zgx's `EventContext` into this shape. Backend-only data stays in backend extension traits. Installing a valid portable event unsupported by a backend follows the same skip-and-warn degradation rule; events the platform can produce must not be silently dropped.
+`value` is a `Signal<String>`, required, and so is a name: a literal
+`aria-label` or an `aria-labelledby`. State variants apply to the field, and
+`focus:` shows however focus arrived. The field follows the application's writes and writes the user's edits back before
+`on:input` runs. An application write is not an edit: it reports nothing. A
+write made while the user has uncommitted edits, such as a filter applied in
+`on:input`, leaves those edits to be committed. On blur, `on:change` runs before
+`on:blur`.
+
+The backend hook is `Backend::text_input`. Its default skips the element with one
+warning per source site, and a backend with a field advertises
+`Capability::TextInput`. `view!(gpui ...)` and `view!(zgx => ...)` reject
+`<input>`: it belongs to the portable path.
+
+The lowering translates each platform's events into these types. Backend-only
+data stays in backend extension traits. A valid portable event that a backend
+cannot deliver follows the skip-and-warn rule (`EventHandlers::names` lists what
+was installed); events the platform can produce must not be silently dropped.
 
 ### Roles, names and states
 
@@ -297,8 +322,8 @@ a name that has to be computed or cross components goes through `aria-label`.
 
 An element with a control role (`button`, `checkbox`, `switch`, `link`, `tab`)
 and a handler is one control: it takes focus, and Enter or Space activate it as
-the platform does. A disabled element keeps its place and name, runs no
-handler and is skipped by Tab.
+the platform does. A disabled element keeps its place and name, runs no click,
+key or press handler and is skipped by Tab.
 
 Neutrally these are `Semantics` on `ContainerSpec` and `ButtonSpec`, with each
 value a `Bound<T>`: fixed, or a closure a backend calls in an effect.
@@ -997,15 +1022,15 @@ Remaining gaps:
   would freeze bound text at its first value. Step 9 must migrate zgx call
   sites to neutral signals or add a zgx-to-neutral read bridge (see
   `docs/backends/zgx-parity.md`).
-- `expand_zgx`-only surface (`on:event` raw streams, pointer/focus/blur/
-  text events, extra aria attributes, `style` closures) stays rejected by
-  the portable vocabulary at compile time — a vocabulary decision, not an
-  adapter gap.
+- `expand_zgx`-only surface (`on:event` raw streams, extra aria
+  attributes, `style` closures) stays rejected by the portable vocabulary at
+  compile time — a vocabulary decision, not an adapter gap. Pointer, focus,
+  blur and text events joined the vocabulary later (see portable input and
+  events).
 - Scroll regions warn once (`Capability::Scroll` not advertised); shadows,
   selected-text color, percent font sizes/gaps/radii and mixed-unit border
   widths warn once; click position is the last tracked pointer position
-  and button is always `Primary`; secondary-button activation is not
-  reported.
+  and the `on:click` button is always `Primary`.
 - `Capability::Inspection` remains unadvertised; zgx has no inspector
   protocol.
 
@@ -1089,16 +1114,17 @@ three backends.
 
 | Widget | GPUI direct | zgx | record backend |
 | --- | --- | --- | --- |
-| `Button` (primary, secondary, ghost, danger; disabled; icon-only) | works; names not observable | works | works |
+| `Button` (primary, secondary, ghost, danger; disabled; icon-only) | works | works | works |
 | `Text` (body, label, caption, heading; tones; bound) | works | works | works |
 | `Stack` (row, column, gap, padding, page and card surfaces) | works | works | works |
 | `Divider` (horizontal, vertical) | works | works | works |
-| `Checkbox` | works; names not observable | works | works |
+| `Checkbox` | works | works | works |
 | `list` (keyed rows) | works | works; see item data below | works |
-| Text input | blocked | blocked | blocked |
+| `TextInput` (label, placeholder, disabled, `on_input`, `on_change`) | works | works | works |
 
-GPUI exposes no accessibility tree headlessly, so the two cases that read
-accessible names are known gaps there.
+GPUI builds no accessibility tree headlessly, so its harness reads the role,
+name and states each element was given. A text field's node is made by the
+field itself, so there the harness reads what the field was given.
 
 `examples/portable-widgets` is shared by `portable-widgets-gpui` and
 `portable-widgets-zgx`.
@@ -1117,7 +1143,7 @@ accessible names are known gaps there.
 
 | Gap | Effect on widgets |
 | --- | --- |
-| No constructor or events for text input. `Capability::TextInput`, `TextArea` and `InputEvent` exist, but `Backend` cannot build or observe a field. | `Input` and editors are blocked. |
+| No textarea, selection or caret API, password or input types. | Editors stay backend-specific. |
 | No focus handles, autofocus or arrow movement between items. | No radio group, menu or list navigation. |
 | No `<a href>`: a link is `role="link"` with a handler. | Links have no destination a backend can show. |
 | No `<label for>`, and `aria-labelledby` takes literal ids of the same `view!`. | A component cannot be named by a label outside it. |
@@ -1171,14 +1197,13 @@ Implemented:
 | 4. Keyed | order, state, disposal, per-row events, item data, layout, duplicate keys | layout | layout, item data |
 | 5. Conditional/match | ownership, state, guards, layout participation | none | none |
 | 6. Style/layout | spacing, sizing, flex, color, border, radius, theme replacement | none | none |
-| 7. Events | click data, first click after mount, secondary click, key bubbling, keyboard activation, Tab and Shift-Tab, disabled controls, hover, active and focus-visible styles | secondary click | secondary click |
+| 7. Events | click data, first click after mount, secondary click, pointer down/up/enter/leave, focus, blur, text input, key bubbling, keyboard activation, Tab and Shift-Tab, disabled controls, hover, active and focus-visible styles | none | none |
 | 8. Context | components, keyed rows, branches, markup children | markup children | markup children |
 | 9. `RouteMount`/`WindowHost` | not covered: portable views have no route or window contract yet | | |
 | 10. Checkpoint/reload | not covered: no backend claims it for portable views | | |
 | 11. Unsupported behavior | one warning per source site, content kept, capability queries, inspection record | inspection record | inspection record |
 
-Pointer, focus and input events are not in the portable vocabulary, so area 7
-covers pointer and focus only through the styles they select. Context interruption at native boundaries is not tested.
+Context interruption at native boundaries is not tested.
 
 Fixed while adding the suite:
 
@@ -1202,8 +1227,8 @@ Open gaps:
   `flex-row` or `gap` does not reach them.
 - Both: `{children}` markup is built under the caller's owner, so a compound
   component cannot provide context to it.
-- Both: secondary click is never delivered, and skipped items are not
-  recorded for inspection.
+- Both: skipped items are not recorded for inspection. (Secondary click was
+  also missing until portable input and events.)
 - GPUI: the test platform never builds an accessibility tree, so the suite
   reads the role, name and states each element was given, not a platform tree.
 - GPUI: dropping a `DirectRoot` does not dispose the owner it was given; its
@@ -1222,7 +1247,7 @@ executor. CI runs it in the `portable` job.
 
 Results:
 
-- Conformance suite: 65 cases, 64 pass. One known gap,
+- Conformance suite: 78 cases, 77 pass. One known gap,
   `context_reaches_children_passed_as_markup`, which every backend has.
 - `examples/portable-counter` (the component, the leaf component and the view
   helper) mounts and responds unchanged. Its only skipped utility is
@@ -1299,9 +1324,10 @@ cleanups of owners that were never disposed; a `DirectRoot` still does not
 dispose its owner on release. An application closure or future that captures a
 `Cx` and is stored in the same runtime keeps it alive until it is dropped.
 
-Not exercised: text measurement and drawing, text input and pointer events
-(outside the vocabulary), a platform accessibility tree, a native widget system
-behind `embed_native`, `RouteMount`/`WindowHost`, and checkpoint/reload.
+Not exercised: text measurement and drawing, IME composition, a platform
+accessibility tree, a native widget system behind `embed_native`,
+`RouteMount`/`WindowHost`, and checkpoint/reload. (Text input and pointer events
+joined the vocabulary later.)
 
 Recommendation: the contract is ready for a third backend to be written on
 public APIs, as an experiment pinned to this repository. It is not ready to be
@@ -1338,3 +1364,45 @@ The concrete `view!(zgx => …)` loop follows the same rule: items are
 `KeyedItem`, an equal row keeps its node, and a changed item replaces the row
 node. It has no neutral owners, so state local to the replaced node (component
 signals, focus) is not carried over.
+
+## Portable input and events status (t3/portable-input)
+
+Added pointer down/up/enter/leave, secondary click, focus, blur, `on:input`,
+`on:change` and a single-line `<input>` on GPUI direct, zgx and the record
+backend, plus the `TextInput` widget in `rake-ui-core`. This unblocks text input
+from phase 6. Section 3 describes the vocabulary. The same conformance cases run
+on all three backends.
+
+| Feature | GPUI direct | zgx | record backend |
+| --- | --- | --- | --- |
+| click, secondary click, key down/up | works | works | works |
+| pointer down/up | works | works | works |
+| pointer enter/leave | works | works; position is limited | works |
+| focus, blur | works | works | works |
+| `<input>`, input, change | works (GPUI Base field) | works (zgx editor) | works (test double) |
+| accessible name of the input | works; observed as what the field is given | works | works |
+
+Signature changes for backends: `Backend::button` takes `EventHandlers` instead
+of a click closure, and `Backend::text_input` is a new provided method.
+
+Known gaps:
+
+- IME composition is not tested on any backend, and no composition events are
+  reported.
+- No selection or caret API, no multiline, no password or other input types.
+  Line breaks in a written value are not shown.
+- zgx enter and leave events carry no position of their own: they report the
+  last position the element saw, which is the origin before it saw any.
+- GPUI: keys that the field binds, such as Backspace and the arrows, do not
+  reach `on:key-down`.
+- The keyboard context-menu key does not run `on:secondary-click`.
+- Blur may not be reported when the focused element is removed.
+- Deactivating the window blurs on GPUI and zgx, which also commits the field.
+- A press on something that cannot take focus keeps focus on GPUI; the record
+  backend blurs.
+- GPUI keeps one hover listener per element, so `gpui:on-hover` with
+  `on:pointer-enter` or `on:pointer-leave` on one element is a compile error.
+- `TextInput` with a reactive `disabled` rebuilds the field when the flag flips,
+  like the other controls.
+- The example windows have not been checked by eye: captures under Xvfb were
+  black.

@@ -8,15 +8,15 @@
 //!
 //! - [`behavior`]: what a control does, with no view in it.
 //! - [`tokens`]: which theme-token utilities each widget paints with.
-//! - [`button`], [`text`], [`stack`], [`divider`], [`checkbox`] and [`list`]:
-//!   the widgets, built from portable primitives.
+//! - [`button`], [`text`], [`stack`], [`divider`], [`checkbox`], [`text_input`]
+//!   and [`list`]: the widgets, built from portable primitives.
 //!
 //! # Calling a widget
 //!
 //! Each widget is a function over a [`Setup`](rake::portable::Setup). Portable
 //! `view!` markup cannot splice an already built view, so every widget except
 //! the generic list is also a component tag ([`Button`], [`Text`], [`Stack`],
-//! [`Divider`], [`Checkbox`]). Importing a tag also needs its generated
+//! [`Divider`], [`Checkbox`], [`TextInput`]). Importing a tag also needs its generated
 //! `…Props` type in scope.
 //!
 //! # Identity
@@ -28,6 +28,7 @@
 //!
 //! - A control takes focus, Tab reaches it, and the keyboard activates it.
 //!   Widgets add no key handlers of their own, so a key never activates twice.
+//!   A text field is the backend's own.
 //! - A control has the role of what it is, button or checkbox, and reports its
 //!   `checked` and `disabled` states rather than spelling them in its name.
 //! - A control always has an accessible name. An icon-only button cannot be
@@ -45,6 +46,7 @@ pub mod divider;
 pub mod list;
 pub mod stack;
 pub mod text;
+pub mod text_input;
 pub mod tokens;
 
 pub use behavior::{Action, Change, Flag};
@@ -54,5 +56,6 @@ pub use divider::{Divider, DividerProps, Orientation, divider};
 pub use list::{ListOptions, list};
 pub use stack::{Axis, Stack, StackOptions, StackProps, Surface, stack};
 pub use text::{Text, TextOptions, TextProps, TextRole, Tone, text};
+pub use text_input::{TextInput, TextInputOptions, TextInputProps, text_input};
 
 pub use rake_theme::SpacingStep;

@@ -14,6 +14,7 @@ pub(super) enum Tag {
     List,
     ListItem,
     Button,
+    Input,
     Image,
     Svg,
     Rule,
@@ -68,6 +69,7 @@ impl Tag {
             "ul" | "ol" => Self::List,
             "li" => Self::ListItem,
             "button" => Self::Button,
+            "input" => Self::Input,
             "img" => Self::Image,
             "svg" => Self::Svg,
             "hr" => Self::Rule,
@@ -99,6 +101,7 @@ impl Tag {
 
     pub fn leaf_message(self) -> Option<&'static str> {
         match self {
+            Self::Input => Some("input cannot have children"),
             Self::Image => Some("img cannot have children"),
             Self::Svg => Some("svg cannot have children"),
             Self::Rule => Some("hr cannot have children"),

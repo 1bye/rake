@@ -36,8 +36,9 @@ use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 
 use ::gpui::{
-    App, AsyncApp, Context, Div, Element as _, ElementId, EntityId, FocusHandle, Global,
-    KeyContext, Role, ScrollHandle, SharedString, Stateful, Window, accesskit, div, prelude::*,
+    AnyElement, App, AsyncApp, Context, Div, Element as _, ElementId, EntityId, FocusHandle,
+    Global, KeyContext, Role, ScrollHandle, SharedString, Stateful, Window, accesskit, div,
+    prelude::*,
 };
 
 use rake_reactive::{Cx, Memo, Runtime, Signal, Subscription, Tracking};
@@ -52,7 +53,9 @@ use super::{
     enable_tab_navigation,
 };
 
-use crate::portable_direct::{GpuiAmbient, GpuiDirectBackend, add_events, base_container};
+use crate::portable_direct::{
+    Dispatch, GpuiAmbient, GpuiDirectBackend, add_events, base_container, listen, scoped_id,
+};
 
 struct HostState {
     cx: Cx,
@@ -391,29 +394,93 @@ pub fn button(
     element
 }
 
+/// A control takes the keyboard, unless it is disabled.
+fn focusable_control(
+    element: Stateful<Div>,
+    cx: &mut Setup<GpuiDirectBackend>,
+    disabled: Option<&Bound<bool>>,
+) -> Stateful<Div> {
+    if !matches!(
+        element.a11y_role(),
+        Some(Role::Button | Role::CheckBox | Role::Switch | Role::Link | Role::Tab)
+    ) {
+        return element;
+    }
+
+    let disabled = disabled.is_some_and(|disabled| disabled.get(cx.cx()));
+
+    element.focusable().tab_stop(!disabled)
+}
+
 /// Attaches the portable `on:` handlers of one `view!(gpui …)` element.
 #[doc(hidden)]
 pub fn events(
-    mut element: Stateful<Div>,
+    element: Stateful<Div>,
     cx: &mut Setup<GpuiDirectBackend>,
     events: EventHandlers,
     disabled: Option<Bound<bool>>,
 ) -> Stateful<Div> {
     let ambient = cx.ambient().clone();
-
-    // A control takes the keyboard.
-    if matches!(
-        element.a11y_role(),
-        Some(Role::Button | Role::CheckBox | Role::Switch | Role::Link | Role::Tab)
-    ) {
-        let disabled = disabled
-            .as_ref()
-            .is_some_and(|disabled| disabled.get(cx.cx()));
-
-        element = element.focusable().tab_stop(!disabled);
-    }
+    let element = focusable_control(element, cx, disabled.as_ref());
 
     add_events(element, events, disabled, cx.cx(), &ambient)
+}
+
+/// Qualifies an element's id with its owner, for the hover state GPUI keeps by
+/// id, which `for` rows built at one location must not share.
+#[doc(hidden)]
+pub fn hover_id(
+    cx: &mut Setup<GpuiDirectBackend>,
+    id: &mut Option<String>,
+    fallback_id: &'static str,
+) {
+    *id = Some(scoped_id(cx.cx(), id.as_deref().unwrap_or(fallback_id)));
+}
+
+/// The key one element's focus handle is kept under.
+#[doc(hidden)]
+pub fn focus_key(
+    cx: &mut Setup<GpuiDirectBackend>,
+    id: Option<&str>,
+    fallback_id: &'static str,
+) -> String {
+    format!(
+        "{}/{}",
+        scoped_id(cx.cx(), fallback_id),
+        id.unwrap_or_default()
+    )
+}
+
+/// The focus listeners of one `view!(gpui …)` element, attached once it has its
+/// children.
+#[doc(hidden)]
+pub struct FocusTarget {
+    key: String,
+    dispatch: Dispatch,
+}
+
+/// [`events`] for an element that also reports focus changes.
+#[doc(hidden)]
+pub fn focus_events(
+    element: Stateful<Div>,
+    cx: &mut Setup<GpuiDirectBackend>,
+    events: EventHandlers,
+    disabled: Option<Bound<bool>>,
+    key: String,
+) -> (Stateful<Div>, FocusTarget) {
+    let ambient = cx.ambient().clone();
+    let element = focusable_control(element, cx, disabled.as_ref());
+
+    let dispatch =
+        Dispatch::new(Rc::new(RefCell::new(events)), cx.cx(), &ambient).refusing(disabled);
+
+    (listen(element, &dispatch), FocusTarget { key, dispatch })
+}
+
+/// Finishes an element built by [`focus_events`].
+#[doc(hidden)]
+pub fn observe_focus(element: Stateful<Div>, target: FocusTarget) -> AnyElement {
+    crate::portable_direct::observe_focus(element, target.key, &target.dispatch)
 }
 
 /// Warns when `view!(gpui …)` is built where nothing observes its reads.

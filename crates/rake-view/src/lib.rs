@@ -1728,32 +1728,208 @@ pub mod portable {
         pub repeat: bool,
     }
 
-    /// Owned neutral text-input change data.
-    #[derive(Clone, Debug, PartialEq)]
+    /// Owned neutral text-input data: the field's whole value.
+    ///
+    /// `on:input` reports it after every edit the user makes. `on:change`
+    /// reports it once the edit is committed, by Enter or by the field losing
+    /// focus. Writes the application makes to the bound signal report neither.
+    /// Selection and composition are not part of it.
+    #[derive(Clone, Debug, PartialEq, Eq)]
     pub struct InputEvent {
-        /// Current committed text.
+        /// The field's value.
         pub text: String,
+    }
+
+    /// Owned neutral pointer data.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct PointerEvent {
+        /// Active modifiers.
+        pub modifiers: Modifiers,
+        /// Pointer position in window coordinates.
+        pub position: Point,
+        /// The button pressed or released; `None` for enter and leave.
+        pub button: Option<PointerButton>,
+    }
+
+    /// Owned neutral focus change data. It carries nothing yet: which of
+    /// `on:focus` and `on:blur` ran says what happened.
+    #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+    #[non_exhaustive]
+    pub struct FocusEvent {}
+
+    /// When a text field's `on:input` and `on:change` fire.
+    ///
+    /// Backends keep one per field, so the rule is written once.
+    #[doc(hidden)]
+    #[derive(Debug, Default)]
+    pub struct TextState {
+        shown: String,
+        committed: String,
+        edited: bool,
+    }
+
+    impl TextState {
+        /// A field first showing `value`.
+        pub fn new(value: impl Into<String>) -> Self {
+            let value = value.into();
+
+            Self {
+                shown: value.clone(),
+                committed: value,
+                edited: false,
+            }
+        }
+
+        /// The value the field shows.
+        pub fn shown(&self) -> &str {
+            &self.shown
+        }
+
+        /// The application wrote `value`. Returns whether the field must be
+        /// updated to show it.
+        pub fn write(&mut self, value: &str) -> bool {
+            if self.shown == value {
+                return false;
+            }
+
+            value.clone_into(&mut self.shown);
+
+            // A write on top of an uncommitted edit, such as a filter applied
+            // in `on:input`, leaves the edit to be committed.
+            if !self.edited {
+                value.clone_into(&mut self.committed);
+            }
+
+            true
+        }
+
+        /// The user changed the field to `value`. Returns the event to report,
+        /// or `None` when the field already showed it.
+        pub fn edit(&mut self, value: &str) -> Option<InputEvent> {
+            if self.shown == value {
+                return None;
+            }
+
+            value.clone_into(&mut self.shown);
+            self.edited = true;
+
+            Some(InputEvent {
+                text: self.shown.clone(),
+            })
+        }
+
+        /// Enter or blur. Returns the change to report, if the user's edits
+        /// left a value other than the last committed one.
+        pub fn commit(&mut self) -> Option<InputEvent> {
+            if !std::mem::take(&mut self.edited) || self.shown == self.committed {
+                return None;
+            }
+
+            self.committed.clone_from(&self.shown);
+
+            Some(InputEvent {
+                text: self.shown.clone(),
+            })
+        }
     }
 
     type ClickCallback = Box<dyn FnMut(ClickEvent, &mut Cx)>;
     type KeyCallback = Box<dyn FnMut(KeyEvent, &mut Cx)>;
+    type PointerCallback = Box<dyn FnMut(PointerEvent, &mut Cx)>;
+    type FocusCallback = Box<dyn FnMut(FocusEvent, &mut Cx)>;
+    type InputCallback = Box<dyn FnMut(InputEvent, &mut Cx)>;
 
     /// Owned portable event handlers attachable to semantic elements.
+    ///
+    /// | Handler | Fires | Bubbles |
+    /// | --- | --- | --- |
+    /// | `on_click` | primary click, or Enter and Space on a focused button | yes |
+    /// | `on_secondary_click` | the secondary button pressed and released on the element; never `on_click` | yes |
+    /// | `on_key_down`, `on_key_up` | a key on the focused element | yes |
+    /// | `on_pointer_down`, `on_pointer_up` | any button on the element | yes |
+    /// | `on_pointer_enter`, `on_pointer_leave` | the pointer crosses the element's box; moving between its children reports nothing | no |
+    /// | `on_focus`, `on_blur` | a button or text field takes or loses focus | no |
+    /// | `on_input`, `on_change` | a text field, see [`InputEvent`] | no |
     #[derive(Default)]
     pub struct EventHandlers {
         /// Click/activation handler.
         pub on_click: Option<ClickCallback>,
+        /// Secondary-button (context) click handler.
+        pub on_secondary_click: Option<PointerCallback>,
         /// Key-down handler.
         pub on_key_down: Option<KeyCallback>,
         /// Key-up handler.
         pub on_key_up: Option<KeyCallback>,
+        /// Pointer button press handler.
+        pub on_pointer_down: Option<PointerCallback>,
+        /// Pointer button release handler.
+        pub on_pointer_up: Option<PointerCallback>,
+        /// Pointer entering the element.
+        pub on_pointer_enter: Option<PointerCallback>,
+        /// Pointer leaving the element.
+        pub on_pointer_leave: Option<PointerCallback>,
+        /// The element took focus.
+        pub on_focus: Option<FocusCallback>,
+        /// The element lost focus.
+        pub on_blur: Option<FocusCallback>,
+        /// The user edited a text field.
+        pub on_input: Option<InputCallback>,
+        /// The user committed a text field's edit.
+        pub on_change: Option<InputCallback>,
     }
 
     impl EventHandlers {
+        /// Only an activation handler.
+        pub fn click(on_click: impl FnMut(ClickEvent, &mut Cx) + 'static) -> Self {
+            Self {
+                on_click: Some(Box::new(on_click)),
+                ..Self::default()
+            }
+        }
+
         /// Whether no handler is installed.
         pub fn is_empty(&self) -> bool {
-            self.on_click.is_none() && self.on_key_down.is_none() && self.on_key_up.is_none()
+            self.names().next().is_none()
         }
+
+        /// The markup spelling of every installed handler, for a backend that
+        /// has to report the ones it skips.
+        pub fn names(&self) -> impl Iterator<Item = &'static str> {
+            [
+                (self.on_click.is_some(), "on:click"),
+                (self.on_secondary_click.is_some(), "on:secondary-click"),
+                (self.on_key_down.is_some(), "on:key-down"),
+                (self.on_key_up.is_some(), "on:key-up"),
+                (self.on_pointer_down.is_some(), "on:pointer-down"),
+                (self.on_pointer_up.is_some(), "on:pointer-up"),
+                (self.on_pointer_enter.is_some(), "on:pointer-enter"),
+                (self.on_pointer_leave.is_some(), "on:pointer-leave"),
+                (self.on_focus.is_some(), "on:focus"),
+                (self.on_blur.is_some(), "on:blur"),
+                (self.on_input.is_some(), "on:input"),
+                (self.on_change.is_some(), "on:change"),
+            ]
+            .into_iter()
+            .filter_map(|(installed, name)| installed.then_some(name))
+        }
+    }
+
+    /// A neutral single-line text input description.
+    #[derive(Clone, Debug, Default)]
+    pub struct TextInputSpec {
+        /// Stable identifier.
+        pub id: Option<String>,
+        /// Accessible name. Portable markup requires one, as the vocabulary
+        /// has no label association.
+        pub aria_label: Option<String>,
+        /// Text shown while the value is empty. It is not part of the value.
+        pub placeholder: String,
+        /// Class utilities authored on the input.
+        pub class: Option<String>,
+        /// Typed style interpreted from validated utilities or supplied directly.
+        pub style: Style,
+        /// Authored element location.
+        pub location: SourceLocation,
     }
 
     /// A named optional backend capability.
@@ -2090,17 +2266,45 @@ pub mod portable {
             compute: impl FnMut(&mut Cx) -> String + 'static,
         ) -> Self::View;
 
-        /// Builds a button; the handler receives normalized click data and the reactive context.
+        /// Builds a button; handlers receive normalized data and the reactive context.
         ///
         /// A button takes focus when activated by pointer, and Enter or Space
-        /// on a focused button activate it. Key events bubble from it through
-        /// the enclosing containers' handlers.
+        /// on a focused button activate it through `events.on_click`. Key
+        /// events bubble from it through the enclosing containers' handlers.
+        ///
+        /// A backend that cannot deliver one of the other handlers skips it
+        /// with [`warn_unsupported`], naming it as [`EventHandlers::names`]
+        /// does.
         fn button(
             cx: &mut Setup<Self>,
             spec: ButtonSpec,
-            on_click: impl FnMut(ClickEvent, &mut Cx) + 'static,
+            events: EventHandlers,
             ext: Self::Ext,
         ) -> Self::View;
+
+        /// Builds a single-line text field bound both ways to `value`.
+        ///
+        /// The field shows `value`, follows the application's writes to it,
+        /// and writes the user's edits back before `events.on_input` runs.
+        /// While `disabled` returns `true` it takes no input.
+        ///
+        /// Backends that have a text field advertise
+        /// [`Capability::TextInput`]. The default skips the element with one
+        /// warning per source site.
+        fn text_input(
+            cx: &mut Setup<Self>,
+            spec: TextInputSpec,
+            value: Signal<String>,
+            disabled: impl FnMut(&mut Cx) -> bool + 'static,
+            events: EventHandlers,
+            ext: Self::Ext,
+        ) -> Self::View {
+            let _ = (value, disabled, events, ext);
+
+            warn_unsupported(Self::NAME, "input", &spec.location);
+
+            Self::text(cx, "")
+        }
 
         /// Builds a keyed list whose membership recomputes reactively.
         ///
@@ -2361,6 +2565,37 @@ pub mod portable {
         }
 
         #[test]
+        fn text_state_reports_edits_and_commits_once() {
+            let mut state = TextState::new("a");
+
+            assert!(state.commit().is_none(), "nothing was edited");
+            assert_eq!(state.edit("ab").expect("an edit").text, "ab");
+            assert!(state.edit("ab").is_none(), "the same value is not an edit");
+            assert_eq!(state.commit().expect("a change").text, "ab");
+            assert!(state.commit().is_none(), "committed already");
+
+            state.edit("abc");
+            state.edit("ab");
+            assert!(state.commit().is_none(), "the edit was undone");
+        }
+
+        #[test]
+        fn text_state_follows_application_writes() {
+            let mut state = TextState::new("");
+
+            assert!(state.write("set"));
+            assert!(!state.write("set"));
+            assert!(state.commit().is_none(), "a write is not a user change");
+
+            state.edit("seta");
+            assert!(state.write("SETA"), "a filtered edit");
+            assert_eq!(
+                state.commit().expect("still the user's change").text,
+                "SETA"
+            );
+        }
+
+        #[test]
         fn capabilities_are_named_and_queryable() {
             let capabilities = Capabilities::of(&[Capability::Shadow, Capability::Inspection])
                 .with(Capability::VirtualList);
@@ -2380,9 +2615,9 @@ pub use rake_macros::{component, view};
 pub use portable::{
     Align, Backend, Bound, ButtonSpec, Capabilities, Capability, Children, ClickEvent, Color,
     ContainerSpec, Cursor, Direction, Display, Edges, ElementKind, EventHandlers, FlexWrap,
-    InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, KeyedItem, Length,
-    Modifiers, Overflow, Point, PointerButton, Role, SemanticValues, Semantics, Setup,
-    SourceLocation, StateVariant, Style, StyleItem, StyleProperty, TextAlign, ThemeColor,
-    ThemeRadius, ThemeText, UnsupportedOperation, UtilityUse, VariantStyle, Visibility,
-    warn_unsupported,
+    FocusEvent, InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, KeyedItem,
+    Length, Modifiers, Overflow, Point, PointerButton, PointerEvent, Role, SemanticValues,
+    Semantics, Setup, Signal, SourceLocation, StateVariant, Style, StyleItem, StyleProperty,
+    TextAlign, TextInputSpec, ThemeColor, ThemeRadius, ThemeText, UnsupportedOperation, UtilityUse,
+    VariantStyle, Visibility, warn_unsupported,
 };

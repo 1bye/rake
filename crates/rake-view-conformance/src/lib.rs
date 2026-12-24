@@ -133,9 +133,6 @@ pub trait Harness: Sized {
     /// Secondary-button click at a logical position, then settle.
     fn secondary_click_at(&mut self, x: f32, y: f32);
 
-    /// Moves the pointer to a logical position, then settle.
-    fn pointer_move(&mut self, x: f32, y: f32);
-
     /// Presses the primary button at a logical position, then settle.
     fn pointer_down(&mut self, x: f32, y: f32);
 
@@ -147,6 +144,14 @@ pub trait Harness: Sized {
 
     /// Key-up delivered to whatever holds focus, then settle.
     fn key_up(&mut self, key: Key, modifiers: Modifiers);
+
+    /// Moves the pointer to a logical position with no button held, then
+    /// settle.
+    fn move_pointer(&mut self, x: f32, y: f32);
+
+    /// Types `text` into whatever holds focus the way a keyboard does, then
+    /// settle.
+    fn type_text(&mut self, text: &str);
 
     /// The accessibility tree, or `None` when the backend cannot expose one
     /// headlessly.
@@ -199,7 +204,7 @@ pub trait HarnessExt: Harness {
 
     /// Moves the pointer off the content, so nothing keeps a hover style.
     fn rest_pointer(&mut self) {
-        self.pointer_move(795., 595.);
+        self.move_pointer(795., 595.);
     }
 
     /// Whether `text` is presented right now.
@@ -322,7 +327,10 @@ macro_rules! conformance_suite {
             conditional::match_arms_and_guards_switch
             conditional::conditional_branch_is_a_direct_layout_child
             events::click_reports_position_modifiers_and_button
-            events::secondary_click_reports_secondary_button
+            events::secondary_click_is_its_own_event
+            events::pointer_down_and_up_report_the_button
+            events::pointer_enter_and_leave_follow_the_box
+            events::buttons_report_focus_and_blur
             events::keys_bubble_from_a_focused_button
             events::focused_button_activates_from_the_keyboard
             events::first_click_reaches_a_freshly_mounted_component
@@ -330,9 +338,17 @@ macro_rules! conformance_suite {
             controls::states_and_computed_names_follow_signals
             controls::disabled_controls_refuse_activation
             controls::tab_and_shift_tab_move_focus
+            controls::tab_moves_through_a_text_field
             controls::focus_visible_style_follows_the_keyboard
             controls::hover_and_active_styles_follow_the_pointer
             controls::disabled_style_replaces_hover
+            input::input_shows_its_value_and_placeholder
+            input::typing_updates_the_signal_and_reports_input
+            input::enter_and_blur_report_change_once
+            input::input_reports_focus_and_blur
+            input::typing_continues_after_the_application_writes
+            input::disabled_input_takes_no_edits
+            input::input_is_exposed_to_accessibility
             context::context_reaches_components_rows_and_branches
             context::context_reaches_children_passed_as_markup
             style::spacing_and_sizing_lay_out

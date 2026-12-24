@@ -1,17 +1,18 @@
 //! The [`Backend`] implementation.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::Hash;
 use std::rc::{Rc, Weak};
 
 use rake_view_core::portable::{
-    Backend, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Cx, ElementKind,
-    EventHandlers, KeyedItem, Owner, Role, SemanticValues, Semantics, Setup, SourceLocation, Style,
+    Backend, ButtonSpec, Capabilities, Capability, ContainerSpec, Cx, Direction, ElementKind,
+    EventHandlers, KeyedItem, Owner, Role, SemanticValues, Semantics, Setup, Signal,
+    SourceLocation, Style, TextInputSpec, TextState,
 };
 
 use crate::host::Window;
-use crate::node::{Node, NodeKind, OwnerGuard, View};
+use crate::node::{Field, Node, NodeKind, OwnerGuard, View};
 use crate::style::{self, Resolved};
 
 /// The in-memory backend: `view!` builds [`Node`]s that reactive effects keep
@@ -153,7 +154,7 @@ impl Backend for RecordBackend {
     }
 
     fn capabilities() -> Capabilities {
-        Capabilities::of(&[Capability::Inspection])
+        Capabilities::of(&[Capability::Inspection, Capability::TextInput])
     }
 
     fn root(
@@ -240,22 +241,13 @@ impl Backend for RecordBackend {
     fn button(
         cx: &mut Setup<Self>,
         spec: ButtonSpec,
-        on_click: impl FnMut(ClickEvent, &mut Cx) + 'static,
+        events: EventHandlers,
         _ext: Self::Ext,
     ) -> Self::View {
-        let mut resolved = style::resolve(
-            rake_view_core::portable::Direction::Row,
-            &spec.style,
-            cx.ambient(),
-        );
+        let mut resolved = style::resolve(Direction::Row, &spec.style, cx.ambient());
 
         resolved.layout.justify_content = taffy::AlignContent::CENTER;
         resolved.layout.align_items = taffy::AlignItems::CENTER;
-
-        let events = EventHandlers {
-            on_click: Some(Box::new(on_click)),
-            ..EventHandlers::default()
-        };
 
         let role = Some(spec.role());
 
@@ -275,6 +267,79 @@ impl Backend for RecordBackend {
             vec![Node::text_view(spec.label)],
             events,
         )
+    }
+
+    fn text_input(
+        cx: &mut Setup<Self>,
+        spec: TextInputSpec,
+        value: Signal<String>,
+        mut disabled: impl FnMut(&mut Cx) -> bool + 'static,
+        events: EventHandlers,
+        _ext: Self::Ext,
+    ) -> Self::View {
+        let window = Rc::clone(cx.ambient());
+        let mut resolved = style::resolve(Direction::Row, &spec.style, &window);
+
+        // The default size of a text field, under the classes.
+        let size = &mut resolved.layout.size;
+
+        if size.width == taffy::Dimension::auto() {
+            size.width = taffy::Dimension::length(240.);
+        }
+
+        if size.height == taffy::Dimension::auto() {
+            resolved.layout.min_size.height = taffy::LengthPercentageAuto::length(28.);
+        }
+
+        let mut owner = cx.cx().child();
+        let content = Node::text_view("");
+
+        let node = Rc::new(Node {
+            id: spec.id,
+            aria_label: spec.aria_label,
+            location: spec.location,
+            style: spec.style,
+            resolved,
+            role: Some(Role::TextBox),
+            children: RefCell::new(vec![Rc::clone(&content)]),
+            events: RefCell::new(events),
+            handler_cx: Some(cx.cx().clone()),
+            field: Some(Field {
+                // The effect below writes the value before anything can type.
+                state: RefCell::new(TextState::default()),
+                value,
+                disabled: Cell::new(false),
+            }),
+            _guard: Some(OwnerGuard(owner.clone())),
+            ..Node::empty(NodeKind::Element(ElementKind::TextInput))
+        });
+
+        let target = Rc::downgrade(&node);
+        let placeholder = spec.placeholder;
+
+        owner.effect(move |cx| {
+            let value = value.get(cx);
+            let off = disabled(cx);
+
+            let Some(node) = target.upgrade() else {
+                return;
+            };
+
+            let Some(field) = &node.field else {
+                return;
+            };
+
+            field.state.borrow_mut().write(&value);
+            field.disabled.set(off);
+            *content.text.borrow_mut() = if value.is_empty() {
+                placeholder.clone()
+            } else {
+                value
+            };
+            window.invalidate();
+        });
+
+        node
     }
 
     fn keyed<T, K>(
