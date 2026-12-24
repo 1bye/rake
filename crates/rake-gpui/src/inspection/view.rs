@@ -60,6 +60,7 @@ pub fn inspect<E: IntoElement>(element: E) -> Inspected<E::Element> {
         message_key: None,
         source: Location::caller(),
         style: None,
+        authored: None,
         root: None,
         owner: None,
         focus: None,
@@ -86,6 +87,7 @@ pub struct Inspected<E: gpui::Element> {
     message_key: Option<&'static str>,
     source: &'static Location<'static>,
     style: Option<gpui::StyleRefinement>,
+    authored: Option<SourceLocation>,
     root: Option<(Store, u64, WindowId)>,
     owner: Option<(TabId, EntryId)>,
     focus: Option<gpui::FocusHandle>,
@@ -187,6 +189,32 @@ impl<E: gpui::Element> Inspected<E> {
     pub fn inspect(mut self, semantic_id: impl Into<String>) -> Self {
         self.semantic_id = Some(semantic_id.into());
         self
+    }
+
+    /// Reports this boundary at the markup it was built from, for a backend
+    /// that wraps elements in its own source instead of at the call site.
+    #[doc(hidden)]
+    pub fn authored_at(mut self, file: &str, line: u32, column: u32) -> Self {
+        self.authored = Some(SourceLocation {
+            file: file.to_owned(),
+            line,
+            column,
+        });
+        self
+    }
+
+    /// Where this boundary's markup was written.
+    fn location(&self, truncated: &mut bool) -> SourceLocation {
+        let (file, line, column) = match &self.authored {
+            Some(at) => (at.file.as_str(), at.line, at.column),
+            None => (self.source.file(), self.source.line(), self.source.column()),
+        };
+
+        SourceLocation {
+            file: limited(file, 512, truncated),
+            line,
+            column,
+        }
     }
 
     /// Stores a Fluent identifier at this inspection boundary.
@@ -583,11 +611,7 @@ impl<E: gpui::Element> gpui::Element for Inspected<E> {
                     256,
                     &mut false,
                 ),
-                source: SourceLocation {
-                    file: limited(self.source.file(), 512, &mut false),
-                    line: self.source.line(),
-                    column: self.source.column(),
-                },
+                source: self.location(&mut false),
             });
             if let Some(child) = &mut child_context {
                 child.parent = stable.clone();
@@ -751,7 +775,7 @@ impl<E: gpui::Element> gpui::Element for Inspected<E> {
                 .map(|value| limited(value, 256, &mut truncated));
 
             let kind = limited(std::any::type_name::<E>(), 256, &mut truncated);
-            let file = limited(self.source.file(), 512, &mut truncated);
+            let source = self.location(&mut truncated);
 
             let styles = self.style.as_ref().and_then(|style| {
                 let value = self
@@ -841,11 +865,7 @@ impl<E: gpui::Element> gpui::Element for Inspected<E> {
                 parent: capture.parents.last().cloned().flatten(),
                 kind,
                 semantic_id,
-                source: Some(SourceLocation {
-                    file,
-                    line: self.source.line(),
-                    column: self.source.column(),
-                }),
+                source: Some(source),
                 view: self.definition.map(|definition| {
                     self.cache
                         .as_ref()

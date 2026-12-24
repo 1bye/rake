@@ -146,11 +146,13 @@ impl Audit<'_> {
         let required = required_attributes(element);
         let mut tag = bare.clone();
 
+        // Stand-ins, so that a refused handler does not hide what else is wrong
+        // with the tag. The authored attribute is probed on its own below.
         tag.attributes = element
             .attributes
             .iter()
             .filter(|attribute| required.contains(&attribute.name.as_str()))
-            .cloned()
+            .map(|attribute| placeholder(element, &attribute.name))
             .collect();
 
         if let Some(message) = self.probe(&tag) {

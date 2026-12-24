@@ -11,6 +11,10 @@
 pub mod cases;
 pub mod guide;
 
+/// The screen of `examples/preview`, which its own crate builds for GPUI only.
+#[path = "../../../examples/preview/src/view.rs"]
+pub mod preview;
+
 #[path = "../../../crates/rake-cli/src/migrate/fixtures/completed.rs"]
 pub mod completed;
 #[path = "../../../crates/rake-cli/src/migrate/fixtures/after.rs"]
@@ -27,6 +31,7 @@ macro_rules! matrix_suite {
             guide_markup
             migrated_component
             completed_components
+            preview_screen
         );
     };
     (@cases $harness:ty; $($case:ident)+) => {

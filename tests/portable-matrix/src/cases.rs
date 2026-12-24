@@ -11,6 +11,7 @@ use rake_view_conformance::{Harness, HarnessExt as _};
 use crate::completed::{Card, CardProps, Toggle, ToggleProps};
 use crate::converted::{Greeting, GreetingProps};
 use crate::guide::{Disclosure, DisclosureProps, Signup, SignupProps, Tally, TallyProps};
+use crate::preview::{PreviewScreen, PreviewScreenProps};
 
 fn mounted<H: Harness>(
     root: impl FnMut(&mut Setup<H::Backend>) -> rake_view_conformance::ViewOf<H> + 'static,
@@ -181,4 +182,37 @@ pub fn completed_components<H: Harness>() {
     activate(&mut harness, 1);
 
     assert_shows(&mut harness, "Shown");
+}
+
+#[rake::component]
+fn Previewed<B: Backend>(cx: &mut Setup<B>) -> B::View {
+    let blurred = cx.signal(true);
+
+    rake::view! { cx =>
+        <PreviewScreen blurred={blurred} />
+    }
+}
+
+fn previewed<B: Backend>(cx: &mut Setup<B>) -> B::View {
+    rake::view! { portable cx =>
+        <Previewed/>
+    }
+}
+
+/// `examples/preview`: two buttons with computed labels over a keyed list.
+pub fn preview_screen<H: Harness>() {
+    let mut harness = mounted::<H>(previewed::<H::Backend>);
+
+    assert_shows(&mut harness, "Clicks: 0");
+    assert_shows(&mut harness, "Backdrop: native blur");
+    assert_shows(&mut harness, "Scrollable row 40");
+
+    activate(&mut harness, 1);
+
+    assert_shows(&mut harness, "Clicks: 1");
+
+    activate(&mut harness, 1);
+
+    assert_shows(&mut harness, "Backdrop: opaque");
+    assert_shows(&mut harness, "Clicks: 1");
 }
