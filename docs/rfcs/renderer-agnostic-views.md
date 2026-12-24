@@ -1468,10 +1468,12 @@ Remaining for real application migration:
 
 ## Portable mount performance status (t3/portable-mount-perf)
 
-Mounting 1,000 rows on GPUI direct went from 2.9 times plain GPUI to 1.8 times,
-updates from about 2 times to 1.2 to 1.3 times, and live memory after mount from
-14.7 MB to 9.0 MB, against 9.2 MB for plain. These are `function_components`
-headless medians on a shared Linux box; the pull request has the runs.
+With 1,000 rows on GPUI direct, mounting went from 2.9 times plain GPUI to 1.8
+times, updates from about 2 times to 1.2 to 1.3 times, and live memory after
+mount from 14.7 MB to 9.0 MB, against 9.2 MB for plain. With 100 rows, mounting
+went from 2.7 times to 2.0 times and updates from about 1.9 times to 1.4 to 1.5
+times. These are `function_components` headless medians on a shared Linux box;
+the pull request has the runs.
 
 Delivered:
 
@@ -1488,8 +1490,8 @@ They should add an entity there, not one per node.
 
 The benchmark's "mount" step replaces every row, so it includes disposal. Its
 portable row also keeps two signals, a memo and a cleanup that the plain row has
-no equivalent for. A diagnostic row without them mounted 1,000 rows at 1.6 times
-plain.
+no equivalent for. In a separate run, a diagnostic row without them mounted 1,000
+rows at 1.6 times plain, against 1.9 times for the full row.
 
 Follow-ups, each a larger change:
 

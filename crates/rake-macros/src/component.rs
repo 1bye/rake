@@ -967,22 +967,27 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
     let children_field = children_ident.as_ref().map(|_| {
         quote!(children: ::std::rc::Rc<::core::cell::RefCell<::core::option::Option<#rake::portable::Children<#param>>>>,)
     });
+
     let children_clone = children_ident
         .as_ref()
         .map(|_| quote!(children: ::core::clone::Clone::clone(&self.children),));
+
     let children_update = match children_ident {
         Some(_) => quote!(*self.children.borrow_mut() = children;),
         None => quote!(let _ = children;),
     };
+
     let children_cell = match children_ident {
         Some(_) => quote! {
             let __rake_children_cell = ::std::rc::Rc::new(::core::cell::RefCell::new(children));
         },
         None => quote!(let _ = children;),
     };
+
     let children_value = children_ident
         .as_ref()
         .map(|_| quote!(children: ::core::clone::Clone::clone(&__rake_children_cell),));
+
     let children_capture = children_ident
         .as_ref()
         .map(|_| quote!(let __rake_children = ::core::clone::Clone::clone(&__rake_children_cell);));
