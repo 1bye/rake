@@ -1,26 +1,33 @@
 //! Fieldnotes' application-owned shell, using the shared notebook service and Rake lifecycle.
+//!
+//! [`screen`] is the portable view. This file keeps what has no portable form:
+//! the text editors, the keyboard shortcuts, the clipboard and the lifecycle.
 
 use crate::model::{MAX_BODY_BYTES, MAX_TITLE_BYTES};
 use crate::{CreateNote, EditNote, Library, Note, Notebook, Repository, SaveNotes};
+use screen::{
+    Collection, Dispatch, Editors, Intent, NoteRow, NotesScreen, NotesScreenProps, OpenNote, Screen,
+};
 
+use futures::StreamExt;
+use futures::channel::mpsc;
 use rake::gpui::{
     self, AnyView, Bounds, ClipboardItem, Context, Entity, Focusable, Task, Window, WindowBounds,
     WindowOptions, div, point, prelude::*, px, rgb, size,
 };
 
+use rake::portable::{Cx, Signal};
+use rake::portable_direct::GpuiDirectBackend;
 use rake::prelude::*;
 use rake::router::{GuardReason, MountError};
 use rake::ui::input::{Input, InputAccessibility, InputEvent, InputState, Textarea, TextareaState};
 use std::rc::Rc;
 
+pub(crate) mod screen;
 mod text_keys;
 #[cfg(target_family = "wasm")]
 mod web_accessibility;
 
-const INK: u32 = 0x252d27;
-const MUTED: u32 = 0x858b80;
-const GREEN: u32 = 0x49674e;
-const LINE: u32 = 0xe3e5dc;
 const SEARCH_LABEL: &str = "Search notes";
 const TITLE_LABEL: &str = "Note title";
 const BODY_LABEL: &str = "Document body";
@@ -29,13 +36,6 @@ const BODY_LABEL: &str = "Document body";
 pub(crate) enum Destination {
     #[route(id = "notebook", path = "/")]
     Notebook,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Collection {
-    All,
-    Pinned,
-    Archive,
 }
 
 #[rake::data]
@@ -233,7 +233,13 @@ struct NotesView {
     body: Entity<TextareaState>,
     search: Entity<InputState>,
     query: String,
-    collection: Collection,
+    /// Written by the sidebar and by a new note.
+    collection: Signal<Collection>,
+    /// Owns the signals this view writes.
+    neutral: Cx,
+    /// Carries the screen's intents to [`Self::act`].
+    send: Dispatch,
+    _intents: Task<()>,
     selected: Option<Note>,
     sequence: u64,
     #[cfg(target_family = "wasm")]
@@ -243,7 +249,6 @@ struct NotesView {
     title_limit_reached: bool,
     body_limit_reached: bool,
     copied: bool,
-    help: bool,
 }
 
 impl NotesView {
@@ -363,6 +368,30 @@ impl NotesView {
             cx,
         );
 
+        // A portable handler has no window, so it queues what it wants for this
+        // task, which runs with one.
+        let (intents, mut received) = mpsc::unbounded();
+
+        let send: Dispatch = Rc::new(move |intent, _| {
+            let _ = intents.unbounded_send(intent);
+        });
+
+        let pending = cx.spawn_in(window, async move |view, cx| {
+            while let Some(intent) = received.next().await {
+                let acted = view.update_in(cx, |view, window, cx| view.act(intent, window, cx));
+
+                if acted.is_err() {
+                    break;
+                }
+            }
+        });
+
+        let mut neutral = rake::portable::gpui::runtime(cx).root_cx().child();
+        let collection = neutral.signal(Collection::All);
+
+        cx.on_release(|view, _| view.neutral.owner().dispose(&view.neutral))
+            .detach();
+
         let entry = page.entry();
 
         let dirty = notebook.observe_dirty(move |dirty| {
@@ -376,7 +405,10 @@ impl NotesView {
             body,
             search,
             query: String::new(),
-            collection: Collection::All,
+            collection,
+            neutral,
+            send,
+            _intents: pending,
             selected: None,
             sequence: 0,
             #[cfg(target_family = "wasm")]
@@ -386,7 +418,6 @@ impl NotesView {
             title_limit_reached: false,
             body_limit_reached: false,
             copied: false,
-            help: false,
         }
     }
 
@@ -451,7 +482,8 @@ impl NotesView {
     }
 
     fn new_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.collection = Collection::All;
+        self.collection
+            .set_if_changed(&self.neutral, Collection::All);
         self.query.clear();
         self.search
             .update(cx, |input, cx| input.set_value("", window, cx));
@@ -493,35 +525,166 @@ impl NotesView {
         }
     }
 
-    fn new_note_click(
-        &mut self,
-        _: &gpui::ClickEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.new_note(window, cx);
+    fn act(&mut self, intent: Intent, window: &mut Window, cx: &mut Context<Self>) {
+        match intent {
+            Intent::NewNote => self.new_note(window, cx),
+            Intent::Open(id) => {
+                let _ = self.notebook.select(id);
+                self.sync(window, cx);
+                cx.notify();
+            }
+            Intent::Save => self.dispatch(SaveNotes {
+                checkpoint_only: false,
+            }),
+            Intent::DismissNotice => self.notebook.dismiss_notice(),
+            Intent::Pin(id) => {
+                let _ = self.notebook.pin(id);
+            }
+            Intent::Archive(id) => {
+                let _ = self.notebook.archive(id);
+            }
+            Intent::Copy => self.copy(cx),
+            Intent::Retry => self.retry(cx),
+        }
+    }
+
+    fn copy(&mut self, cx: &mut Context<Self>) {
+        if let Some(library) = self.notebook.library()
+            && let Some(note) = library
+                .notes
+                .iter()
+                .find(|note| Some(note.id) == library.selected)
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(format!(
+                "# {}\n\n{}\n",
+                note.display_title(),
+                note.body
+            )));
+            self.copied = true;
+            cx.notify();
+        }
+    }
+
+    fn retry(&mut self, cx: &mut Context<Self>) {
+        let notebook = self.notebook.clone();
+
+        self._load = cx.spawn(async move |view, cx| {
+            let _ = notebook.load().await;
+            let _ = view.update(cx, |_, cx| cx.notify());
+        });
+    }
+
+    /// What the screen shows now.
+    fn describe(&self, collection: Collection) -> Screen {
+        let library = self.notebook.library();
+        let query = self.query.to_lowercase();
+        let notes = library.as_ref().map_or(&[][..], |library| &library.notes);
+
+        let selected = library.as_ref().and_then(|library| {
+            library
+                .notes
+                .iter()
+                .find(|note| Some(note.id) == library.selected)
+        });
+
+        let listed = |note: &Note, collection| match collection {
+            Collection::All => !note.archived,
+            Collection::Pinned => note.pinned && !note.archived,
+            Collection::Archive => note.archived,
+        };
+
+        let mut rows: Vec<_> = notes
+            .iter()
+            .filter(|note| listed(note, collection))
+            .filter(|note| {
+                query.is_empty()
+                    || note.title.to_lowercase().contains(&query)
+                    || note.body.to_lowercase().contains(&query)
+            })
+            .collect();
+
+        rows.sort_by_key(|note| {
+            (
+                std::cmp::Reverse(note.modified_ms),
+                std::cmp::Reverse(note.id),
+            )
+        });
+
+        Screen {
+            ready: library.is_some(),
+            collection,
+            counts: Collection::EVERY
+                .map(|collection| notes.iter().filter(|note| listed(note, collection)).count()),
+            rows: rows
+                .into_iter()
+                .map(|note| note_row(note, selected.is_some_and(|open| open.id == note.id)))
+                .collect(),
+            searching: !query.is_empty(),
+            open: selected.map(|note| OpenNote {
+                id: note.id,
+                pinned: note.pinned,
+                archived: note.archived,
+                date: format!("{}  ·  PERSONAL NOTE", relative_date(note.modified_ms)),
+                counts: format!(
+                    "{} words   ·   {} characters",
+                    note.word_count(),
+                    note.body.chars().count()
+                ),
+            }),
+            error: self.notebook.error(),
+            notice: self.notebook.notice(),
+            dirty: self.notebook.is_dirty(),
+            title_limit: self.title_limit_reached,
+            body_limit: self.body_limit_reached,
+            copied: self.copied,
+        }
+    }
+
+    /// The text fields, which stay GPUI entities.
+    fn editors(&self, cx: &mut Context<Self>) -> Editors<GpuiDirectBackend> {
+        let search = self.search.clone();
+        let search_focus = search.read(cx).focus_handle(cx);
+        let title = self.title.clone();
+        let title_focus = title.read(cx).focus_handle(cx);
+        let body = self.body.clone();
+        let body_focus = body.read(cx).focus_handle(cx);
+
+        Editors {
+            search: Rc::new(move || {
+                rake::view! {
+                    <div
+                        id="notes.search"
+                        focus={&search_focus}
+                        class="h-9 px-3 py-1 rounded-md flex text-[13px] leading-[22px]"
+                        style={|s| s.bg(rgb(0xeeefe8))}
+                    >
+                        {fill_input(Input::new(&search))}
+                    </div>
+                }
+                .into_any_element()
+            }),
+            title: Rc::new(move || {
+                rake::view! {
+                    <div id="notes.title" focus={&title_focus} class="h-[60px] shrink-0">
+                        {fill_input(Input::new(&title))}
+                    </div>
+                }
+                .into_any_element()
+            }),
+            body: Rc::new(move || {
+                rake::view! {
+                    <div id="notes.body" focus={&body_focus} class="flex-1 min-h-0">
+                        {fill_input(Textarea::new(&body))}
+                    </div>
+                }
+                .into_any_element()
+            }),
+        }
     }
 }
 
 fn fill_input(input: impl IntoElement) -> impl IntoElement {
     div().size_full().min_h_0().flex().child(input)
-}
-
-fn input_limit_notice(
-    id: &'static str,
-    semantic_id: &'static str,
-    message: &'static str,
-) -> impl IntoElement {
-    div()
-        .id(id)
-        .role(gpui::accesskit::Role::Alert)
-        .aria_label(message)
-        .px_8()
-        .py_3()
-        .bg(rgb(0xffefe4))
-        .text_color(rgb(0x965639))
-        .child(message)
-        .inspect(semantic_id)
 }
 
 fn text_input(
@@ -604,83 +767,44 @@ fn relative_date(ms: u64) -> String {
     }
 }
 
+fn note_row(note: &Note, selected: bool) -> NoteRow {
+    let preview = note
+        .body
+        .split_whitespace()
+        .take(18)
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    NoteRow {
+        id: note.id,
+        title: note.display_title().to_owned(),
+        preview: if preview.is_empty() {
+            "Your next thought starts here…".to_owned()
+        } else {
+            preview
+        },
+        meta: format!(
+            "{}  ·  {} words",
+            relative_date(note.modified_ms),
+            note.word_count()
+        ),
+        pinned: note.pinned,
+        selected,
+    }
+}
+
 impl Render for NotesView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync(window, cx);
-        let library = self.notebook.library();
-        let search_focus = self.search.read(cx).focus_handle(cx);
-        let title_focus = self.title.read(cx).focus_handle(cx);
-        let body_focus = self.body.read(cx).focus_handle(cx);
 
         #[cfg(target_family = "wasm")]
         if let Some(accessibility) = &self.web_accessibility {
-            accessibility.sync(window, library.is_some(), self.selected.is_some());
+            accessibility.sync(
+                window,
+                self.notebook.library().is_some(),
+                self.selected.is_some(),
+            );
         }
-
-        let error = self.notebook.error();
-        let notice = self.notebook.notice();
-        let dirty = self.notebook.is_dirty();
-        let query = self.query.to_lowercase();
-
-        let selected = library.as_ref().and_then(|library| {
-            library
-                .notes
-                .iter()
-                .find(|note| Some(note.id) == library.selected)
-        });
-
-        let mut notes: Vec<_> = library
-            .as_ref()
-            .into_iter()
-            .flat_map(|library| &library.notes)
-            .filter(|note| match self.collection {
-                Collection::All => !note.archived,
-                Collection::Pinned => note.pinned && !note.archived,
-                Collection::Archive => note.archived,
-            })
-            .filter(|note| {
-                query.is_empty()
-                    || note.title.to_lowercase().contains(&query)
-                    || note.body.to_lowercase().contains(&query)
-            })
-            .collect();
-
-        notes.sort_by_key(|note| {
-            (
-                std::cmp::Reverse(note.modified_ms),
-                std::cmp::Reverse(note.id),
-            )
-        });
-        let collections = [
-            (
-                Collection::All,
-                "All notes",
-                library.as_ref().map_or(0, |library| {
-                    library.notes.iter().filter(|note| !note.archived).count()
-                }),
-                "notes.all",
-            ),
-            (
-                Collection::Pinned,
-                "Pinned",
-                library.as_ref().map_or(0, |library| {
-                    library
-                        .notes
-                        .iter()
-                        .filter(|note| note.pinned && !note.archived)
-                        .count()
-                }),
-                "notes.pinned",
-            ),
-            (
-                Collection::Archive,
-                "Archive",
-                library.as_ref().map_or(0, |library| {
-                    library.notes.iter().filter(|note| note.archived).count()
-                }),
-                "notes.archive",
-            ),
-        ];
 
         let font = gpui::Font {
             fallbacks: cfg!(target_family = "wasm").then(|| {
@@ -691,533 +815,31 @@ impl Render for NotesView {
             ..gpui::font("IBM Plex Sans")
         };
 
-        rake::view! {
+        let editors = self.editors(cx);
+        let send = Rc::clone(&self.send);
+        let collection = self.collection;
+        let mut setup = rake::portable::gpui::setup(window, cx);
+
+        setup.cx().provide(editors);
+
+        let screen = setup.signal(Screen::default());
+        let next = self.describe(collection.get(setup.cx()));
+
+        screen.set_if_changed(setup.cx(), next);
+        // Conditionals and rows follow through effects. Run them now, so this
+        // frame already shows the new state.
+        rake::portable::gpui::runtime(cx).flush();
+
+        rake::view!(gpui setup =>
             <div
-                id={
-                    if library.is_some() {
-                        "notes.workspace"
-                    } else {
-                        "notes.startup"
-                    }
-                }
-                class="size-full min-h-0 flex flex-row text-[13px]"
-                style={
-                    |s|
-                        s.font(font)
-                            .text_color(rgb(INK))
-                            .bg(rgb(0xfffefa))
-                            .when(library.is_none(), |s|
-                                s.flex_col().justify_center().items_center().gap_4().p_12())
-                    }
-                key-context="Fieldnotes"
-                on:key-down={cx.listener(Self::key)}
+                class="size-full min-h-0 flex flex-col"
+                gpui:style={|element| element.font(font)}
+                gpui:key-context="Fieldnotes"
+                gpui:on-key-down={cx.listener(Self::key)}
             >
-                if library.is_some() {
-                    <aside
-                        id="notes.sidebar"
-                        aria-label="Workspace"
-                        class="w-[190px] h-full shrink-0 flex flex-col border-r-1 p-5"
-                        style={|s| s.bg(rgb(0xf0f1e9)).border_color(rgb(LINE))}
-                    >
-                        <header class="flex flex-row items-center gap-3 mb-8">
-                            <div
-                                class="size-9 rounded-lg flex flex-row items-center justify-center text-[24px]"
-                                style={|s| s.bg(rgb(GREEN)).text_color(rgb(0xffffff))}
-                            >
-                                "f."
-                            </div>
-                            <h1 class="text-[20px] font-semibold">"Fieldnotes"</h1>
-                        </header>
-                        <div
-                            class="text-[10px] font-semibold mb-3"
-                            style={|s| s.text_color(rgb(MUTED))}
-                        >
-                            "YOUR WORKSPACE"
-                        </div>
-                        <nav
-                            id="notes.collections"
-                            aria-label="Note collections"
-                            class="flex flex-col"
-                        >
-                            for (collection, label, count, id) in collections {
-                                <button
-                                    id={id}
-                                    aria-label={label}
-                                    class="w-full flex flex-row items-center justify-between px-3 py-3 mb-1 rounded-md"
-                                    style={
-                                        |s|
-                                            s.bg(rgb(if collection == self.collection {
-                                                0xe0e6da
-                                            } else {
-                                                0xf0f1e9
-                                            }))
-                                            .text_color(rgb(
-                                                if collection == self.collection {
-                                                    GREEN
-                                                } else {
-                                                    0x70796b
-                                                }
-                                            ))
-                                        }
-                                    on:click={
-                                        cx.listener(move |this, _, _, cx| {
-                                            this.collection = collection;
-                                            cx.notify();
-                                        })
-                                    }
-                                >
-                                    {label}
-                                    <span class="text-[11px]">{count.to_string()}</span>
-                                </button>
-                            }
-                        </nav>
-                        <button
-                            id="notes.new"
-                            aria-label="New note"
-                            class="mt-5 px-3 py-3 rounded-md"
-                            style={|s| s.bg(rgb(GREEN)).text_color(rgb(0xffffff))}
-                            on:click={cx.listener(Self::new_note_click)}
-                        >
-                            "＋  New note"
-                        </button>
-                        <div class="flex-1" />
-                        <p class="text-[11px] leading-[22px]" style={|s| s.text_color(rgb(MUTED))}>
-                            {
-                                if cfg!(target_os = "macos") {
-                                    "⌘ N   New note\n⌘ F   Find a note\n⌘ S   Save now"
-                                } else {
-                                    "Ctrl N   New note\nCtrl F   Find a note\nCtrl S   Save now"
-                                }
-                            }
-                        </p>
-                        <footer
-                            class="mt-5 pt-4 border-t-1 text-[11px]"
-                            style={|s| s.border_color(rgb(LINE)).text_color(rgb(MUTED))}
-                        >
-                            "●  On this device"
-                            <button
-                                id="notes.help"
-                                class="mt-2 text-[11px]"
-                                aria-expanded={self.help}
-                                style={|s| s.text_color(rgb(GREEN))}
-                                on:click={
-                                    cx.listener(|this, _, _, cx| {
-                                        this.help = !this.help;
-                                        cx.notify();
-                                    })
-                                }
-                            >
-                                "About & keyboard shortcuts"
-                            </button>
-                        </footer>
-                    </aside>
-                    <section
-                        id="notes.list"
-                        aria-label="Notes"
-                        class="w-[286px] h-full shrink-0 flex flex-col border-r-1"
-                        style={|s| s.bg(rgb(0xfafaf6)).border_color(rgb(LINE))}
-                    >
-                        <header class="p-5 pb-4">
-                            <div class="flex flex-row items-center justify-between mb-4">
-                                <h2 class="text-[22px] font-semibold">
-                                    {
-                                        match self.collection {
-                                            Collection::All => "All notes",
-                                            Collection::Pinned => "Pinned",
-                                            Collection::Archive => "Archive"
-                                        }
-                                    }
-                                </h2>
-                                <span class="text-[11px]" style={|s| s.text_color(rgb(MUTED))}>
-                                    {notes.len().to_string()}
-                                </span>
-                            </div>
-                            <div
-                                id="notes.search"
-                                focus={&search_focus}
-                                class="h-9 px-3 py-1 rounded-md flex text-[13px] leading-[22px]"
-                                style={|s| s.bg(rgb(0xeeefe8))}
-                            >
-                                {fill_input(Input::new(&self.search))}
-                            </div>
-                        </header>
-                        <div id="notes.entries" class="flex-1 min-h-0 overflow-y-scroll px-3 pb-3">
-                            if notes.is_empty() {
-                                <p
-                                    class="p-4 mt-8 leading-[24px]"
-                                    style={|s| s.text_color(rgb(MUTED))}
-                                >
-                                    {
-                                        if query.is_empty() {
-                                            "A little room for something new.\nCreate a note to get started."
-                                        } else {
-                                            "No notes found.\nTry a different word."
-                                        }
-                                    }
-                                </p>
-                            }
-                            for note in notes {
-                                <button
-                                    id={format!("notes.note.{}", note.id)}
-                                    aria-label={note.display_title().to_string()}
-                                    class="w-full shrink-0 flex flex-col items-start px-4 py-4 mb-2 rounded-lg border-1"
-                                    style={
-                                        |s|
-                                            s.border_color(rgb(
-                                                if library.as_ref().is_some_and(|library|
-                                                    library.selected == Some(note.id)) {
-                                                    0xcdd6c3
-                                                } else {
-                                                    0xfafaf6
-                                                }
-                                            ))
-                                            .bg(rgb(
-                                                if library.as_ref().is_some_and(|library|
-                                                    library.selected == Some(note.id)) {
-                                                    0xffffff
-                                                } else {
-                                                    0xfafaf6
-                                                }
-                                            ))
-                                        }
-                                    on:click={
-                                        {
-                                            let id = note.id;
-                                            cx.listener(move |this, _, window, cx| {
-                                                let _ = this.notebook.select(id);
-                                                this.sync(window, cx);
-                                                cx.notify();
-                                            })
-                                        }
-                                    }
-                                >
-                                    <div
-                                        class="w-full flex flex-row items-start justify-between gap-2 mb-2"
-                                    >
-                                        <div class="font-semibold text-[14px]">
-                                            {note.display_title().to_string()}
-                                        </div>
-                                        if note.pinned {
-                                            <span
-                                                class="text-[11px]"
-                                                style={|s| s.text_color(rgb(GREEN))}
-                                            >
-                                                "◆"
-                                            </span>
-                                        }
-                                    </div>
-                                    <p
-                                        class="text-[12px] leading-[19px]"
-                                        style={|s| s.text_color(rgb(0x92968c))}
-                                    >
-                                        {
-                                            {
-                                                let preview = note
-                                                    .body
-                                                    .split_whitespace()
-                                                    .take(18)
-                                                    .collect::<Vec<_>>()
-                                                    .join(" ");
-                                                if preview.is_empty() {
-                                                    "Your next thought starts here…".into()
-                                                } else {
-                                                    preview
-                                                }
-                                            }
-                                        }
-                                    </p>
-                                    <span
-                                        class="mt-3 text-[10px]"
-                                        style={|s| s.text_color(rgb(MUTED))}
-                                    >
-                                        {
-                                            format!(
-                                                "{}  ·  {} words",
-                                                relative_date(note.modified_ms),
-                                                note.word_count()
-                                            )
-                                        }
-                                    </span>
-                                </button>
-                            }
-                        </div>
-                    </section>
-                    <main id="notes.document" class="flex-1 min-w-0 h-full flex flex-col">
-                        <header
-                            id="notes.document-header"
-                            class="h-[68px] shrink-0 px-8 flex flex-row items-center justify-between border-b-1"
-                            style={|s| s.border_color(rgb(LINE))}
-                        >
-                            <span class="text-[11px]" style={|s| s.text_color(rgb(MUTED))}>
-                                "PERSONAL  /  FIELDNOTES"
-                            </span>
-                            <div class="flex flex-row items-center gap-4">
-                                <span
-                                    class="text-[11px]"
-                                    style={
-                                        |s|
-                                            s.text_color(rgb(if error.is_some() {
-                                                0xb45d43
-                                            } else {
-                                                GREEN
-                                            }))
-                                        }
-                                >
-                                    {
-                                        if error.is_some() {
-                                            "●  Save needs attention"
-                                        } else if dirty {
-                                            "○  Saving…"
-                                        } else {
-                                            "●  Saved on this device"
-                                        }
-                                    }
-                                </span>
-                                <button
-                                    id="notes.save"
-                                    class="px-3 py-2 rounded-md border-1"
-                                    style={|s| s.border_color(rgb(LINE))}
-                                    on:click={
-                                        cx.listener(|this, _, _, _|
-                                            this.dispatch(SaveNotes {
-                                                checkpoint_only: false
-                                            }))
-                                    }
-                                >
-                                    "Save now"
-                                </button>
-                            </div>
-                        </header>
-                        if let Some(error) = &error {
-                            <div
-                                id="notes.save-error"
-                                role={gpui::accesskit::Role::Alert}
-                                class="px-8 py-3"
-                                style={|s| s.bg(rgb(0xffefe4)).text_color(rgb(0x965639))}
-                            >
-                                {error.clone()}
-                            </div>
-                        }
-                        if let Some(notice) = &notice {
-                            <div
-                                id="notes.recovery"
-                                class="px-8 py-3 flex flex-row justify-between gap-3"
-                                style={|s| s.bg(rgb(0xeff3e9)).text_color(rgb(GREEN))}
-                            >
-                                {notice.clone()}
-                                <button
-                                    id="notes.dismiss-recovery"
-                                    on:click={
-                                        cx.listener(|this, _, _, _| this.notebook.dismiss_notice())
-                                    }
-                                >
-                                    "Dismiss"
-                                </button>
-                            </div>
-                        }
-                        if self.title_limit_reached {
-                            {
-                                input_limit_notice(
-                                    "title-limit",
-                                    "notes.title-limit",
-                                    "The title is limited to 1,024 bytes."
-                                )
-                            }
-                        }
-                        if self.body_limit_reached {
-                            {
-                                input_limit_notice(
-                                    "body-limit",
-                                    "notes.body-limit",
-                                    "This note has reached its editing limit. Copy or export it before adding more."
-                                )
-                            }
-                        }
-                        if self.help {
-                            <section
-                                id="notes.about"
-                                class="mx-8 mt-5 p-5 rounded-lg leading-[24px]"
-                                style={|s| s.bg(rgb(0xf0f1e9))}
-                            >
-                                <p>
-                                    "A quiet place to think. Fieldnotes saves notes on this device, without an account. Edits get a recovery checkpoint, then an automatic save after a short pause. Use Save now before unplugging a drive or copying the library. Archive keeps notes until you restore them."
-                                </p>
-                                <p class="mt-2" style={|s| s.text_color(rgb(GREEN))}>
-                                    "Keyboard: Cmd/Ctrl N · new note   /   F · search   /   S · save   /   Z · undo"
-                                </p>
-                            </section>
-                        }
-                        if let Some(note) = selected {
-                            <article
-                                id="notes.document-content"
-                                class="flex-1 min-h-0 flex flex-col px-[54px] pt-10 pb-5"
-                            >
-                                <header class="flex flex-row items-center justify-between mb-5">
-                                    <span class="text-[11px]" style={|s| s.text_color(rgb(MUTED))}>
-                                        {
-                                            format!(
-                                                "{}  ·  PERSONAL NOTE",
-                                                relative_date(note.modified_ms)
-                                            )
-                                        }
-                                    </span>
-                                    <div
-                                        class="flex flex-row gap-4 text-[11px]"
-                                        style={|s| s.text_color(rgb(GREEN))}
-                                    >
-                                        <button
-                                            id="notes.pin"
-                                            aria-label={
-                                                if note.pinned {
-                                                    "Unpin note"
-                                                } else {
-                                                    "Pin note"
-                                                }
-                                            }
-                                            on:click={
-                                                {
-                                                    let id = note.id;
-                                                    cx.listener(move |this, _, _, _| {
-                                                        let _ = this.notebook.pin(id);
-                                                    })
-                                                }
-                                            }
-                                        >
-                                            {
-                                                if note.pinned {
-                                                    "◆ Pinned"
-                                                } else {
-                                                    "◇ Pin note"
-                                                }
-                                            }
-                                        </button>
-                                        <button
-                                            id="notes.archive-note"
-                                            aria-label={
-                                                if note.archived {
-                                                    "Restore note"
-                                                } else {
-                                                    "Archive note"
-                                                }
-                                            }
-                                            on:click={
-                                                {
-                                                    let id = note.id;
-                                                    cx.listener(move |this, _, _, _| {
-                                                        let _ = this.notebook.archive(id);
-                                                    })
-                                                }
-                                            }
-                                        >
-                                            {
-                                                if note.archived { "Restore" } else { "Archive" }
-                                            }
-                                        </button>
-                                    </div>
-                                </header>
-                                <div
-                                    id="notes.title"
-                                    focus={&title_focus}
-                                    class="h-[60px] shrink-0"
-                                >
-                                    {fill_input(Input::new(&self.title))}
-                                </div>
-                                <div
-                                    class="w-12 h-[2px] mt-3 mb-7"
-                                    style={|s| s.bg(rgb(0xd6dece))}
-                                />
-                                <div id="notes.body" focus={&body_focus} class="flex-1 min-h-0">
-                                    {fill_input(Textarea::new(&self.body))}
-                                </div>
-                                <footer
-                                    class="flex flex-row justify-between items-center pt-5 border-t-1 text-[11px]"
-                                    style={|s| s.border_color(rgb(LINE)).text_color(rgb(MUTED))}
-                                >
-                                    <span>
-                                        {
-                                            format!(
-                                                "{} words   ·   {} characters",
-                                                note.word_count(),
-                                                note.body.chars().count()
-                                            )
-                                        }
-                                    </span>
-                                    <button
-                                        id="notes.copy"
-                                        aria-label="Copy as Markdown"
-                                        style={|s| s.text_color(rgb(GREEN))}
-                                        on:click={
-                                            cx.listener(|this, _, _, cx| {
-                                                if let Some(library) = this.notebook.library()
-                                                    && let Some(note) =
-                                                        library.notes.iter().find(|note|
-                                                            Some(note.id) == library.selected)
-                                                {
-                                                    cx.write_to_clipboard(
-                                                        ClipboardItem::new_string(format!(
-                                                            "# {}\n\n{}\n",
-                                                            note.display_title(),
-                                                            note.body
-                                                        ))
-                                                    );
-                                                    this.copied = true;
-                                                    cx.notify();
-                                                }
-                                            })
-                                        }
-                                    >
-                                        {
-                                            if self.copied {
-                                                "Copied ✓"
-                                            } else {
-                                                "Copy as Markdown ↗"
-                                            }
-                                        }
-                                    </button>
-                                </footer>
-                            </article>
-                        } else {
-                            <div
-                                class="flex-1 flex flex-row items-center justify-center"
-                                style={|s| s.text_color(rgb(MUTED))}
-                            >
-                                "Choose a note, or start with something new."
-                            </div>
-                        }
-                    </main>
-                } else {
-                    <h1 class="text-[32px] font-semibold">"Fieldnotes"</h1>
-                    <p class="max-w-[500px]" style={|s| s.text_color(rgb(MUTED))}>
-                        {
-                            error
-                                .clone()
-                                .unwrap_or_else(|| "Opening your workspace…".into())
-                        }
-                    </p>
-                    if error.is_some() {
-                        <button
-                            id="notes.retry-open"
-                            class="px-4 py-2 rounded-md"
-                            style={|s| s.bg(rgb(GREEN)).text_color(rgb(0xffffff))}
-                            on:click={
-                                cx.listener(|this, _, _, cx| {
-                                    let notebook = this.notebook.clone();
-                                    this._load = cx.spawn(async move |view, cx| {
-                                        let _ = notebook.load().await;
-                                        let _ = view.update(cx, |_, cx| cx.notify());
-                                    });
-                                })
-                            }
-                        >
-                            "Try again"
-                        </button>
-                    }
-                    <p class="text-[12px]" style={|s| s.text_color(rgb(MUTED))}>
-                        "Your existing files will never be replaced by an empty library."
-                    </p>
-                }
+                <NotesScreen screen={screen} collection={collection} send={send} />
             </div>
-        }
+        )
     }
 }
 
