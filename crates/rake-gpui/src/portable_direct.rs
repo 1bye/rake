@@ -36,7 +36,7 @@
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::hash::Hash;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::{Rc, Weak};
 
 use gpui::{
@@ -97,17 +97,6 @@ struct NodeKey<'a> {
     occurrence: usize,
 }
 
-/// Retained state for one [`Backend::root`] construction under an owner.
-///
-/// `root` is idempotent per owner: repeat calls refresh `build` and return
-/// the materialized entity element instead of creating another entity. This
-/// is what lets `#[rake::component]` portable instances re-run
-/// `instantiate` on every parent pass without duplicating their root entity.
-struct RootSlot {
-    entity: RefCell<Option<Entity<DirectRoot>>>,
-    build: DirectBuild,
-}
-
 /// Registry state removed by a purge or sweep.
 ///
 /// Slots own entities and user closures, so callers drop this after releasing
@@ -116,14 +105,17 @@ struct RootSlot {
 #[must_use]
 struct Purged {
     _nodes: Vec<OwnerNodes>,
-    _roots: Vec<Rc<RootSlot>>,
+    _roots: Vec<DirectBuild>,
 }
 
 /// Per-tree registry of retained reactive nodes for one direct-lowered view.
 #[derive(Default)]
 pub struct DirectNodes {
     owners: HashMap<OwnerId, OwnerNodes>,
-    roots: HashMap<OwnerId, Rc<RootSlot>>,
+    /// The markup of each [`Backend::root`] call, by owner. Calling `root`
+    /// again refreshes it, so a component instance that re-runs `instantiate`
+    /// on every parent pass keeps one entry.
+    roots: HashMap<OwnerId, DirectBuild>,
     /// Set when an owner subtree was disposed, so entries of its descendants
     /// remain to be swept.
     stale: bool,
@@ -1291,31 +1283,20 @@ impl Backend for GpuiDirectBackend {
         let owner = ncx.owner().id();
         let boxed: DirectBuildFn = Box::new(build);
 
-        let slot = {
-            let mut nodes = ambient.nodes.borrow_mut();
+        let build = match ambient.nodes.borrow_mut().roots.entry(owner) {
+            std::collections::hash_map::Entry::Occupied(entry) => {
+                let build = Rc::clone(entry.get());
 
-            match nodes.roots.entry(owner) {
-                std::collections::hash_map::Entry::Occupied(entry) => {
-                    let slot = Rc::clone(entry.get());
+                *build.borrow_mut() = boxed;
 
-                    *slot.build.borrow_mut() = boxed;
-
-                    slot
-                }
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    let slot = Rc::new(RootSlot {
-                        entity: RefCell::new(None),
-                        build: Rc::new(RefCell::new(boxed)),
-                    });
-
-                    entry.insert(Rc::clone(&slot));
-
-                    slot
-                }
+                build
+            }
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                Rc::clone(entry.insert(Rc::new(RefCell::new(boxed))))
             }
         };
 
-        root_materialized(&slot, ncx, ambient)
+        root_materialized(build, ncx, ambient)
     }
 
     fn owners_disposed(ambient: &Self::Ambient, owners: &[Owner]) {
@@ -1582,40 +1563,107 @@ impl Backend for GpuiDirectBackend {
     }
 }
 
-fn root_materialized(slot: &Rc<RootSlot>, ncx: Cx, ambient: GpuiAmbient) -> AnyElement {
-    ViewElement::new(LazyDirectRoot {
-        slot: Rc::clone(slot),
+fn root_materialized(build: DirectBuild, ncx: Cx, ambient: GpuiAmbient) -> AnyElement {
+    ComponentRoot {
+        build,
         ncx,
         ambient,
-    })
+    }
     .into_any_element()
 }
 
-/// Defers [`DirectRoot`] entity creation to element materialization, where
-/// `&mut App` is available. [`Backend::root`] returns this element so mount
-/// sites and in-render construction share one path.
-struct LazyDirectRoot {
-    slot: Rc<RootSlot>,
+/// The element [`Backend::root`] returns: markup built when it is laid out,
+/// where `&mut Window` is available.
+///
+/// A component instance needs no entity of its own, for the same reason bound
+/// text needs none. Its owner scopes the element ids below it instead, which
+/// keeps the state GPUI retains by id apart between instances.
+struct ComponentRoot {
+    build: DirectBuild,
     ncx: Cx,
     ambient: GpuiAmbient,
 }
 
-impl RenderOnce for LazyDirectRoot {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let existing = self.slot.entity.borrow().clone();
+impl ComponentRoot {
+    fn element_scope(&self) -> ElementId {
+        let mut hasher = DefaultHasher::new();
 
-        if let Some(entity) = existing {
-            return entity.into_any_element();
-        }
+        self.ncx.owner().id().hash(&mut hasher);
 
-        let build = Rc::clone(&self.slot.build);
-        let ambient = RootAmbient::Retained(self.ambient.downgrade());
-        // rake-lint: allow(gpui-render-new) Deferred materialization: Backend::root has no &mut App, so the DirectRoot entity is created once here when the element materializes.
-        let entity = cx.new(|_cx| DirectRoot::shared(self.ncx, ambient, build));
+        ElementId::NamedInteger(
+            SharedString::new_static("rake-component"),
+            hasher.finish(),
+        )
+    }
+}
 
-        *self.slot.entity.borrow_mut() = Some(entity.clone());
+impl IntoElement for ComponentRoot {
+    type Element = Self;
 
-        entity.into_any_element()
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for ComponentRoot {
+    type RequestLayoutState = AnyElement;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        enable_tab_navigation(window, cx);
+        self.ambient.sweep(&self.ncx);
+
+        window.with_id(self.element_scope(), |window| {
+            let mut element = {
+                let mut setup =
+                    Setup::<GpuiDirectBackend>::new(self.ncx.clone(), self.ambient.clone());
+
+                let mut build = self.build.borrow_mut();
+
+                build(&mut setup)
+            };
+
+            (element.request_layout(window, cx), element)
+        })
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        element: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_id(self.element_scope(), |window| element.prepaint(window, cx));
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        element: &mut Self::RequestLayoutState,
+        _prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        window.with_id(self.element_scope(), |window| element.paint(window, cx));
     }
 }
 
@@ -1628,27 +1676,10 @@ impl RenderOnce for LazyDirectRoot {
 /// occurrence counters reset through the owner's construction serial.
 pub struct DirectRoot {
     ncx: Cx,
-    ambient: RootAmbient,
+    ambient: GpuiAmbient,
     build: DirectBuild,
     #[cfg(test)]
     render_count: usize,
-}
-
-/// How a [`DirectRoot`] holds its tree's services.
-enum RootAmbient {
-    /// Created by the host, which this root is.
-    Owned(GpuiAmbient),
-    /// Created by [`Backend::root`] and stored in the registry it draws from.
-    Retained(WeakAmbient),
-}
-
-impl RootAmbient {
-    fn upgrade(&self) -> Option<GpuiAmbient> {
-        match self {
-            Self::Owned(ambient) => Some(ambient.clone()),
-            Self::Retained(ambient) => ambient.upgrade(),
-        }
-    }
 }
 
 impl DirectRoot {
@@ -1660,18 +1691,10 @@ impl DirectRoot {
         ambient: GpuiAmbient,
         build: impl FnMut(&mut Setup<GpuiDirectBackend>) -> AnyElement + 'static,
     ) -> Self {
-        Self::shared(
-            ncx,
-            RootAmbient::Owned(ambient),
-            Rc::new(RefCell::new(Box::new(build))),
-        )
-    }
-
-    fn shared(ncx: Cx, ambient: RootAmbient, build: DirectBuild) -> Self {
         Self {
             ncx,
             ambient,
-            build,
+            build: Rc::new(RefCell::new(Box::new(build))),
             #[cfg(test)]
             render_count: 0,
         }
@@ -1685,22 +1708,15 @@ impl DirectRoot {
 
 impl Drop for DirectRoot {
     fn drop(&mut self) {
-        // Nested roots share the ambient registry; releasing one must not wipe
-        // siblings' state. The runtime root owner still clears everything.
+        // Roots of one ambient share its registry; releasing one must not wipe
+        // another's state. The runtime root owner still clears everything.
         let root = self.ncx.runtime().root_owner();
-        let owned = matches!(self.ambient, RootAmbient::Owned(_));
 
-        let Some(ambient) = self.ambient.upgrade() else {
+        let Ok(mut nodes) = self.ambient.nodes.try_borrow_mut() else {
             return;
         };
 
-        let Ok(mut nodes) = ambient.nodes.try_borrow_mut() else {
-            return;
-        };
-
-        // A retained root is released from within the registry, which must not
-        // be wiped for it.
-        let purged = if owned && self.ncx.owner() == root {
+        let purged = if self.ncx.owner() == root {
             nodes.clear()
         } else {
             // A root released because its owner was disposed has usually been
@@ -1730,19 +1746,10 @@ impl Render for DirectRoot {
             self.render_count += 1;
         }
 
-        let Some(ambient) = self.ambient.upgrade() else {
-            warn_unsupported(
-                GpuiDirectBackend::NAME,
-                "root drawn after its ambient was dropped",
-                &SourceLocation::default(),
-            );
+        self.ambient.sweep(&self.ncx);
 
-            return gpui::Empty.into_any_element();
-        };
-
-        ambient.sweep(&self.ncx);
-
-        let mut setup = Setup::<GpuiDirectBackend>::new(self.ncx.clone(), ambient);
+        let mut setup =
+            Setup::<GpuiDirectBackend>::new(self.ncx.clone(), self.ambient.clone());
 
         let mut build = self.build.borrow_mut();
 
