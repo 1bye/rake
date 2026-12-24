@@ -675,7 +675,7 @@ fn semantic_values(
     // Apart from the other nodes built at this location.
     let mut location = location.clone();
 
-    location.file.push_str("#semantics");
+    location.file.to_mut().push_str("#semantics");
 
     let (key, existing) =
         ambient

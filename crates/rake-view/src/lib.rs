@@ -12,6 +12,7 @@ pub mod portable {
         Signal, TaskCancellation, WeakRuntime,
     };
 
+    use std::borrow::Cow;
     use std::cell::RefCell;
     use std::collections::{HashMap, HashSet};
     use std::hash::Hash;
@@ -208,8 +209,9 @@ pub mod portable {
     /// A source location preserved by the portable lowering.
     #[derive(Clone, Debug, PartialEq, Eq, Hash)]
     pub struct SourceLocation {
-        /// The authored source file.
-        pub file: String,
+        /// The authored source file. Compiled locations borrow it, because
+        /// markup builds them on every construction pass.
+        pub file: Cow<'static, str>,
         /// One-based line.
         pub line: u32,
         /// One-based column.
@@ -218,7 +220,7 @@ pub mod portable {
 
     impl SourceLocation {
         /// Creates a source location.
-        pub fn new(file: impl Into<String>, line: u32, column: u32) -> Self {
+        pub fn new(file: impl Into<Cow<'static, str>>, line: u32, column: u32) -> Self {
             Self {
                 file: file.into(),
                 line,
@@ -242,14 +244,14 @@ pub mod portable {
     #[derive(Clone, Debug, PartialEq, Eq, Hash)]
     pub struct UtilityUse {
         /// The utility without whitespace.
-        pub name: String,
+        pub name: Cow<'static, str>,
         /// Its authored source location.
         pub location: SourceLocation,
     }
 
     impl UtilityUse {
         /// Creates a utility use.
-        pub fn new(name: impl Into<String>, location: SourceLocation) -> Self {
+        pub fn new(name: impl Into<Cow<'static, str>>, location: SourceLocation) -> Self {
             Self {
                 name: name.into(),
                 location,
@@ -787,14 +789,16 @@ pub mod portable {
         /// The utility or explicit property's authored source location.
         pub location: SourceLocation,
         /// The utility spelling when class-authored.
-        pub utility: Option<String>,
+        pub utility: Option<Cow<'static, str>>,
     }
 
     impl StyleItem {
         /// The name diagnostics and inspection report: the authored utility,
         /// or the property name for directly constructed styles.
         pub fn name(&self) -> String {
-            self.utility.clone().unwrap_or_else(|| self.property.name())
+            self.utility
+                .as_deref()
+                .map_or_else(|| self.property.name(), str::to_owned)
         }
     }
 
@@ -875,8 +879,10 @@ pub mod portable {
         pub fn from_utilities(utilities: &[UtilityUse]) -> Self {
             let mut style = Self::default();
 
+            style.items.reserve_exact(utilities.len());
+
             for utility in utilities {
-                let name = utility.name.as_str();
+                let name: &str = &utility.name;
 
                 let (state, class) = match name.split_once(':') {
                     Some((prefix, class)) => match StateVariant::parse(prefix) {
@@ -2081,7 +2087,7 @@ pub mod portable {
         let key = WarningKey {
             backend: backend.to_owned(),
             item: item.to_owned(),
-            file: location.file.clone(),
+            file: location.file.to_string(),
             line: location.line,
             column: location.column,
         };
@@ -2442,7 +2448,7 @@ pub mod portable {
             let uses = |classes: &str| {
                 classes
                     .split_whitespace()
-                    .map(|class| UtilityUse::new(class, location(1)))
+                    .map(|class| UtilityUse::new(class.to_owned(), location(1)))
                     .collect::<Vec<_>>()
             };
 
@@ -2505,7 +2511,7 @@ pub mod portable {
             let uses = |classes: &str| {
                 classes
                     .split_whitespace()
-                    .map(|class| UtilityUse::new(class, location(1)))
+                    .map(|class| UtilityUse::new(class.to_owned(), location(1)))
                     .collect::<Vec<_>>()
             };
 
@@ -2559,7 +2565,7 @@ pub mod portable {
             let style = Style::from_utilities(
                 &classes
                     .split_whitespace()
-                    .map(|class| UtilityUse::new(class, location(1)))
+                    .map(|class| UtilityUse::new(class.to_owned(), location(1)))
                     .collect::<Vec<_>>(),
             );
 
