@@ -686,7 +686,7 @@ fn blockers<'a>(
 }
 
 /// How often `name` is read in `tokens`, including `{name}` in format strings.
-fn mentions(tokens: TokenStream, name: &str) -> usize {
+pub(super) fn mentions(tokens: TokenStream, name: &str) -> usize {
     tokens
         .into_iter()
         .map(|token| match token {
@@ -871,7 +871,7 @@ fn bare_name(expression: &Expr) -> Option<String> {
 }
 
 /// Visits each element of a view, including those in attributes and control flow.
-fn elements<'a>(
+pub(super) fn elements<'a>(
     element: &'a rake_view_syntax::Element,
     visit: &mut impl FnMut(&'a rake_view_syntax::Element),
 ) {
