@@ -7052,6 +7052,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "portable-matrix"
+version = "0.1.0"
+dependencies = [
+ "portable-counter",
+ "portable-widgets",
+ "rake-view-conformance",
+ "rake-view-core",
+]
+
+[[package]]
 name = "portable-widgets"
 version = "0.1.0"
 dependencies = [
@@ -7732,6 +7742,7 @@ dependencies = [
  "oo7",
  "pathfinder_simd",
  "portable-counter",
+ "portable-matrix",
  "rake-blaze-live",
  "rake-client",
  "rake-core",
@@ -7874,6 +7885,7 @@ version = "0.1.0"
 dependencies = [
  "futures",
  "portable-counter",
+ "portable-matrix",
  "rake-core",
  "rake-theme",
  "rake-view-conformance",

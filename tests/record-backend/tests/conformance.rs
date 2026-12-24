@@ -215,3 +215,5 @@ const GAPS: &[KnownGap] = &[KnownGap {
 conformance_suite!(Record, GAPS);
 
 widget_suite!(Record, &[]);
+
+portable_matrix::matrix_suite!(Record);

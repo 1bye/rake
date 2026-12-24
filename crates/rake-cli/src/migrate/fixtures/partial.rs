@@ -1,6 +1,6 @@
 //! What is left to rewrite once a component has its backend parameter.
 
-use rake::portable::{Backend, Children, Setup, Signal};
+use rake::portable::{Backend, Setup, Signal};
 
 #[rake::component]
 pub fn Card<B: Backend>(
@@ -20,6 +20,16 @@ pub fn Card<B: Backend>(
 #[rake::component]
 pub fn Toggle<B: Backend>(open: Signal<bool>, cx: &mut Setup<B>) -> B::View {
     rake_zgx::view! {
-        <button on:click={move |cx| open.update(cx, |open| *open = !*open)}>"Toggle"</button>
+        <button
+            id="toggle"
+            aria-label="Toggle"
+            on:click={
+                move |cx| {
+                    open.update(cx, |open| *open = !*open);
+                }
+            }
+        >
+            "Toggle"
+        </button>
     }
 }

@@ -2833,6 +2833,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "portable-matrix"
+version = "0.1.0"
+dependencies = [
+ "portable-counter",
+ "portable-widgets",
+ "rake-view-conformance",
+ "rake-view-core",
+]
+
+[[package]]
 name = "portable-widgets"
 version = "0.1.0"
 dependencies = [
@@ -3196,6 +3206,7 @@ dependencies = [
  "event-listener",
  "futures",
  "portable-counter",
+ "portable-matrix",
  "rake-app",
  "rake-core",
  "rake-reactive",

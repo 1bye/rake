@@ -1,6 +1,8 @@
 //! `#[rake::component]` functions: where each stands and its mechanical
 //! rewrites.
 
+use std::collections::BTreeSet;
+
 use proc_macro2::{Span, TokenStream, TokenTree};
 use quote::ToTokens;
 use syn::spanned::Spanned;
@@ -131,15 +133,6 @@ fn setup_path(ty: &Type) -> Option<&syn::Path> {
         .then_some(&path.path)
 }
 
-/// `Children<B>` as this file can write it.
-fn children_type(file: &File<'_>, facade: &str, param: &str) -> String {
-    if file.imports.from("Children", "portable") {
-        format!("Children<{param}>")
-    } else {
-        format!("{facade}::portable::Children<{param}>")
-    }
-}
-
 fn returns_view(output: &ReturnType, param: &syn::Ident) -> bool {
     matches!(output, ReturnType::Type(_, ty)
         if matches!(&**ty, Type::Path(path)
@@ -251,6 +244,7 @@ pub(super) fn migrate(
     analysis.counts.ready += 1;
 
     if requested {
+        read_handles(component, invocations, edits, analysis);
         convert(file, component, invocations, handlers, edits, analysis);
     } else {
         analysis.findings.push(Finding::new(
@@ -327,7 +321,7 @@ fn complete(
 
     for (argument, name) in component.arguments() {
         if name == "children" && is_element_children(&argument.ty, Some(param)) {
-            let text = children_type(file, &facade, &param.to_string());
+            let text = format!("{facade}::portable::Children<{param}>");
 
             rewrite(
                 argument.ty.span().byte_range(),
@@ -826,6 +820,104 @@ fn has_control_flow(element: &rake_view_syntax::Element) -> bool {
     })
 }
 
+/// A GPUI view shows a signal or memo placed among its children; portable
+/// text is the value read from it.
+fn read_handles(
+    component: &Component<'_>,
+    invocations: &[Invocation],
+    edits: &mut Vec<Edit>,
+    analysis: &mut Analysis,
+) {
+    let mut handles = BTreeSet::new();
+
+    for statement in &component.function.block.stmts {
+        if is_signal_or_memo(statement)
+            && let Stmt::Local(local) = statement
+            && let Pat::Ident(pattern) = &local.pat
+        {
+            handles.insert(pattern.ident.to_string());
+        }
+    }
+
+    // A tracked property is a memo of its value.
+    for (argument, name) in component.arguments() {
+        if argument
+            .attrs
+            .iter()
+            .any(|attribute| attribute.path().is_ident("prop"))
+        {
+            handles.insert(name);
+        }
+    }
+
+    for view in component
+        .views(invocations)
+        .filter_map(|invocation| invocation.view.as_ref())
+    {
+        child_expressions(view.root(), &mut |expression| {
+            let Expr::Path(path) = expression else {
+                return;
+            };
+
+            let Some(name) = path.path.get_ident() else {
+                return;
+            };
+
+            if !handles.contains(&name.to_string()) {
+                return;
+            }
+
+            let end = name.span().byte_range().end;
+
+            edits.push(Edit {
+                range: end..end,
+                text: ".get(cx)".into(),
+            });
+            analysis.findings.push(Finding::new(
+                name.span(),
+                Kind::Rewrite,
+                format!("`{{{name}}}` is read as `{{{name}.get(cx)}}`"),
+            ));
+        });
+    }
+}
+
+fn child_expressions(element: &rake_view_syntax::Element, visit: &mut impl FnMut(&Expr)) {
+    use rake_view_syntax::{AttributeValue, Node};
+
+    fn nodes(children: &[Node], visit: &mut impl FnMut(&Expr)) {
+        for node in children {
+            match node {
+                Node::Element(element) => child_expressions(element, visit),
+                Node::If {
+                    then_nodes,
+                    else_nodes,
+                    ..
+                } => {
+                    nodes(then_nodes, visit);
+                    nodes(else_nodes, visit);
+                }
+                Node::Match { arms, .. } => {
+                    for arm in arms {
+                        nodes(&arm.children, visit);
+                    }
+                }
+                Node::For { children, .. } => nodes(children, visit),
+                Node::Expression(expression) => visit(expression),
+                Node::Text(_) => {}
+            }
+        }
+    }
+
+    for attribute in &element.attributes {
+        if let AttributeValue::Markup(markup) = &attribute.value {
+            child_expressions(markup, visit);
+        }
+    }
+
+    nodes(&element.children, visit);
+}
+
 /// Adds `B: Backend` to a component nothing keeps concrete.
 fn convert(
     file: &File<'_>,
@@ -886,7 +978,7 @@ fn convert(
 
     for (argument, prop) in component.arguments() {
         if prop == "children" && is_element_children(&argument.ty, None) {
-            let text = children_type(file, &facade, "B");
+            let text = format!("{facade}::portable::Children<B>");
 
             rewrite(
                 argument.ty.span().byte_range(),

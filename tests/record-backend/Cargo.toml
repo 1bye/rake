@@ -18,6 +18,7 @@ taffy = { version = "0.15", default-features = false, features = ["std", "taffy_
 
 [dev-dependencies]
 portable-counter = { path = "../../examples/portable-counter" }
+portable-matrix = { path = "../portable-matrix" }
 # Unused at run time: with it present, macro expansion in these tests proves
 # that `rake-core` does not shadow the portable facade.
 rake-core = { version = "=0.1.0-alpha.7", path = "../../crates/rake-core" }
