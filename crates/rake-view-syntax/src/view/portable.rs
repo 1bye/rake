@@ -1149,12 +1149,13 @@ impl<'a> Lower<'a> {
         match node {
             Node::Element(element) => self.element(element),
             Node::Text(text) => {
+                let location = location(text.span(), self.rake);
                 let param = self.param;
                 let cx = self.cx;
                 let rake = self.rake;
 
                 Ok(Expanded::single(quote! {
-                    <#param as #rake::portable::Backend>::text(&mut *#cx, #text)
+                    <#param as #rake::portable::Backend>::located_text(&mut *#cx, #location, #text)
                 }))
             }
             Node::Expression(expression) => {

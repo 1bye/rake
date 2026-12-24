@@ -13,11 +13,11 @@ use rake_reactive::{Cx, Signal};
 use rake_ui::input::{Input, InputAccessibility, InputEditorStyle, InputEvent, InputState};
 
 use rake_view_core::portable::{
-    EventHandlers, FocusEvent, Setup, StyleProperty, TextInputSpec, TextState,
+    ElementKind, EventHandlers, FocusEvent, Setup, StyleProperty, TextInputSpec, TextState,
 };
 
 use super::events::{Dispatch, listen};
-use super::{GpuiAmbient, GpuiDirectBackend, WeakAmbient, row_revision, scoped_id};
+use super::{Described, GpuiAmbient, GpuiDirectBackend, WeakAmbient, row_revision, scoped_id};
 use crate::portable::{apply_focused, apply_style, apply_variants, color};
 
 /// What the latest construction of the markup asked for.
@@ -160,6 +160,14 @@ impl Render for TextInputNode {
         let disabled = (props.disabled)(&mut self.ncx);
         let dispatch = Dispatch::new(props.events.clone(), &self.ncx, &ambient);
         let spec = props.spec.clone();
+        let described = Described::new(
+            Some(ElementKind::TextInput),
+            spec.id.as_deref(),
+            spec.class.as_deref(),
+            &spec.style,
+            props.events.borrow().names(),
+            &spec.location,
+        );
 
         props.drawn = Some((value.clone(), disabled));
         drop(props);
@@ -240,14 +248,16 @@ impl Render for TextInputNode {
         let id = spec.id.clone().unwrap_or_else(|| spec.location.display());
         let element = element.id(gpui::ElementId::Name(scoped_id(&self.ncx, &id).into()));
 
-        let element = apply_variants(element, &spec.style, &theme, disabled)
+        let mut element = apply_variants(element, &spec.style, &theme, disabled)
             // A press on a disabled field must not focus it.
             .when(disabled, |element| {
                 element.capture_any_mouse_down(|_, window, _| window.prevent_default())
             })
             .child(Input::new(&self.field));
 
-        listen(element, &dispatch).into_any_element()
+        described
+            .styled(&mut element)
+            .report(listen(element, &dispatch))
     }
 }
 

@@ -2358,6 +2358,14 @@ pub mod portable {
         /// Builds static text.
         fn text(cx: &mut Setup<Self>, text: &str) -> Self::View;
 
+        /// [`Self::text`] written at `location`, for a backend whose inspector
+        /// reports fixed text where it was written.
+        fn located_text(cx: &mut Setup<Self>, location: SourceLocation, text: &str) -> Self::View {
+            let _ = location;
+
+            Self::text(cx, text)
+        }
+
         /// Builds text recomputed from reactive dependencies.
         ///
         /// `location` identifies the markup node; backends that retain reactive
