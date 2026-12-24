@@ -12,11 +12,11 @@
 use std::collections::HashMap;
 
 use proc_macro2::{Span, TokenStream};
-use quote::quote;
+use quote::{quote, quote_spanned};
 use syn::spanned::Spanned;
 use syn::{Expr, Ident, LitStr};
 
-use super::{AttributeValue, Element, ElementKind, Node, View};
+use super::{Attribute, AttributeValue, Element, ElementKind, Node, View};
 
 /// One lowered node: either a single backend view or a spread of views.
 ///
@@ -232,30 +232,30 @@ fn class_literals(element: &Element) -> syn::Result<Option<(String, Span)>> {
         return Ok(None);
     };
 
-    // `focus-ring` and `disabled:` exist only here, so the shared grammar
-    // checks what is left of those classes.
-    match literal_string(expression) {
-        Some(classes) if classes.contains("focus-ring") || classes.contains("disabled:") => {
-            let shared = classes
-                .split_whitespace()
-                .filter(|class| class.rsplit(':').next() != Some("focus-ring"))
-                .map(|class| class.strip_prefix("disabled:").unwrap_or(class))
-                .collect::<Vec<_>>()
-                .join(" ");
-
-            let shared = LitStr::new(&shared, expression.span());
-
-            View::validate_class_literal(&syn::parse_quote!(#shared))?;
-        }
-        _ => View::validate_class_literal(expression)?,
-    }
-
+    // Checked before the shared grammar, which suggests a style closure.
     let Some(classes) = literal_string(expression) else {
         return Err(syn::Error::new_spanned(
             expression,
-            "portable class requires a literal utility string",
+            "portable class requires a literal utility string; choose between literal classes with `if` or `match` around the elements, or use the per-node native embed escape hatch (the `<native>` element in a concrete backend context)",
         ));
     };
+
+    // `focus-ring` and `disabled:` exist only here, so the shared grammar
+    // checks what is left of those classes.
+    if classes.contains("focus-ring") || classes.contains("disabled:") {
+        let shared = classes
+            .split_whitespace()
+            .filter(|class| class.rsplit(':').next() != Some("focus-ring"))
+            .map(|class| class.strip_prefix("disabled:").unwrap_or(class))
+            .collect::<Vec<_>>()
+            .join(" ");
+
+        let shared = LitStr::new(&shared, expression.span());
+
+        View::validate_class_literal(&syn::parse_quote!(#shared))?;
+    } else {
+        View::validate_class_literal(expression)?;
+    }
 
     Ok(Some((
         classes,
@@ -685,6 +685,22 @@ fn misplaced_event(event: &str, kind: ElementKind) -> Option<&'static str> {
     }
 }
 
+/// Whether a handler is `cx.listener(…)`, GPUI's `Context` method. `cx` may be
+/// spelled like the view's context or `cx`; neutral contexts have no listener.
+fn builds_listener(attribute: &Attribute, context: &Ident) -> bool {
+    let AttributeValue::Expression(expression) = &attribute.value else {
+        return false;
+    };
+
+    let Expr::MethodCall(call) = expression.as_ref() else {
+        return false;
+    };
+
+    call.method == "listener"
+        && matches!(&*call.receiver, Expr::Path(path)
+            if path.path.is_ident("cx") || path.path.is_ident(context))
+}
+
 /// The attributes only `<input>` accepts.
 const INPUT_ATTRIBUTES: &[&str] = &["value", "placeholder", "disabled"];
 
@@ -711,6 +727,13 @@ pub(super) fn events_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result
         }
 
         let name = attribute.name.as_str();
+
+        if name.starts_with("on:") && builds_listener(attribute, cx) {
+            return Err(syn::Error::new(
+                attribute.span,
+                "`cx.listener` builds a GPUI handler, which is not portable; use an `(event, cx)` closure that writes signals, `gpui:on-click={cx.listener(…)}` in a `view!(gpui setup => …)` view, or the per-node native embed escape hatch (the `<native>` element in a concrete backend context)",
+            ));
+        }
 
         if let Some(message) = misplaced_event(name, kind) {
             return Err(syn::Error::new(attribute.span, message));
@@ -900,7 +923,7 @@ impl<'a> Lower<'a> {
         } else {
             Err(syn::Error::new_spanned(
                 &element.tag,
-                "portable button children beyond static text are Phase 3 scope",
+                "portable buttons take static text only; for a computed label use `<div role=\"button\" aria-label={…} on:click={…}>{…}</div>`, or the per-node native embed escape hatch (the `<native>` element in a concrete backend context)",
             ))
         }
     }
@@ -1047,10 +1070,15 @@ impl<'a> Lower<'a> {
                 let cx = self.cx;
                 let rake = self.rake;
 
+                // Spanned, so a value that is not text is reported on itself.
+                let text = quote_spanned! {expression.span()=>
+                    #rake::portable::text_value(&(#expression))
+                };
+
                 Ok(Expanded::single(quote! {
                     <#param as #rake::portable::Backend>::bound_text(&mut *#cx, #location, move |#cx| {
                         let _ = &#cx;
-                        ::std::string::ToString::to_string(&(#expression))
+                        #text
                     })
                 }))
             }

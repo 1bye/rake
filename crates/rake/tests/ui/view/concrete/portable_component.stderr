@@ -1,0 +1,5 @@
+error[E0063]: missing fields `__use_view_gpui_setup_for_portable_components`, `children` and `props` in initializer of `Probe<_>`
+  --> tests/ui/view/concrete/portable_component.rs:11:28
+   |
+11 |     let _ = rake::view! { <Probe/> };
+   |                            ^^^^^ missing `__use_view_gpui_setup_for_portable_components`, `children` and `props`

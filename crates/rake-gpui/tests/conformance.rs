@@ -539,3 +539,5 @@ const GAPS: &[KnownGap] = &[
 conformance_suite!(Gpui, GAPS);
 
 widget_suite!(Gpui, &[]);
+
+portable_matrix::matrix_suite!(Gpui);

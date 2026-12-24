@@ -1408,3 +1408,60 @@ Known gaps:
   like the other controls.
 - The example windows have not been checked by eye: captures under Xvfb were
   black.
+
+## Phase 8 status (t3/phase8-migration)
+
+Delivered:
+
+- [Portable views guide](../guides/portable-views.md): writing a component, the
+  markup subset, the GPUI escape hatches, both leaves, each mechanical change of
+  section 7 item 5 with before and after, and the differences between backends.
+  Its Rust samples are copied from compiled files, and a test fails when they
+  differ.
+- `rake migrate portable`, which replaces the codemod deleted in step 9. It is a
+  dry run unless `--write` is given. It renames the removed macros, finishes a
+  component that already has `B: Backend`, routes `Signal::entity(…)` through
+  `reactive::SignalExt`, and converts a component named with `--component` when
+  nothing in it needs a person. Everything else is reported. Its audit asks the
+  portable lowering about one tag or attribute at a time.
+- `tests/portable-matrix`: the portable counter and widgets, the guide
+  components and the codemod\x27s output, mounted on GPUI direct, zgx and the
+  record backend from each backend\x27s conformance test.
+- Diagnostics that name the escape hatch for `cx.listener`, non-text values
+  among children, component tags in a concrete `view!`, a missing `Setup<B>`,
+  GPUI element returns and properties, non-literal classes and computed button
+  labels.
+
+Where this differs from section 7:
+
+- There is no `gpui::SignalExt` path. The trait is `rake::reactive::SignalExt`,
+  and it belongs to the GPUI reactive signals. Portable signals have no entity.
+- The codemod does not add `B: Backend` on its own. The author names each
+  component, because making one generic breaks every concrete `view!` that uses
+  its tag.
+
+Gaps found:
+
+- `nav`, `header`, `footer`, `main` and `aside` lower to plain containers in
+  portable markup, so their landmark roles are lost. The codemod reports this as
+  `degrades`.
+- A property of type `B::View` cannot be declared, because views are not
+  `Clone`. A portable component has one markup slot, its `Children<B>`.
+- A handler that returns a value, such as a bare `signal.update(…)`, is reported
+  at the `#[component]` attribute rather than at the handler.
+- The codemod parses and does not type-check. Build after `--write`.
+
+Remaining for real application migration:
+
+- In `examples/`, the dry run finds 44 `view!` invocations: 13 portable as
+  written, 28 GPUI-only, 2 `view!(gpui)` and 1 `view!(zgx)`. It can rewrite none
+  of the rest by itself.
+- The most common blockers there are `cx.listener` (91), GPUI style closures
+  (85), GPUI handles (21) and three-argument handlers (15). The applications
+  keep state in entities, so moving one means moving its state to signals, which
+  no codemod can do.
+- Vocabulary the applications use and portable markup lacks: keyboard shortcut
+  and description attributes, `message-key`, `tabindex`, text wrapping and
+  truncation attributes, `class:*` toggles, images and links.
+- Follow-up: port one real screen, for example part of `examples/notes`, to
+  find which of these matter first.

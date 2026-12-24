@@ -9,6 +9,7 @@ mod terminal;
 mod distribution;
 mod format;
 mod lint;
+mod migrate;
 mod native_commands;
 mod release;
 mod scaffold;
@@ -73,6 +74,18 @@ fn main() {
                 std::process::exit(1);
             }
         }
+    }
+
+    if arguments
+        .first()
+        .is_some_and(|command| command == "migrate")
+    {
+        if let Err(error) = migrate::run(&arguments[1..]) {
+            eprintln!("rake: {error}");
+            std::process::exit(1);
+        }
+
+        return;
     }
 
     if arguments.first().is_some_and(|command| {

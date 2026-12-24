@@ -13,6 +13,7 @@ use rake::portable::theme::{self, ModePreference};
 
 const APPLICATION_ID: &str = "example.portable-widgets-gpui";
 
+// snippet:host
 struct GalleryHost;
 
 impl Render for GalleryHost {
@@ -45,3 +46,4 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     Ok(())
 }
+// end snippet

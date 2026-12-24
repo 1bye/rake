@@ -1,0 +1,13 @@
+error: portable class requires a literal utility string; choose between literal classes with `if` or `match` around the elements, or use the per-node native embed escape hatch (the `<native>` element in a concrete backend context)
+ --> tests/ui/view/portable_class_escape.rs:6:21
+  |
+6 |         <div class={class.clone()}/>
+  |                     ^^^^^^^^^^^^^
+
+warning: unused imports: `Backend` and `Setup`
+ --> tests/ui/view/portable_class_escape.rs:1:22
+  |
+1 | use rake::portable::{Backend, Setup};
+  |                      ^^^^^^^  ^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

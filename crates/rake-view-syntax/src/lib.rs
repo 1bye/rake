@@ -9,6 +9,7 @@
 
 mod view;
 
+pub use view::portability::PortabilityIssue;
 pub use view::preset::expand as expand_preset;
 pub use view::theme::derive as derive_theme;
 

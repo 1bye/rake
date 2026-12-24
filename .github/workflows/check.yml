@@ -99,7 +99,7 @@ jobs:
       - name: Record backend conformance
         run: |
           cargo clippy -p rake-record-backend --all-targets --locked -- -D warnings
-          cargo test -p rake-view-core -p rake-ui-core -p rake-record-backend --locked
+          cargo test -p rake-view-core -p rake-ui-core -p rake-record-backend -p portable-matrix --locked
       # Example packages enable updates on the facade, so retain the standalone default graph.
       - run: cargo check -p rake-app --lib --target wasm32-unknown-unknown --locked
       - name: Default Wasm lints
@@ -539,7 +539,7 @@ jobs:
       - run: cargo check -p renamed-facade --features tray --locked
       - run: cargo check -p rake-tray-example --locked
       - run: cargo test -p rake-gpui --features view-test-support --lib --locked
-      - run: cargo test -p rake-app --features view-test-support --lib --test view_state --test view_gpui --test actions --test inspection_compiled_out --locked
+      - run: cargo test -p rake-app --features view-test-support --lib --test view_state --test view_gpui --test portable_guide --test actions --test inspection_compiled_out --locked
       - run: cargo test -p rake-view --features view-test-support --lib --locked
       - run: cargo test -p rake-app -p rake-gpui --features rake-app/view-test-support,rake-app/devtools,rake-gpui/view-test-support,rake-gpui/devtools --lib --test view_state --test element_inspection --locked
       - run: cargo clippy -p rake-app --all-targets --features view-test-support,devtools --locked -- -D warnings

@@ -2243,6 +2243,7 @@ mod events;
 mod gpui;
 mod inspection;
 mod paragraph;
+pub(crate) mod portability;
 mod portable;
 mod style_plan;
 mod tag;
