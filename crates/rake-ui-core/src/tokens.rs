@@ -27,7 +27,7 @@ pub(crate) fn caller() -> SourceLocation {
 pub(crate) fn style(classes: &str, location: &SourceLocation) -> Style {
     let utilities = classes
         .split_whitespace()
-        .map(|class| UtilityUse::new(class, location.clone()))
+        .map(|class| UtilityUse::new(class.to_owned(), location.clone()))
         .collect::<Vec<_>>();
 
     Style::from_utilities(&utilities)

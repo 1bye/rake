@@ -1517,3 +1517,40 @@ Friction that remains, roughly by how much it will matter:
 
 Not covered by this pilot: text input, images, links, focus handles, routing,
 commands, async loading and compound components.
+
+## Portable mount performance status (t3/portable-mount-perf)
+
+With 1,000 rows on GPUI direct, mounting went from 2.9 times plain GPUI to 1.8
+to 2.0 times, updates from about 2 times to 1.1 to 1.3 times, and live memory
+after mount from 14.8 MB to 9.0 MB, against 9.2 MB for plain. With 100 rows,
+mounting went from 2.7 times to 2.0 times and updates from about 1.8 times to 1.4
+to 1.5 times. These are `function_components` headless medians on a shared Linux
+box; the pull request has the runs.
+
+Delivered:
+
+- Computed text is a plain element, and a component root is a plain element that
+  scopes element ids by its owner. Neither has a GPUI entity. Every view in a
+  direct-lowered tree is uncached, so notifying the view that drew a node
+  redraws what notifying an entity below it did.
+- `SourceLocation` and utility names borrow compiled strings.
+- Fewer copies and allocations in `rake-reactive`, the node registry and the
+  generated component code.
+
+Cached subtrees, if added, need an invalidation target at each cache boundary.
+They should add an entity there, not one per node.
+
+The benchmark's "mount" step replaces every row, so it includes disposal. Its
+portable row also keeps two signals, a memo and a cleanup that the plain row has
+no equivalent for. In a separate run, a diagnostic row without them mounted 1,000
+rows at 1.6 times plain, against 1.9 times for the full row.
+
+Follow-ups, each a larger change:
+
+- Owner and observer storage. A row's owner allocates separate lists for nodes,
+  observers, context and scoped children, and an effect allocates its callback,
+  cleanup cell and record apart. Arena storage would remove most of these.
+- Keyed rows. Every row creates a revision signal and provides it as context,
+  whether or not anything inside reads it again.
+- Layout. A portable container is a flex box where a plain `div()` is a block,
+  which costs more in layout. Changing it would change how views lay out.

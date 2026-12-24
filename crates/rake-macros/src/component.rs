@@ -963,6 +963,35 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
         .map(|name| format_ident!("__rake_updater_{name}"))
         .collect();
 
+    // Only a component with a `Children` property keeps a cell for them.
+    let children_field = children_ident.as_ref().map(|_| {
+        quote!(children: ::std::rc::Rc<::core::cell::RefCell<::core::option::Option<#rake::portable::Children<#param>>>>,)
+    });
+
+    let children_clone = children_ident
+        .as_ref()
+        .map(|_| quote!(children: ::core::clone::Clone::clone(&self.children),));
+
+    let children_update = match children_ident {
+        Some(_) => quote!(*self.children.borrow_mut() = children;),
+        None => quote!(let _ = children;),
+    };
+
+    let children_cell = match children_ident {
+        Some(_) => quote! {
+            let __rake_children_cell = ::std::rc::Rc::new(::core::cell::RefCell::new(children));
+        },
+        None => quote!(let _ = children;),
+    };
+
+    let children_value = children_ident
+        .as_ref()
+        .map(|_| quote!(children: ::core::clone::Clone::clone(&__rake_children_cell),));
+
+    let children_capture = children_ident
+        .as_ref()
+        .map(|_| quote!(let __rake_children = ::core::clone::Clone::clone(&__rake_children_cell);));
+
     let children_prelude = children_ident
         .as_ref()
         .map(|ident| quote!(let #ident = __rake_children.borrow_mut().take().unwrap_or_default();));
@@ -1030,7 +1059,7 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
         #[doc(hidden)]
         struct #instance_name #struct_impl_generics #struct_where_clause {
             props: ::std::rc::Rc<::core::cell::RefCell<#props_name>>,
-            children: ::std::rc::Rc<::core::cell::RefCell<::core::option::Option<#rake::portable::Children<#param>>>>,
+            #children_field
             tracked: ::std::vec::Vec<::std::rc::Rc<dyn ::core::ops::Fn(&#rake::portable::Cx, &#props_name)>>,
             build: ::std::rc::Rc<::core::cell::RefCell<::std::boxed::Box<dyn ::core::ops::FnMut(&mut #rake::portable::Setup<#param>) -> <#param as #rake::portable::Backend>::View>>>,
         }
@@ -1039,7 +1068,7 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
             fn clone(&self) -> Self {
                 Self {
                     props: ::core::clone::Clone::clone(&self.props),
-                    children: ::core::clone::Clone::clone(&self.children),
+                    #children_clone
                     tracked: ::core::clone::Clone::clone(&self.tracked),
                     build: ::core::clone::Clone::clone(&self.build),
                 }
@@ -1058,7 +1087,7 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
                 }
 
                 *self.props.borrow_mut() = props;
-                *self.children.borrow_mut() = children;
+                #children_update
             }
         }
 
@@ -1121,7 +1150,7 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
                 let __rake_props_snapshot = ::std::rc::Rc::new(::core::cell::RefCell::new(
                     ::core::clone::Clone::clone(&props),
                 ));
-                let __rake_children_cell = ::std::rc::Rc::new(::core::cell::RefCell::new(children));
+                #children_cell
 
                 let #props_name { #(#prop_names,)* .. } = props;
 
@@ -1133,11 +1162,11 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
 
                 let __instance = #instance_name {
                     props: ::core::clone::Clone::clone(&__rake_props_snapshot),
-                    children: ::core::clone::Clone::clone(&__rake_children_cell),
+                    #children_value
                     tracked: ::std::vec![#(#tracked_updater_values),*],
                     build: ::std::rc::Rc::new(::core::cell::RefCell::new(::std::boxed::Box::new({
                         let __rake_props = ::core::clone::Clone::clone(&__rake_props_snapshot);
-                        let __rake_children = ::core::clone::Clone::clone(&__rake_children_cell);
+                        #children_capture
 
                         move |#build_param: &mut #rake::portable::Setup<#param>| -> <#param as #rake::portable::Backend>::View {
                             #(#render_bindings)*

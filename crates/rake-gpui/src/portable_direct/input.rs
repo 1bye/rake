@@ -333,7 +333,7 @@ pub(super) fn text_input(
         ambient
             .nodes
             .borrow_mut()
-            .next::<Rc<InputSlot>>(ncx.owner().id(), &location, &ncx);
+            .next::<InputSlot>(ncx.owner().id(), &location, &ncx);
 
     let slot = if let Some(slot) = existing {
         let mut props = slot.props.borrow_mut();
@@ -366,10 +366,7 @@ pub(super) fn text_input(
             })),
         });
 
-        ambient
-            .nodes
-            .borrow_mut()
-            .insert(key, Box::new(slot.clone()));
+        ambient.nodes.borrow_mut().insert(key, slot.clone());
 
         register_input_effect(&slot, &ncx, &ambient);
 

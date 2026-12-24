@@ -12,6 +12,7 @@ pub mod portable {
         Signal, TaskCancellation, WeakRuntime,
     };
 
+    use std::borrow::Cow;
     use std::cell::RefCell;
     use std::collections::{HashMap, HashSet};
     use std::hash::Hash;
@@ -30,8 +31,44 @@ pub mod portable {
         cx: Cx,
         ambient: B::Ambient,
         views: Vec<B::View>,
-        occurrences: HashMap<SourceLocation, u32>,
+        occurrences: Occurrences,
         sweep: bool,
+    }
+
+    /// How often each location was asked for during one pass. The first location
+    /// is held apart, because most setups ask for no more than one, such as a
+    /// keyed row holding one component.
+    #[derive(Default)]
+    struct Occurrences {
+        first: Option<(SourceLocation, u32)>,
+        rest: HashMap<SourceLocation, u32>,
+    }
+
+    impl Occurrences {
+        fn next(&mut self, location: &SourceLocation) -> u32 {
+            let count = match &mut self.first {
+                Some((first, count)) if first == location => count,
+                Some(_) => match self.rest.get_mut(location) {
+                    Some(count) => count,
+                    None => {
+                        self.rest.insert(location.clone(), 1);
+
+                        return 0;
+                    }
+                },
+                first @ None => {
+                    *first = Some((location.clone(), 1));
+
+                    return 0;
+                }
+            };
+
+            let index = *count;
+
+            *count += 1;
+
+            index
+        }
     }
 
     impl<B: Backend> Setup<B> {
@@ -43,7 +80,7 @@ pub mod portable {
                 cx,
                 ambient,
                 views: Vec::new(),
-                occurrences: HashMap::new(),
+                occurrences: Occurrences::default(),
                 sweep: true,
             }
         }
@@ -62,7 +99,7 @@ pub mod portable {
                 cx,
                 ambient,
                 views: Vec::new(),
-                occurrences: HashMap::new(),
+                occurrences: Occurrences::default(),
                 sweep: false,
             }
         }
@@ -74,17 +111,7 @@ pub mod portable {
         /// the source location. Counters reset when a new [`Setup`] begins a
         /// pass for the same owner, keeping identities stable across rebuilds.
         pub fn occurrence(&mut self, location: &SourceLocation) -> u32 {
-            if let Some(occurrence) = self.occurrences.get_mut(location) {
-                let index = *occurrence;
-
-                *occurrence += 1;
-
-                return index;
-            }
-
-            self.occurrences.insert(location.clone(), 1);
-
-            0
+            self.occurrences.next(location)
         }
 
         /// Backend services shared by every setup in this tree.
@@ -208,8 +235,9 @@ pub mod portable {
     /// A source location preserved by the portable lowering.
     #[derive(Clone, Debug, PartialEq, Eq, Hash)]
     pub struct SourceLocation {
-        /// The authored source file.
-        pub file: String,
+        /// The authored source file. Compiled locations borrow it, because
+        /// markup builds them on every construction pass.
+        pub file: Cow<'static, str>,
         /// One-based line.
         pub line: u32,
         /// One-based column.
@@ -218,7 +246,7 @@ pub mod portable {
 
     impl SourceLocation {
         /// Creates a source location.
-        pub fn new(file: impl Into<String>, line: u32, column: u32) -> Self {
+        pub fn new(file: impl Into<Cow<'static, str>>, line: u32, column: u32) -> Self {
             Self {
                 file: file.into(),
                 line,
@@ -242,14 +270,14 @@ pub mod portable {
     #[derive(Clone, Debug, PartialEq, Eq, Hash)]
     pub struct UtilityUse {
         /// The utility without whitespace.
-        pub name: String,
+        pub name: Cow<'static, str>,
         /// Its authored source location.
         pub location: SourceLocation,
     }
 
     impl UtilityUse {
         /// Creates a utility use.
-        pub fn new(name: impl Into<String>, location: SourceLocation) -> Self {
+        pub fn new(name: impl Into<Cow<'static, str>>, location: SourceLocation) -> Self {
             Self {
                 name: name.into(),
                 location,
@@ -787,14 +815,16 @@ pub mod portable {
         /// The utility or explicit property's authored source location.
         pub location: SourceLocation,
         /// The utility spelling when class-authored.
-        pub utility: Option<String>,
+        pub utility: Option<Cow<'static, str>>,
     }
 
     impl StyleItem {
         /// The name diagnostics and inspection report: the authored utility,
         /// or the property name for directly constructed styles.
         pub fn name(&self) -> String {
-            self.utility.clone().unwrap_or_else(|| self.property.name())
+            self.utility
+                .as_deref()
+                .map_or_else(|| self.property.name(), str::to_owned)
         }
     }
 
@@ -875,8 +905,10 @@ pub mod portable {
         pub fn from_utilities(utilities: &[UtilityUse]) -> Self {
             let mut style = Self::default();
 
+            style.items.reserve_exact(utilities.len());
+
             for utility in utilities {
-                let name = utility.name.as_str();
+                let name: &str = &utility.name;
 
                 let (state, class) = match name.split_once(':') {
                     Some((prefix, class)) => match StateVariant::parse(prefix) {
@@ -2081,7 +2113,7 @@ pub mod portable {
         let key = WarningKey {
             backend: backend.to_owned(),
             item: item.to_owned(),
-            file: location.file.clone(),
+            file: location.file.to_string(),
             line: location.line,
             column: location.column,
         };
@@ -2442,7 +2474,7 @@ pub mod portable {
             let uses = |classes: &str| {
                 classes
                     .split_whitespace()
-                    .map(|class| UtilityUse::new(class, location(1)))
+                    .map(|class| UtilityUse::new(class.to_owned(), location(1)))
                     .collect::<Vec<_>>()
             };
 
@@ -2505,7 +2537,7 @@ pub mod portable {
             let uses = |classes: &str| {
                 classes
                     .split_whitespace()
-                    .map(|class| UtilityUse::new(class, location(1)))
+                    .map(|class| UtilityUse::new(class.to_owned(), location(1)))
                     .collect::<Vec<_>>()
             };
 
@@ -2559,7 +2591,7 @@ pub mod portable {
             let style = Style::from_utilities(
                 &classes
                     .split_whitespace()
-                    .map(|class| UtilityUse::new(class, location(1)))
+                    .map(|class| UtilityUse::new(class.to_owned(), location(1)))
                     .collect::<Vec<_>>(),
             );
 

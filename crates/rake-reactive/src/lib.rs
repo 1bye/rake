@@ -78,7 +78,8 @@ struct OwnerSlot {
     observers: Vec<u64>,
     tasks: Vec<Box<dyn TaskCancellation>>,
     cleanups: Vec<Box<dyn FnOnce()>>,
-    context: HashMap<TypeId, Rc<dyn Any>>,
+    /// One value per type. Owners hold a few at most, so a scan beats hashing.
+    context: Vec<(TypeId, Rc<dyn Any>)>,
     scopes: HashMap<ScopeKey, ScopeEntry>,
     scope_pass: u64,
     active: bool,
@@ -179,12 +180,38 @@ impl OwnerSlot {
             observers: Vec::new(),
             tasks: Vec::new(),
             cleanups: Vec::new(),
-            context: HashMap::new(),
+            context: Vec::new(),
             scopes: HashMap::new(),
             scope_pass: 0,
             active: true,
             dead_children: 0,
             dead_nodes: 0,
+        }
+    }
+}
+
+impl OwnerSlot {
+    fn context<T: 'static>(&self) -> Option<&Rc<dyn Any>> {
+        let id = TypeId::of::<T>();
+
+        self.context
+            .iter()
+            .find(|(candidate, _)| *candidate == id)
+            .map(|(_, value)| value)
+    }
+
+    fn provide(&mut self, id: TypeId, value: Rc<dyn Any>) {
+        match self
+            .context
+            .iter_mut()
+            .find(|(candidate, _)| *candidate == id)
+        {
+            Some(entry) => entry.1 = value,
+            None => {
+                // Most owners that provide anything provide one value.
+                self.context.reserve_exact(1);
+                self.context.push((id, value));
+            }
         }
     }
 }
@@ -738,7 +765,11 @@ impl Runtime {
     }
 
     fn notify_node(&self, key: NodeKey) {
-        let observers = {
+        let mut marked = false;
+
+        {
+            // Marking observers dirty changes no node, so the node's list is
+            // read in place rather than copied on every write.
             let nodes = self.inner.nodes.borrow();
 
             let Some(slot) = nodes
@@ -749,30 +780,26 @@ impl Runtime {
                 return;
             };
 
-            slot.observers.clone()
-        };
+            for &observer in &slot.observers {
+                let valid = self
+                    .inner
+                    .observers
+                    .borrow()
+                    .get(&observer)
+                    .is_some_and(|record| {
+                        let valid = record.active.get()
+                            && record.dependencies.borrow().contains(&key)
+                            && self.owner_alive(record.owner);
 
-        let mut marked = false;
+                        if valid && !record.dirty.replace(true) {
+                            self.inner.dirty.borrow_mut().insert(observer);
+                        }
 
-        for observer in observers {
-            let valid = self
-                .inner
-                .observers
-                .borrow()
-                .get(&observer)
-                .is_some_and(|record| {
-                    let valid = record.active.get()
-                        && record.dependencies.borrow().contains(&key)
-                        && self.owner_alive(record.owner);
+                        valid
+                    });
 
-                    if valid && !record.dirty.replace(true) {
-                        self.inner.dirty.borrow_mut().insert(observer);
-                    }
-
-                    valid
-                });
-
-            marked |= valid;
+                marked |= valid;
+            }
         }
 
         if marked && self.inner.batch_depth.get() == 0 && !self.inner.flushing.get() {
@@ -831,7 +858,7 @@ impl Runtime {
         dependencies.dedup();
         dependencies.sort_unstable();
         dependencies.dedup();
-        let old = std::mem::replace(&mut *record.dependencies.borrow_mut(), dependencies.clone());
+        let old = std::mem::take(&mut *record.dependencies.borrow_mut());
 
         for key in old.iter().filter(|key| !dependencies.contains(key)) {
             if let Some(slot) = self
@@ -862,6 +889,8 @@ impl Runtime {
                 slot.observers.push(observer);
             }
         }
+
+        *record.dependencies.borrow_mut() = dependencies;
     }
 
     fn remove_observer(&self, id: u64) {
@@ -1379,7 +1408,7 @@ impl Cx {
     /// Provides typed scoped context to descendant owners.
     pub fn provide<T: Clone + 'static>(&mut self, value: T) {
         let _ = self.owner_slot_write(|owner| {
-            owner.context.insert(TypeId::of::<T>(), Rc::new(value));
+            owner.provide(TypeId::of::<T>(), Rc::new(value));
         });
     }
 
@@ -1398,7 +1427,7 @@ impl Cx {
                 .and_then(Option::as_ref)
                 .filter(|slot| slot.generation == key.generation)?;
 
-            if let Some(value) = slot.context.get(&TypeId::of::<T>()) {
+            if let Some(value) = slot.context::<T>() {
                 return value.downcast_ref::<T>().cloned();
             }
 
@@ -1426,8 +1455,7 @@ impl Cx {
             .and_then(Option::as_ref)
             .filter(|slot| slot.generation == self.owner.key.generation)?;
 
-        slot.context
-            .get(&TypeId::of::<T>())
+        slot.context::<T>()
             .and_then(|value| value.downcast_ref::<T>().cloned())
     }
 

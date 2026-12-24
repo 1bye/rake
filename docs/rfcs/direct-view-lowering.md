@@ -51,6 +51,12 @@ Therefore "no shadow tree" cannot mean "store `AnyElement`s". It means:
 `PortableView` is replaced by a registry of *live node entities* — real GPUI
 views that own their invalidation — not by a second AST.
 
+> Narrowed later: only keyed lists, conditionals and text fields are entities.
+> Computed text and component roots are plain elements, because no view in the
+> tree is cached and an entity of their own saved no work. See "Portable mount
+> performance status" in `renderer-agnostic-views.md`. The `bound_text` and
+> `Backend::root` paragraphs below describe the design as first built.
+
 ## One lowering
 
 > Superseded on 2026-12-23: `expand_unified` and `expand_zgx` stay. See the
