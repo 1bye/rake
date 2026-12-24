@@ -1491,21 +1491,23 @@ Broken, and fixed here (GPUI direct):
 - `rake migrate portable` did not report a computed button label when the same
   button's `on:click` was a `cx.listener`.
 
+Friction found by the pilot and resolved since (t3/portable-friction):
+
+- The inspector now gets fixed text, authored classes and style, and handlers
+  from portable views, and the containers and buttons of `view!(gpui)`. Only
+  with `devtools`; without it nothing is kept.
+- A portable `button` takes a computed label.
+- `theme::install_palette` installs an application's own light and dark themes,
+  which follow the system like the built-in ones. The nine color roles are the
+  same: more roles, or an application's own theme type, still have no portable
+  form.
+- A `for` loop takes any iterator of owned items.
+- Keyed rows take the parent's direction and `gap`, and an empty list or branch
+  takes no gap. A loop written directly as a component's children does not see
+  the component's layout.
+
 Friction that remains, roughly by how much it will matter:
 
-- The inspector still gets no fixed text (`Backend::text` has no source
-  location), no authored styles and no handlers from portable views. It gets
-  nothing from the containers and buttons of `view!(gpui)`, which are built
-  without an inspection boundary. A test reading a heading's text would fail.
-- A `button` cannot have a computed label. The replacement, a `div` with
-  `role="button"`, has to restate the button's centering and pointer cursor.
-- The theme has nine colors and no way to install a custom set: the host writes
-  over the signal `theme::install` returns and gives up following the system.
-  An application's own theme type has no portable form.
-- A `for` loop takes only a `Vec`. A range fails as `error[E0308]: mismatched
-  types` with no word about the loop, and the codemod does not report it.
-- Keyed rows ignore the parent's `gap`. Per-row margin leaves one extra gap after
-  the last row, and the codemod does not report the difference.
 - The codemod cannot start from a `Render` implementation, which is how the
   application screens in `examples/` were written: none of them had a
   `#[component]`. Here it reported nine manual changes (seven before the fix
