@@ -1,7 +1,10 @@
 //! Native preview fixture: real behind-window blur, an atomic click and a scroll container.
+//!
+//! The screen is a portable component in [`view`]. This host keeps what needs a
+//! GPUI window: the backdrop, the palette and the cover window of the tests.
 
 use rake::gpui::prelude::*;
-use rake::gpui::{self, Context, IntoElement, Render, Window, WindowOptions};
+use rake::gpui::{self, App, Context, IntoElement, Render, Window, WindowOptions};
 use rake::portable::Color;
 use rake::portable::theme::{self, ModePreference, Theme};
 
@@ -20,31 +23,38 @@ impl Render for Cover {
     }
 }
 
-/// The fixture's palette. The surfaces are translucent, so the native window
-/// backdrop shows through them.
-fn palette() -> Theme {
-    let mut theme = Theme::dark();
+// snippet:palette
+/// Installs the fixture's palette. Its surfaces are translucent, so the native
+/// window backdrop shows through them.
+fn install_palette(window: &mut Window, cx: &mut App) {
+    let runtime = rake::portable::gpui::runtime(cx);
+    let mut palette = Theme::dark();
 
-    theme.colors.surface = Color::rgba(0x15, 0x23, 0x32, 0x66);
-    theme.colors.surface_raised = Color::rgba(0x30, 0x47, 0x66, 0x88);
-    theme.colors.ink = Color::rgb(0xff, 0xff, 0xff);
-    theme.colors.accent = Color::rgb(0x28, 0x57, 0xa4);
+    palette.colors.surface = Color::rgba(0x15, 0x23, 0x32, 0x66);
+    palette.colors.surface_raised = Color::rgba(0x30, 0x47, 0x66, 0x88);
+    palette.colors.ink = Color::rgb(0xff, 0xff, 0xff);
+    palette.colors.accent = Color::rgb(0x28, 0x57, 0xa4);
 
-    theme
+    // A fixed mode: under `System`, the next appearance change would put the
+    // built-in palette back.
+    theme::install(cx, window, runtime.clone(), ModePreference::Dark)
+        .set_if_changed(&runtime.root_cx(), palette);
 }
+// end snippet
 
 struct Preview {
     /// The backdrop last asked of the window.
     blurred: bool,
 }
 
+// snippet:window-effect
 impl Render for Preview {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut setup = rake::portable::gpui::setup(window, cx);
+        // The component writes this; reading it here renders the host again.
         let blurred = setup.signal(true);
         let wanted = blurred.get(setup.cx());
 
-        // Only the platform window draws the backdrop, so the host applies it.
         if wanted != self.blurred {
             let appearance = if wanted {
                 gpui::WindowBackgroundAppearance::Blurred
@@ -63,6 +73,7 @@ impl Render for Preview {
         )
     }
 }
+// end snippet
 
 fn main() -> Result<(), rake::AppError> {
     #[cfg(feature = "devtools")]
@@ -91,11 +102,7 @@ fn main() -> Result<(), rake::AppError> {
             ..Default::default()
         })
         .root(|_, window, cx| {
-            let runtime = rake::portable::gpui::runtime(cx);
-
-            // A fixed mode, so a system appearance change keeps this palette.
-            theme::install(cx, window, runtime.clone(), ModePreference::Dark)
-                .set_if_changed(&runtime.root_cx(), palette());
+            install_palette(window, cx);
 
             cx.new(|_| Preview { blurred: true }).into()
         })

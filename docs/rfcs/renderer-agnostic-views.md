@@ -1465,3 +1465,55 @@ Remaining for real application migration:
   truncation attributes, `class:*` toggles, images and links.
 - Follow-up: port one real screen, for example part of `examples/notes`, to
   find which of these matter first.
+
+### Pilot migration notes (t3/migrate-pilot)
+
+`examples/preview` is the first application moved onto portable views: the whole
+screen is one `B: Backend` component, mounted on all three backends by
+`tests/portable-matrix`, and the GPUI host keeps the window backdrop, the palette
+and the test's cover window. Side by side under Xvfb the old and new builds drew
+identical pixels and answered click, Enter and wheel alike.
+
+It was picked for being small (one screen, two listeners, four style closures,
+one scroll handle). `distribution` is smaller but has no state to move, `desktop`
+and `foundation` are mostly platform services, and `agent`, `kit`, `files`,
+`file-icons`, `gpu-surface` and `inspector` are built on what portable markup
+lacks.
+
+Broken, and fixed here (GPUI direct):
+
+- A plain container with `overflow-y-scroll` clipped and did not scroll: it got
+  no element id, so GPUI kept no offset. No conformance case checks that a
+  region scrolls.
+- Portable views were absent from the inspector, although the backend declares
+  `Capability::Inspection`. Migrating any application lost its ids, boxes and
+  source picking. Containers, buttons and computed text are now reported.
+- `rake migrate portable` did not report a computed button label when the same
+  button's `on:click` was a `cx.listener`.
+
+Friction that remains, roughly by how much it will matter:
+
+- The inspector still gets no fixed text (`Backend::text` has no source
+  location), no authored styles and no handlers from portable views. It gets
+  nothing from the containers and buttons of `view!(gpui)`, which are built
+  without an inspection boundary. A test reading a heading's text would fail.
+- A `button` cannot have a computed label. The replacement, a `div` with
+  `role="button"`, has to restate the button's centering and pointer cursor.
+- The theme has nine colors and no way to install a custom set: the host writes
+  over the signal `theme::install` returns and gives up following the system.
+  An application's own theme type has no portable form.
+- A `for` loop takes only a `Vec`. A range fails as `error[E0308]: mismatched
+  types` with no word about the loop, and the codemod does not report it.
+- Keyed rows ignore the parent's `gap`. Per-row margin leaves one extra gap after
+  the last row, and the codemod does not report the difference.
+- The codemod cannot start from a `Render` implementation, which is how the
+  application screens in `examples/` were written: none of them had a
+  `#[component]`. Here it reported nine manual changes (seven before the fix
+  above) and could make none.
+- Its advice for `scroll={&handle}` is the native embed. A handle that only keeps
+  the position can simply be dropped.
+- A window effect needs a signal shared with the host and a remembered last
+  value there; portable views have no way to run one.
+
+Not covered by this pilot: text input, images, links, focus handles, routing,
+commands, async loading and compound components.

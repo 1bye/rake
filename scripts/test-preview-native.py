@@ -92,7 +92,7 @@ def main():
                     except AssertionError as error:
                         raise AssertionError(f"Click {expected} at {position}: actual {count()}") from error
                 picked = query({"type": "preview_element", "point": point(x, y)})
-                assert picked["source"]["file"].endswith("examples/preview/src/main.rs"), picked
+                assert picked["source"]["file"].endswith("examples/preview/src/view.rs"), picked
                 assert picked["source"]["line"] > 0
                 assert count() == "Clicks: 4", "selection must not activate the control"
                 before = find("preview-row-10")["layout"]["y"]

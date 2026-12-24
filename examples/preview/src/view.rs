@@ -60,7 +60,10 @@ pub fn PreviewScreen<B: Backend>(blurred: Signal<bool>, cx: &mut Setup<B>) -> B:
                 // Keyed rows sit in a column of their own, which the parent's
                 // gap does not reach, so each row carries its spacing.
                 for row in (1..=ROWS).collect::<Vec<_>>() {
-                    <p id={format!("preview-row-{row}")} class="p-3 mb-2 rounded-md bg-surface-raised">
+                    <p
+                        id={format!("preview-row-{row}")}
+                        class="p-3 mb-2 rounded-md bg-surface-raised"
+                    >
                         {format!("Scrollable row {row}")}
                     </p>
                 }
