@@ -1506,16 +1506,24 @@ Friction found by the pilot and resolved since (t3/portable-friction):
   takes no gap. A loop written directly as a component's children does not see
   the component's layout.
 
+Resolved since (t3/portable-friction-codemod):
+
+- `rake migrate portable` plans a `view!` in `impl Render`, which is how the
+  application screens in `examples/` are written: a move to `view!(gpui)`, with
+  the attributes that take the `gpui:` prefix. It rewrites nothing there.
+- It says when a scroll handle only keeps the position and can be dropped.
+- It reports a `for` written as a component's children.
+- `HostSetup::window_effect` remembers the last value a window setting was given.
+  The signal stays: it is how a component, which has no window, asks for one.
+
 Friction that remains, roughly by how much it will matter:
 
-- The codemod cannot start from a `Render` implementation, which is how the
-  application screens in `examples/` were written: none of them had a
-  `#[component]`. Here it reported nine manual changes (seven before the fix
-  above) and could make none.
-- Its advice for `scroll={&handle}` is the native embed. A handle that only keeps
-  the position can simply be dropped.
-- A window effect needs a signal shared with the host and a remembered last
-  value there; portable views have no way to run one.
+- A `Render` view is planned, not rewritten. An automatic move could silently
+  lose utilities outside the portable subset, which the codemod cannot yet tell
+  apart, and it cannot see whether a component tag is backend-generic. On
+  `examples/notes` the plan is 49 attribute renames and 9 lost landmarks.
+- Views built outside `render`, in helper methods, are still judged as future
+  components.
 
 Not covered by this pilot: text input, images, links, focus handles, routing,
 commands, async loading and compound components.

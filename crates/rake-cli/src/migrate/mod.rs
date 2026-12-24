@@ -4,6 +4,7 @@
 //! else for a person to decide. It parses, and never builds, the project.
 
 mod component;
+mod host;
 mod source;
 
 #[cfg(test)]
@@ -33,6 +34,8 @@ Rewrites:
 
 Everything else is printed for review: `manual` is a change to make by hand,
 `degrades` compiles portably and loses something.
+A view! in `impl Render` is planned as a move to `view!(gpui setup => …)`;
+nothing in it is rewritten.
 --summary prints the counts without the individual findings.
 Guide: docs/guides/portable-views.md";
 

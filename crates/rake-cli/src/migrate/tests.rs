@@ -222,3 +222,98 @@ fn reactive_children_become_portable_children() {
         "{output}"
     );
 }
+
+const SCREEN: &str = r#"
+pub struct Screen {
+    list: ScrollHandle,
+    query: String,
+}
+
+impl Screen {
+    fn new() -> Self {
+        Self { list: ScrollHandle::new(), query: String::new() }
+    }
+}
+
+impl Render for Screen {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        window.set_window_title(&self.query);
+
+        view! {
+            <div class="flex flex-col" style={|s| s.size_full()} on:key-down={cx.listener(Self::key)}>
+                <div scroll={&self.list} class="overflow-y-scroll">{self.query.clone()}</div>
+                <button on:click={cx.listener(Self::clear)}>
+                    <span style={|s| s.text_color(RED)}>"Clear"</span>
+                </button>
+                <Legacy />
+            </div>
+        }
+    }
+}
+"#;
+
+#[test]
+fn a_render_view_is_planned_as_a_host() {
+    let report = report(SCREEN, &[]);
+    let text = report.render(false);
+
+    assert!(report.outputs.is_empty(), "{text}");
+
+    for expected in [
+        "`Screen` renders a plain view!",
+        "rake::portable::gpui::setup(window, cx)",
+        "The view! reads `self.list`, `self.query`",
+        "setup.window_effect",
+        "`on:key-down` is `gpui:on-key-down`",
+        "`on:click` is `gpui:on-click`",
+        "`style` is `gpui:style`",
+        "`<Legacy>`: a component tag in view!(gpui) must be backend-generic",
+        "drop the attribute and the handle",
+    ] {
+        assert!(text.contains(expected), "{expected}\n{text}");
+    }
+
+    // The child of a hosted button may take hooks too, and is judged alone.
+    assert_eq!(text.matches("`style` is `gpui:style`").count(), 2, "{text}");
+    assert!(!text.contains("style closures are not portable"), "{text}");
+    assert!(!text.contains("per-node native embed"), "{text}");
+}
+
+#[test]
+fn a_scroll_handle_in_use_is_not_dropped() {
+    let source = SCREEN.replace(
+        "window.set_window_title(&self.query);",
+        "self.list.scroll_to_item(0);",
+    );
+
+    let text = messages(&source, &[]);
+
+    assert!(text.contains("`scroll` is `gpui:scroll`"), "{text}");
+    assert!(!text.contains("drop the attribute"), "{text}");
+    assert!(!text.contains("window_effect"), "{text}");
+}
+
+#[test]
+fn a_component_scroll_handle_that_only_keeps_the_position_can_go() {
+    let source = "fn a() { let list = ScrollHandle::new(); view! { <div scroll={&list} /> }; }\n";
+    let text = messages(source, &[]);
+
+    assert!(
+        text.contains("`scroll={&list}` only keeps the scroll position"),
+        "{text}"
+    );
+
+    let used = source.replace("view!", "watch(list.clone()); view!");
+
+    assert!(messages(&used, &[]).contains("per-node native embed"));
+}
+
+#[test]
+fn a_loop_written_as_component_children_is_reported() {
+    let text = messages(
+        "fn a() { view! { <Card>for row in rows { <Row id={row} /> }</Card> }; }\n",
+        &[],
+    );
+
+    assert!(text.contains("does not take the component's"), "{text}");
+}

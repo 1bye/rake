@@ -46,10 +46,7 @@ fn install_palette(window: &mut Window, cx: &mut App) {
 }
 // end snippet
 
-struct Preview {
-    /// The backdrop last asked of the window.
-    blurred: bool,
-}
+struct Preview;
 
 // snippet:window-effect
 impl Render for Preview {
@@ -59,18 +56,13 @@ impl Render for Preview {
         let blurred = setup.signal(true);
         let wanted = blurred.get(setup.cx());
 
-        if wanted != self.blurred {
-            let appearance = if wanted {
+        setup.window_effect(window, cx, wanted, |blurred, window, _| {
+            window.set_background_appearance(if blurred {
                 gpui::WindowBackgroundAppearance::Blurred
             } else {
                 gpui::WindowBackgroundAppearance::Opaque
-            };
-
-            self.blurred = wanted;
-            window.defer(cx, move |window, _| {
-                window.set_background_appearance(appearance);
             });
-        }
+        });
 
         rake::view!(gpui setup =>
             <PreviewScreen blurred={blurred} />
@@ -108,7 +100,7 @@ fn main() -> Result<(), rake::AppError> {
         .root(|_, window, cx| {
             install_palette(window, cx);
 
-            cx.new(|_| Preview { blurred: true }).into()
+            cx.new(|_| Preview).into()
         })
         .run()
 }

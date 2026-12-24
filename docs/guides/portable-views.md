@@ -140,6 +140,9 @@ warning per source line.
 `hover:`, `active:`, `focus:`, `focus-visible:`, `disabled:` and `focus-ring`
 work on every backend. Other variants, and stacked ones, are skipped.
 
+A container is a column, and `flex` alone leaves it one, unlike GPUI's
+`div().flex()`. Write `flex-row` for a row.
+
 ### Events
 
 | Attribute | On |
@@ -341,7 +344,9 @@ fn Meter<B: Backend<NativeView = AnyElement>>(percent: u16, cx: &mut Setup<B>) -
 
 A portable component has no window. Keep the choice in a `Signal` that the
 component writes, and apply it in the host that owns the window, as
-`examples/preview` does for its backdrop:
+`examples/preview` does for its backdrop. `setup.window_effect` remembers the value
+it last applied at that call, and runs the closure after the render when it
+differs:
 
 <!-- sample: examples/preview/src/main.rs#window-effect -->
 
@@ -353,18 +358,13 @@ impl Render for Preview {
         let blurred = setup.signal(true);
         let wanted = blurred.get(setup.cx());
 
-        if wanted != self.blurred {
-            let appearance = if wanted {
+        setup.window_effect(window, cx, wanted, |blurred, window, _| {
+            window.set_background_appearance(if blurred {
                 gpui::WindowBackgroundAppearance::Blurred
             } else {
                 gpui::WindowBackgroundAppearance::Opaque
-            };
-
-            self.blurred = wanted;
-            window.defer(cx, move |window, _| {
-                window.set_background_appearance(appearance);
             });
-        }
+        });
 
         rake::view!(gpui setup =>
             <PreviewScreen blurred={blurred} />
@@ -524,9 +524,12 @@ rake migrate portable src --component Greeting --write
 
 It parses the source and never builds it, so build afterwards. It rewrites only
 what follows from the source and prints the rest as `manual` or `degrades`.
-It converts `#[component]` functions only. A screen written inside a `Render`
-implementation has none to name: move it into a component by hand, and leave
-what needs the window in the `Render` host.
+It converts `#[component]` functions only. For a screen written inside a
+`Render` implementation it prints a plan instead: how to move its `view!` to
+`view!(gpui setup => …)`, which attributes take the `gpui:` prefix there, and
+what has no counterpart. From that host, split markup into components one at a
+time. It also says when a `scroll={&handle}` only keeps the scroll position, so
+that the handle can go.
 Move one component at a time, leaves first: once a component is generic, a plain
 `view!` can no longer use its tag, and the command lists those places.
 

@@ -22,13 +22,47 @@ pub struct PortabilityIssue {
     pub message: String,
 }
 
+/// An attribute that `view!(gpui setup => …)` takes under another name.
+#[derive(Clone, Debug)]
+pub struct HookRename {
+    /// The attribute.
+    pub span: Span,
+    /// Its name in a plain `view!`.
+    pub from: String,
+    /// Its `gpui:` name.
+    pub to: String,
+}
+
+/// What moving a plain `view!` into `view!(gpui setup => …)` takes.
+#[derive(Clone, Debug)]
+pub struct Hosting {
+    /// Attributes that take the `gpui:` prefix there.
+    pub renames: Vec<HookRename>,
+    /// What is left for a person, and what is lost.
+    pub issues: Vec<PortabilityIssue>,
+}
+
 impl View {
     /// Lists everything that keeps this markup out of a `B: Backend`
     /// component. An empty list means the portable lowering accepts it; the
     /// Rust expressions inside are not type-checked.
     pub fn portability_issues(&self) -> Vec<PortabilityIssue> {
+        self.audit(false).issues
+    }
+
+    /// Plans the move of a plain `view!`, whose `on:` handlers are GPUI
+    /// listeners, into a `view!(gpui setup => …)` host. Like
+    /// [`Self::portability_issues`], it does not type-check the expressions.
+    pub fn hosting(&self) -> Hosting {
+        self.audit(true)
+    }
+
+    fn audit(&self, hosted: bool) -> Hosting {
         if let Err(errors) = self.validate_recovered() {
-            return errors.into_iter().map(blocking).collect();
+            return Hosting {
+                renames: Vec::new(),
+                issues: errors.into_iter().map(blocking).collect(),
+            };
         }
 
         let rake = quote!(::rake);
@@ -40,19 +74,26 @@ impl View {
             param: &param,
             cx: &cx,
             root: self.root(),
+            hosted,
+            renames: Vec::new(),
             issues: Vec::new(),
         };
 
         audit.element(self.root());
 
         // The whole-tree answer, for a rule that no single probe reaches.
-        if audit.issues.iter().all(|issue| issue.degrades)
+        // A hosted view is only planned: its attributes are not renamed yet.
+        if !hosted
+            && audit.issues.iter().all(|issue| issue.degrades)
             && let Err(error) = self.expand_portable(&rake, &param)
         {
             audit.issues.push(blocking(error));
         }
 
-        audit.issues
+        Hosting {
+            renames: audit.renames,
+            issues: audit.issues,
+        }
     }
 }
 
@@ -69,6 +110,9 @@ struct Audit<'a> {
     param: &'a TokenStream,
     cx: &'a Ident,
     root: &'a Element,
+    /// Judge the markup as `view!(gpui …)` lowers it.
+    hosted: bool,
+    renames: Vec<HookRename>,
     issues: Vec<PortabilityIssue>,
 }
 
@@ -76,6 +120,8 @@ impl Audit<'_> {
     /// Lowers `element` alone and returns why it was refused.
     fn probe(&self, element: &Element) -> Option<String> {
         let mut lower = Lower::new(self.rake, self.param, self.cx, None);
+
+        lower.inline = self.hosted;
 
         // `aria-labelledby` reads the ids of the whole view.
         lower.collect_labels(self.root);
@@ -130,8 +176,9 @@ impl Audit<'_> {
         bare.parse_errors.clear();
         bare.attributes.clear();
 
-        // A button is judged by its children too.
-        if element.kind() != ElementKind::Button {
+        // A portable button is judged by its children too. A hosted one takes
+        // any markup, which is audited on its own.
+        if element.kind() != ElementKind::Button || self.hosted {
             bare.children.clear();
         }
 
@@ -173,7 +220,32 @@ impl Audit<'_> {
                 one.children.clear();
             }
 
-            if let Some(message) = self.probe(&one) {
+            let refused = self.probe(&one);
+
+            // Every `on:` handler of a plain view! is a GPUI listener, even one
+            // the portable lowering would take for its own.
+            let listener = attribute.name.starts_with("on:");
+
+            if self.hosted
+                && (listener || refused.is_some())
+                && let Some(to) = hook_name(element, &attribute.name)
+            {
+                if let Some(renamed) = one.attributes.last_mut() {
+                    renamed.name.clone_from(&to);
+                }
+
+                if self.probe(&one).is_none() {
+                    self.renames.push(HookRename {
+                        span: attribute.span,
+                        from: attribute.name.clone(),
+                        to,
+                    });
+
+                    continue;
+                }
+            }
+
+            if let Some(message) = refused {
                 // A report over many files needs to say which.
                 let message = message.replacen(
                     "this attribute",
@@ -188,6 +260,26 @@ impl Audit<'_> {
 
     fn degradations(&mut self, element: &Element) {
         let from = self.issues.len();
+
+        // Portable rows are laid out by the element the loop is written in,
+        // which a component tag is not. A hosted loop is flat.
+        if !self.hosted
+            && element.kind() == ElementKind::Component
+            && element
+                .children
+                .iter()
+                .any(|node| matches!(node, Node::For { .. }))
+        {
+            self.report(
+                element.tag.span(),
+                true,
+                format!(
+                    "a `for` written as the children of <{}> does not take the component's direction or `gap`; write it inside a `<div class=…>` that sets them",
+                    element.display_name()
+                ),
+                from,
+            );
+        }
 
         if let ElementKind::Container(Some(role)) = element.kind()
             && role != "Article"
@@ -252,7 +344,9 @@ impl Audit<'_> {
                 Node::For {
                     iterator, children, ..
                 } => {
-                    if let Err(error) = keyed_row("portable ", iterator, children) {
+                    let lowering = if self.hosted { "" } else { "portable " };
+
+                    if let Err(error) = keyed_row(lowering, iterator, children) {
                         let from = self.issues.len();
 
                         self.report(iterator.span(), false, error.to_string(), from);
@@ -264,6 +358,16 @@ impl Audit<'_> {
             }
         }
     }
+}
+
+/// The `gpui:` name of `attribute`, on the elements that take hooks.
+fn hook_name(element: &Element, attribute: &str) -> Option<String> {
+    let hooks = !matches!(element.kind(), ElementKind::Component | ElementKind::Input);
+
+    (hooks && !attribute.starts_with("gpui:")).then(|| match attribute.strip_prefix("on:") {
+        Some(event) => format!("gpui:on-{event}"),
+        None => format!("gpui:{attribute}"),
+    })
 }
 
 fn outside_vocabulary(element: &Element) -> bool {

@@ -9,6 +9,7 @@ use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 
 use super::component::{self, Component};
+use super::host::{self, Scroll};
 
 /// What a finding asks of the reader.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -377,6 +378,11 @@ fn audit_views(
         .filter(|component| component.is_generic(&file.imports))
         .collect();
 
+    let generic_names = generic.iter().map(|component| component.name()).collect();
+    let hosts = host::collect(&file.syntax);
+    let mut planned = BTreeSet::new();
+    let scrolls = host::scrolls(file, invocations);
+
     for invocation in invocations {
         let Some(view) = &invocation.view else {
             continue;
@@ -414,6 +420,25 @@ fn audit_views(
             analysis.counts.degraded_views += 1;
         }
 
+        // A `render` has no component to convert, so its view is planned as a
+        // host instead.
+        if let Some(index) = hosts.iter().position(|host| host.contains(invocation.open))
+            && !view.has_explicit_portable_backend()
+            && !in_generic
+        {
+            analysis.findings.extend(host::plan(
+                file,
+                &hosts[index],
+                invocation,
+                view,
+                planned.insert(index),
+                &generic_names,
+                &scrolls,
+            ));
+
+            continue;
+        }
+
         for issue in issues {
             let kind = if issue.degrades {
                 Kind::Degrades
@@ -423,7 +448,10 @@ fn audit_views(
 
             analysis
                 .findings
-                .push(Finding::new(issue.span, kind, issue.message));
+                .push(match Scroll::at(&scrolls, issue.span) {
+                    Some(scroll) => scroll.finding(),
+                    None => Finding::new(issue.span, kind, issue.message),
+                });
         }
     }
 }
