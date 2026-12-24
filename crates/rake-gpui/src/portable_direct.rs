@@ -49,8 +49,8 @@ use rake_reactive::{Cx, Owner, OwnerId, Runtime, Signal};
 
 use rake_view_core::portable::{
     Backend, ButtonSpec, Capabilities, Capability, ContainerSpec, Direction, ElementKind,
-    EventHandlers, KeyedItem, Overflow, SemanticValues, Semantics, Setup, SourceLocation,
-    StyleProperty, TextInputSpec, warn_unsupported,
+    EventHandlers, KeyedItem, ListLayout, Overflow, SemanticValues, Semantics, Setup,
+    SourceLocation, StyleProperty, TextInputSpec, warn_unsupported,
 };
 
 use crate::inspection;
@@ -899,6 +899,9 @@ struct KeyedShared<T, K> {
     key: Rc<RefCell<KeyCompute<T, K>>>,
     row: Rc<RefCell<RowCompute<T>>>,
     state: RefCell<KeyedState<T, K>>,
+    /// How the element around the loop lays its children out, when the list's
+    /// box has to do the same.
+    layout: RefCell<Option<ListLayout>>,
     ambient: WeakAmbient,
 }
 
@@ -942,7 +945,21 @@ where
         }
 
         let state = keyed.state.borrow();
+        let layout = keyed.layout.borrow();
         let mut element = div().flex().flex_col();
+
+        if let Some(layout) = &*layout {
+            // No rows take no room, so the parent spends no gap on the list.
+            if state.order.is_empty() {
+                return gpui::Empty.into_any_element();
+            }
+
+            if layout.direction == Direction::Row {
+                element = element.flex_row();
+            }
+
+            element = apply_style(element, &layout.style, &rake_theme::resolve(&self.ncx));
+        }
 
         for key in &state.order {
             let Some(entry) = state.entries.get(key) else {
@@ -1572,40 +1589,22 @@ impl Backend for GpuiDirectBackend {
         T: KeyedItem,
         K: Eq + Hash + Clone + 'static,
     {
-        let ncx = cx.cx().clone();
-        let ambient = cx.ambient().clone();
-        let items: ItemsCompute<T> = Box::new(items);
-        let key: KeyCompute<T, K> = Box::new(key);
-        let row: RowCompute<T> = Box::new(row);
+        keyed_node(cx, location, None, items, key, row)
+    }
 
-        let (slot_key, existing) =
-            ambient
-                .nodes
-                .borrow_mut()
-                .next::<KeyedShared<T, K>>(ncx.owner().id(), &location, &ncx);
-
-        if let Some(existing) = existing {
-            *existing.items.borrow_mut() = items;
-            *existing.key.borrow_mut() = key;
-            *existing.row.borrow_mut() = row;
-
-            return keyed_materialized(&existing, ncx);
-        }
-
-        let keyed = Rc::new(KeyedShared {
-            entity: RefCell::new(None),
-            items: Rc::new(RefCell::new(items)),
-            key: Rc::new(RefCell::new(key)),
-            row: Rc::new(RefCell::new(row)),
-            state: RefCell::new(keyed_state()),
-            ambient: ambient.downgrade(),
-        });
-
-        ambient.nodes.borrow_mut().insert(slot_key, keyed.clone());
-
-        register_keyed_effect(&keyed, &ncx);
-
-        keyed_materialized(&keyed, ncx)
+    fn keyed_in<T, K>(
+        cx: &mut Setup<Self>,
+        location: SourceLocation,
+        layout: ListLayout,
+        items: impl FnMut(&mut Cx) -> Vec<T> + 'static,
+        key: impl Fn(&T) -> K + 'static,
+        row: impl FnMut(T, &mut Setup<Self>) -> Self::View + 'static,
+    ) -> Self::View
+    where
+        T: KeyedItem,
+        K: Eq + Hash + Clone + 'static,
+    {
+        keyed_node(cx, location, Some(layout), items, key, row)
     }
 
     fn conditional<K>(
@@ -1654,6 +1653,56 @@ impl Backend for GpuiDirectBackend {
 
         conditional_materialized(&conditional, ncx)
     }
+}
+
+fn keyed_node<T, K>(
+    cx: &mut Setup<GpuiDirectBackend>,
+    location: SourceLocation,
+    layout: Option<ListLayout>,
+    items: impl FnMut(&mut Cx) -> Vec<T> + 'static,
+    key: impl Fn(&T) -> K + 'static,
+    row: impl FnMut(T, &mut Setup<GpuiDirectBackend>) -> AnyElement + 'static,
+) -> AnyElement
+where
+    T: KeyedItem,
+    K: Eq + Hash + Clone + 'static,
+{
+    let ncx = cx.cx().clone();
+    let ambient = cx.ambient().clone();
+    let items: ItemsCompute<T> = Box::new(items);
+    let key: KeyCompute<T, K> = Box::new(key);
+    let row: RowCompute<T> = Box::new(row);
+
+    let (slot_key, existing) =
+        ambient
+            .nodes
+            .borrow_mut()
+            .next::<KeyedShared<T, K>>(ncx.owner().id(), &location, &ncx);
+
+    if let Some(existing) = existing {
+        *existing.items.borrow_mut() = items;
+        *existing.key.borrow_mut() = key;
+        *existing.row.borrow_mut() = row;
+        *existing.layout.borrow_mut() = layout;
+
+        return keyed_materialized(&existing, ncx);
+    }
+
+    let keyed = Rc::new(KeyedShared {
+        entity: RefCell::new(None),
+        items: Rc::new(RefCell::new(items)),
+        key: Rc::new(RefCell::new(key)),
+        row: Rc::new(RefCell::new(row)),
+        state: RefCell::new(keyed_state()),
+        layout: RefCell::new(layout),
+        ambient: ambient.downgrade(),
+    });
+
+    ambient.nodes.borrow_mut().insert(slot_key, keyed.clone());
+
+    register_keyed_effect(&keyed, &ncx);
+
+    keyed_materialized(&keyed, ncx)
 }
 
 fn root_materialized(build: DirectBuild, ncx: Cx, ambient: GpuiAmbient) -> AnyElement {

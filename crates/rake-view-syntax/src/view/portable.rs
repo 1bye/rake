@@ -65,6 +65,9 @@ pub(super) struct Lower<'a> {
     children: Option<&'a Ident>,
     /// Set by `view!(gpui …)`: build inline in a GPUI render (see `gpui.rs`).
     pub(super) inline: bool,
+    /// The layout of the element whose children are being lowered, when a
+    /// keyed list there has to be told about it.
+    list_layout: Option<TokenStream>,
     /// The literal text of every element with a literal `id`, for
     /// `aria-labelledby`. `None` when elements sharing the id differ.
     labels: HashMap<String, Option<String>>,
@@ -84,6 +87,7 @@ impl<'a> Lower<'a> {
             counter: 0,
             children,
             inline: false,
+            list_layout: None,
             labels: HashMap::new(),
         }
     }
@@ -620,6 +624,55 @@ fn input_spec_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenS
     })
 }
 
+/// Whether a class decides where an element puts its children.
+pub(super) fn lays_out_children(class: &str) -> bool {
+    matches!(
+        class,
+        "flex-row" | "flex-col" | "flex-wrap" | "flex-nowrap" | "flex-wrap-reverse"
+    ) || class.starts_with("gap-")
+        || class.starts_with("items-")
+        || class.starts_with("justify-")
+}
+
+/// The `ListLayout` a keyed list directly inside `element` follows. `None` for
+/// a plain column, which is what such a list already is.
+fn list_layout(lower: &Lower<'_>, element: &Element) -> Option<TokenStream> {
+    let rake = lower.rake;
+
+    let row = matches!(element.kind(), ElementKind::Paragraph | ElementKind::Inline)
+        && element.display_name() != "br";
+
+    let (classes, span) = attribute(element, "class")
+        .and_then(literal_string)
+        .zip(attribute_span(element, "class"))
+        .unwrap_or_else(|| (String::new(), element.tag.span()));
+
+    let location = location(span, rake);
+
+    let utilities: Vec<_> = classes
+        .split_whitespace()
+        .filter(|class| lays_out_children(class))
+        .map(|class| {
+            let class = LitStr::new(class, Span::call_site());
+
+            quote!(#rake::portable::UtilityUse::new(#class, #location))
+        })
+        .collect();
+
+    if utilities.is_empty() && !row {
+        return None;
+    }
+
+    let direction = if row { quote!(Row) } else { quote!(Column) };
+
+    Some(quote! {
+        #rake::portable::ListLayout {
+            direction: #rake::portable::Direction::#direction,
+            style: #rake::portable::Style::from_utilities(&[#(#utilities),*]),
+        }
+    })
+}
+
 fn closure_arity(expression: &Expr) -> Option<usize> {
     if let Expr::Closure(closure) = expression {
         Some(closure.inputs.len())
@@ -831,8 +884,13 @@ impl<'a> Lower<'a> {
         let cx = self.cx;
         let spec = spec_tokens(self, element)?;
         let events = events_tokens(self, element)?;
-        let children = self.expanded_children(&element.children)?;
-        let vec = self.children_vec(&children);
+        let layout = list_layout(self, element);
+        let outer = std::mem::replace(&mut self.list_layout, layout);
+        let children = self.expanded_children(&element.children);
+
+        self.list_layout = outer;
+
+        let vec = self.children_vec(&children?);
 
         Ok(Expanded::single(quote! {{
             let __rake_children = #vec;
@@ -1023,12 +1081,38 @@ impl<'a> Lower<'a> {
             return self.node(&nodes[0]);
         }
 
-        let children = self.expanded_children(nodes)?;
-        let vec = self.children_vec(&children);
+        let rake = self.rake;
+
+        if nodes.is_empty() {
+            let location = location(Span::call_site(), self.rake);
+            let param = self.param;
+            let cx = self.cx;
+
+            return Ok(Expanded::single(quote! {
+                <#param as #rake::portable::Backend>::container(
+                    &mut *#cx,
+                    #rake::portable::ContainerSpec::absent(#location),
+                    ::std::vec::Vec::new(),
+                    ::core::default::Default::default(),
+                    ::core::default::Default::default(),
+                )
+            }));
+        }
+
+        let row = quote!(#rake::portable::ListLayout {
+            direction: #rake::portable::Direction::Row,
+            style: ::core::default::Default::default(),
+        });
+
+        let outer = self.list_layout.replace(row);
+        let children = self.expanded_children(nodes);
+
+        self.list_layout = outer;
+
+        let vec = self.children_vec(&children?);
         let location = location(Span::call_site(), self.rake);
         let param = self.param;
         let cx = self.cx;
-        let rake = self.rake;
 
         Ok(Expanded::single(quote! {{
             let __rake_children = #vec;
@@ -1182,10 +1266,16 @@ impl<'a> Lower<'a> {
         let cx = self.cx;
         let rake = self.rake;
 
+        let (method, layout) = match &self.list_layout {
+            Some(layout) => (quote!(keyed_in), quote!(#layout,)),
+            None => (quote!(keyed), TokenStream::new()),
+        };
+
         Ok(Expanded::single(quote! {
-            <#param as #rake::portable::Backend>::keyed(
+            <#param as #rake::portable::Backend>::#method(
                 &mut *#cx,
                 #location,
+                #layout
                 move |#cx| {
                     let _ = &#cx;
                     // Checked here, so an item type that cannot be keyed is
@@ -1266,6 +1356,9 @@ impl<'a> Lower<'a> {
             .last_mut()
             .expect("segment checked above")
             .ident = props_ident;
+
+        // What the component lays its children out as is not known here.
+        let outer_layout = self.list_layout.take();
 
         let mut expr_fields = TokenStream::new();
         let mut markup_lets = TokenStream::new();
@@ -1391,6 +1484,8 @@ impl<'a> Lower<'a> {
                 let __rake_children = #rake::portable::Children::new(#vec);
             }
         };
+
+        self.list_layout = outer_layout;
 
         // `instantiate` scopes the instance itself (callsite + per-pass
         // occurrence), so component tags need no explicit scope here. Props

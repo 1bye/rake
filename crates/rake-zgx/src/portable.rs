@@ -21,8 +21,8 @@ use rake_reactive::{
 use rake_view_core::portable::{
     Align, Backend, Bound, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Cursor,
     Direction, Display, ElementKind, EventHandlers, FlexWrap, FocusEvent, InputEvent, Justify, Key,
-    KeyEvent, KeyEventKind, KeyedItem, Length, Modifiers, Overflow, Point, PointerButton,
-    PointerEvent, Role, Semantics, Setup, SourceLocation, StateVariant, Style, StyleItem,
+    KeyEvent, KeyEventKind, KeyedItem, Length, ListLayout, Modifiers, Overflow, Point,
+    PointerButton, PointerEvent, Role, Semantics, Setup, SourceLocation, StateVariant, Style, StyleItem,
     StyleProperty, TextAlign, TextInputSpec, TextState, ThemeColor, ThemeRadius, ThemeText,
     Visibility, warn_unsupported,
 };
@@ -1431,6 +1431,49 @@ impl Backend for ZgxBackend {
         attach_events(view, events, None, ncx, runtime)
     }
 
+    fn keyed_in<T, K>(
+        cx: &mut Setup<Self>,
+        location: SourceLocation,
+        layout: ListLayout,
+        mut items: impl FnMut(&mut Cx) -> Vec<T> + 'static,
+        key: impl Fn(&T) -> K + 'static,
+        row: impl FnMut(T, &mut Setup<Self>) -> Self::View + 'static,
+    ) -> Self::View
+    where
+        T: KeyedItem,
+        K: Eq + Hash + Clone + 'static,
+    {
+        let zgx = cx.ambient().clone();
+        // A box with no rows would still take one of the parent's gaps.
+        let empty = zgx.signal(true);
+        let written = empty.clone();
+
+        let mut view = Self::keyed(
+            cx,
+            location,
+            move |cx| {
+                let items = items(cx);
+
+                written.set(items.is_empty());
+
+                items
+            },
+            key,
+            row,
+        )
+        .items_stretch();
+
+        if layout.direction == Direction::Row {
+            view = view.flex_row();
+        }
+
+        apply_zgx_style(cx.cx(), &zgx, view, &layout.style).reactive_style(move || {
+            let styles = zgx::style::Styles::new();
+
+            if empty.get() { styles.hidden() } else { styles }
+        })
+    }
+
     fn keyed<T, K>(
         cx: &mut Setup<Self>,
         location: SourceLocation,
@@ -1615,6 +1658,9 @@ impl Backend for ZgxBackend {
                 branch_cx.untracked(|| branch(selected, &mut setup))
             },
         )
+        // The branch takes this node's place: a hidden or empty one takes
+        // none of the parent's gaps.
+        .contents()
     }
 }
 

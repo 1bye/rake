@@ -525,11 +525,6 @@ const GAPS: &[KnownGap] = &[
         reason: "children are built eagerly under the caller's owner (all backends)",
     },
     KnownGap {
-        case: "keyed_rows_follow_the_parent_layout",
-        symptom: "rows ignore the parent's row direction and gap",
-        reason: "KeyedRowsNode wraps the rows in its own flex column",
-    },
-    KnownGap {
         case: "skipped_items_are_recorded_for_inspection",
         symptom: "inspection keeps no record of skipped items",
         reason: "the direct lowering records no inspection omissions",

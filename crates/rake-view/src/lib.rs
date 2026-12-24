@@ -1607,6 +1607,26 @@ pub mod portable {
             self.semantics.role.is_some_and(Role::is_control) && !events.is_empty()
         }
 
+        /// What an empty branch of a view builds: nothing. It takes no space
+        /// in its parent, not even one of the parent's gaps.
+        pub fn absent(location: SourceLocation) -> Self {
+            let hidden = StyleItem {
+                property: StyleProperty::Display(Display::None),
+                location: location.clone(),
+                utility: None,
+            };
+
+            Self {
+                kind: Some(ElementKind::Span),
+                style: Style {
+                    items: vec![hidden],
+                    ..Style::default()
+                },
+                location,
+                ..Self::default()
+            }
+        }
+
         /// The layout direction before style utilities apply: the requested
         /// one, else a row for paragraphs and inline kinds and a column for
         /// everything else.
@@ -2224,11 +2244,26 @@ pub mod portable {
         value.to_string()
     }
 
-    /// Returns `items`. `view!` passes each keyed loop's iterator through it
-    /// so the [`KeyedItem`] bound is checked where the loop was written.
+    /// Collects `items`. `view!` passes each keyed loop's iterator through it,
+    /// so a loop takes any iterator and the [`KeyedItem`] bound is checked
+    /// where the loop was written. A `Vec` is collected in place.
     #[doc(hidden)]
-    pub fn keyed_items<T: KeyedItem>(items: Vec<T>) -> Vec<T> {
-        items
+    pub fn keyed_items<I>(items: I) -> Vec<I::Item>
+    where
+        I: IntoIterator,
+        I::Item: KeyedItem,
+    {
+        items.into_iter().collect()
+    }
+
+    /// The layout of the element written around a keyed list. Its rows follow
+    /// it as that element's own children would.
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct ListLayout {
+        /// The element's direction before its utilities apply.
+        pub direction: Direction,
+        /// The element's layout utilities: direction, wrap, gap and alignment.
+        pub style: Style,
     }
 
     /// A renderer backend for the portable vocabulary.
@@ -2386,6 +2421,30 @@ pub mod portable {
         where
             T: KeyedItem,
             K: Eq + Hash + Clone + 'static;
+
+        /// Builds [`Self::keyed`] for a loop written inside an element that
+        /// lays its children out differently from a plain column.
+        ///
+        /// A backend whose keyed list is a box of its own overrides this so
+        /// that box lays the rows out by `layout`, and takes no room while the
+        /// list is empty. The default suits a backend whose rows are the
+        /// surrounding element's own children.
+        fn keyed_in<T, K>(
+            cx: &mut Setup<Self>,
+            location: SourceLocation,
+            layout: ListLayout,
+            items: impl FnMut(&mut Cx) -> Vec<T> + 'static,
+            key: impl Fn(&T) -> K + 'static,
+            row: impl FnMut(T, &mut Setup<Self>) -> Self::View + 'static,
+        ) -> Self::View
+        where
+            T: KeyedItem,
+            K: Eq + Hash + Clone + 'static,
+        {
+            let _ = layout;
+
+            Self::keyed(cx, location, items, key, row)
+        }
 
         /// Builds a conditional or match region selected by a reactive key.
         ///
@@ -2669,8 +2728,8 @@ pub use portable::{
     Align, Backend, Bound, ButtonSpec, Capabilities, Capability, Children, ClickEvent, Color,
     ContainerSpec, Cursor, Direction, Display, Edges, ElementKind, EventHandlers, FlexWrap,
     FocusEvent, InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind, KeyedItem,
-    Length, Modifiers, Overflow, Point, PointerButton, PointerEvent, Role, SemanticValues,
-    Semantics, Setup, Signal, SourceLocation, StateVariant, Style, StyleItem, StyleProperty,
-    TextAlign, TextInputSpec, ThemeColor, ThemeRadius, ThemeText, UnsupportedOperation, UtilityUse,
-    VariantStyle, Visibility, warn_unsupported,
+    Length, ListLayout, Modifiers, Overflow, Point, PointerButton, PointerEvent, Role,
+    SemanticValues, Semantics, Setup, Signal, SourceLocation, StateVariant, Style, StyleItem,
+    StyleProperty, TextAlign, TextInputSpec, ThemeColor, ThemeRadius, ThemeText,
+    UnsupportedOperation, UtilityUse, VariantStyle, Visibility, warn_unsupported,
 };
