@@ -34,6 +34,7 @@ impl View {
         let rake = quote!(::rake);
         let param = quote!(B);
         let cx = self.context_ident();
+
         let mut audit = Audit {
             rake: &rake,
             param: &param,

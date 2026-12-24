@@ -27,6 +27,7 @@ New here? Start with [Getting started](getting-started.md), then read
 | Guide | Covers |
 | --- | --- |
 | [View syntax](view.md) | `rake::view!` reference, styling and themes |
+| [Portable views](guides/portable-views.md) | One component on GPUI and zgx, and `rake migrate portable` |
 | [Overlays and scrolling](../crates/rake-gpui/overlays.md) | Dialogs, popovers and scrolling; evolving overlay API |
 | [GPUI Base and Kit](gpui-kit.md) | Base-backed controls, optional Kit, shared colors |
 | [Native controls](../crates/rake-native/README.md) | AppKit views in GPUI layouts |

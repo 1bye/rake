@@ -44,7 +44,9 @@ fn assert_shows<H: Harness>(harness: &mut H, expected: &str) {
 }
 
 fn counter<B: Backend>(cx: &mut Setup<B>) -> B::View {
-    rake::view!(portable cx => <Counter />)
+    rake::view! { portable cx =>
+        <Counter/>
+    }
 }
 
 /// `examples/portable-counter`.
@@ -64,7 +66,9 @@ pub fn portable_counter<H: Harness>() {
 }
 
 fn gallery<B: Backend>(cx: &mut Setup<B>) -> B::View {
-    rake::view!(portable cx => <Gallery />)
+    rake::view! { portable cx =>
+        <Gallery/>
+    }
 }
 
 /// `examples/portable-widgets`.
@@ -77,7 +81,9 @@ pub fn portable_widgets<H: Harness>() {
 }
 
 fn tally<B: Backend>(cx: &mut Setup<B>) -> B::View {
-    rake::view!(portable cx => <Tally step={2} />)
+    rake::view! { portable cx =>
+        <Tally step={2} />
+    }
 }
 
 /// Props, signals, memos and `Children<B>`.
@@ -92,7 +98,9 @@ pub fn guide_component<H: Harness>() {
 }
 
 fn signup<B: Backend>(cx: &mut Setup<B>) -> B::View {
-    rake::view!(portable cx => <Signup />)
+    rake::view! { portable cx =>
+        <Signup/>
+    }
 }
 
 /// The markup subset: an input, a role with state, a keyed loop and a button
@@ -118,11 +126,15 @@ pub fn guide_markup<H: Harness>() {
 
 #[rake::component]
 fn Migrated<B: Backend>(cx: &mut Setup<B>) -> B::View {
-    rake::view! { cx => <Greeting title={"Hello".to_owned()} start={5} /> }
+    rake::view! { cx =>
+        <Greeting title={"Hello".to_owned()} start={5} />
+    }
 }
 
 fn migrated<B: Backend>(cx: &mut Setup<B>) -> B::View {
-    rake::view!(portable cx => <Migrated />)
+    rake::view! { portable cx =>
+        <Migrated/>
+    }
 }
 
 /// What `rake migrate portable --component` writes.
@@ -154,7 +166,9 @@ fn Completed<B: Backend>(cx: &mut Setup<B>) -> B::View {
 }
 
 fn completed<B: Backend>(cx: &mut Setup<B>) -> B::View {
-    rake::view!(portable cx => <Completed />)
+    rake::view! { portable cx =>
+        <Completed/>
+    }
 }
 
 /// What `rake migrate portable` finishes on its own, sharing one signal.

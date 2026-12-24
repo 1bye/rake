@@ -1,36 +1,5 @@
 error[E0063]: missing fields `__use_view_gpui_setup_for_portable_components`, `children` and `props` in initializer of `Probe<_>`
-  --> tests/ui/view/concrete/portable_component.rs:11:25
+  --> tests/ui/view/concrete/portable_component.rs:11:28
    |
-11 |     rake::view! { <div><Probe/></div> }
-   |                         ^^^^^ missing `__use_view_gpui_setup_for_portable_components`, `children` and `props`
-
-error[E0277]: the trait bound `Probe<_>: IntoElement` is not satisfied
-  --> tests/ui/view/concrete/portable_component.rs:11:5
-   |
-11 |     rake::view! { <div><Probe/></div> }
-   |     ^^^^^^^^^^^^^^^^^^^^-----^^^^^^^^^^
-   |     |                   |
-   |     |                   required by a bound introduced by this call
-   |     unsatisfied trait bound
-   |
-help: the trait `IntoElement` is not implemented for `Probe<_>`
-  --> tests/ui/view/concrete/portable_component.rs:3:1
-   |
- 3 | #[rake::component]
-   | ^^^^^^^^^^^^^^^^^^
-   = help: the following other types implement trait `IntoElement`:
-             &'static str
-             Anchored
-             AnimationElement<E>
-             AnyElement
-             AnyView
-             ContainerQuery
-             Cow<'static, str>
-             Deferred
-           and $N others
-note: required by a bound in `rake::__private::ViewChildren::push`
-  --> $WORKSPACE/crates/rake-ui/src/view.rs
-   |
-   |     pub fn push(&mut self, parent: &mut impl ParentElement, value: impl IntoElement) {
-   |                                                                         ^^^^^^^^^^^ required by this bound in `ViewChildren::push`
-   = note: this error originates in the attribute macro `rake::component` (in Nightly builds, run with -Z macro-backtrace for more info)
+11 |     let _ = rake::view! { <Probe/> };
+   |                            ^^^^^ missing `__use_view_gpui_setup_for_portable_components`, `children` and `props`

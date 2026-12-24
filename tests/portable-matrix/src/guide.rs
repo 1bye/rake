@@ -62,6 +62,7 @@ pub fn Signup<B: Backend>(cx: &mut Setup<B>) -> B::View {
     let agreed = cx.signal(false);
     let status = cx.signal(String::new());
     let waiting = cx.memo(move |cx| !agreed.get(cx));
+
     let plans = cx.signal(vec![
         Plan {
             id: 1,
@@ -139,6 +140,22 @@ pub fn Disclosure<B: Backend>(open: Signal<bool>, cx: &mut Setup<B>) -> B::View 
             if open.get(cx) {
                 <p>"Shown"</p>
             }
+        </div>
+    }
+}
+// end snippet
+
+// snippet:children-after
+#[rake::component]
+pub fn Card<B: Backend>(
+    heading: String,
+    children: rake::portable::Children<B>,
+    cx: &mut Setup<B>,
+) -> B::View {
+    rake::view! { cx =>
+        <div class="flex flex-col gap-2">
+            <h2>{heading}</h2>
+            <div>{children}</div>
         </div>
     }
 }

@@ -519,6 +519,7 @@ fn old_macros(
                 };
 
                 let inside = open.byte_range().end;
+
                 let selected = matches!(
                     mac.tokens.clone().into_iter().next(),
                     Some(TokenTree::Ident(first)) if first == "zgx"
@@ -619,6 +620,7 @@ fn signal_entity(file: &File<'_>, edits: &mut Vec<Edit>, analysis: &mut Analysis
 
         // The reactive signal, by its full path or by its import.
         let written = &segments[..segments.len() - 2];
+
         let module = if written.iter().any(|segment| segment == "reactive") {
             Some(written.join("::"))
         } else if written.is_empty() {

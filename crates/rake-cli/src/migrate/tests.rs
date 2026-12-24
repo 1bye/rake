@@ -102,6 +102,7 @@ fn refuses_what_needs_a_person() {
             "use rake::reactive::Setup;\n\n#[rake::component]\nfn Widget{signature} {{\n{body}\n}}\n"
         )
     };
+
     let cases = [
         (
             "(label: SharedString, cx: &mut Setup) -> impl IntoElement",

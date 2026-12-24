@@ -7,8 +7,8 @@ fn Probe<B: Backend>(cx: &mut Setup<B>) -> B::View {
     }
 }
 
-fn screen() -> impl rake::gpui::IntoElement {
-    rake::view! { <div><Probe/></div> }
+fn screen() {
+    let _ = rake::view! { <Probe/> };
 }
 
 fn main() {}

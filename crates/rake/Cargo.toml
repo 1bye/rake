@@ -82,6 +82,10 @@ required-features = ["view-test-support"]
 name = "view_gpui"
 required-features = ["view-test-support"]
 
+[[test]]
+name = "portable_guide"
+required-features = ["view-test-support"]
+
 [[bench]]
 name = "control_queries"
 harness = false

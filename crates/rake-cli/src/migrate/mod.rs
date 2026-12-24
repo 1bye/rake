@@ -141,6 +141,7 @@ pub(crate) fn run(arguments: &[String]) -> Result<()> {
 
 fn read(cwd: &Path, paths: &[PathBuf]) -> Result<Vec<(PathBuf, String)>> {
     let mut files = BTreeSet::new();
+
     let paths = if paths.is_empty() {
         vec![cwd.to_owned()]
     } else {
@@ -304,6 +305,7 @@ impl Report {
         let count = |kind| kinds.get(&kind).copied().unwrap_or_default();
 
         let _ = writeln!(out, "rake migrate portable: {} file(s)", self.files.len());
+
         let _ = writeln!(
             out,
             "  view!: {} ({} portable as written, {} GPUI-only, {} degrade, {} view!(gpui), {} view!(zgx))",
@@ -314,11 +316,13 @@ impl Report {
             totals.gpui_views,
             totals.zgx_views,
         );
+
         let _ = writeln!(
             out,
             "  components: {} ({} backend-generic, {} ready to convert, {} need work)",
             totals.components, totals.generic, totals.ready, totals.blocked,
         );
+
         let _ = writeln!(
             out,
             "  rewrites: {} in {} file(s){}",
@@ -330,6 +334,7 @@ impl Report {
                 " (dry run; --write applies them)"
             },
         );
+
         let _ = writeln!(
             out,
             "  review: {} manual, {} degrades",

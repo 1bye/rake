@@ -15,6 +15,7 @@ enum Destination {
     Gallery,
 }
 
+// snippet:mount
 struct GalleryMount;
 
 impl ZgxRouteMount<Destination> for GalleryMount {
@@ -53,3 +54,4 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     Ok(())
 }
+// end snippet

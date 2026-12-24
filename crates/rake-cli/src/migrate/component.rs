@@ -415,6 +415,7 @@ fn blockers<'a>(
     let signature = &function.sig;
     let name_span = signature.ident.span();
     let mut blockers: Vec<Blocker> = Vec::new();
+
     let mut block = |span, group: &'static str, reason: String| {
         blockers.push(Blocker {
             span,
@@ -447,6 +448,7 @@ fn blockers<'a>(
 
     if let Some((argument, name)) = &setup {
         let path = setup_path(&argument.ty).expect("found as a setup");
+
         let reactive = path
             .segments
             .iter()
@@ -1035,6 +1037,7 @@ fn convert(
     let facade = file.imports.facade();
     let signature = &component.function.sig;
     let name = component.name();
+
     let mut rewrite = |range: std::ops::Range<usize>, span, text: String, message: String| {
         edits.push(Edit { range, text });
         analysis
@@ -1066,6 +1069,7 @@ fn convert(
         }
         None => {
             let close = signature.paren_token.span.close().byte_range().start;
+
             let separator = if signature.inputs.is_empty() || signature.inputs.trailing_punct() {
                 ""
             } else {
