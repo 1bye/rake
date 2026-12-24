@@ -1652,6 +1652,9 @@ pub mod portable {
         pub aria_label: Option<String>,
         /// Visible label when static.
         pub label: String,
+        /// The visible label when it follows reactive state. It is shown in
+        /// place of [`Self::label`].
+        pub computed_label: Option<Bound<String>>,
         /// Class utilities authored on the button.
         pub class: Option<String>,
         /// Typed style interpreted from validated utilities or supplied directly.
@@ -1666,6 +1669,17 @@ pub mod portable {
         /// The authored role, else [`Role::Button`].
         pub fn role(&self) -> Role {
             self.semantics.role.unwrap_or(Role::Button)
+        }
+
+        /// Shows `label`, which also names the button unless it was named
+        /// with `aria-label` or `aria-labelledby`.
+        pub fn with_computed_label(mut self, label: Bound<String>) -> Self {
+            if self.aria_label.is_none() && self.semantics.name.is_none() {
+                self.semantics.name = Some(label.clone());
+            }
+
+            self.computed_label = Some(label);
+            self
         }
     }
 

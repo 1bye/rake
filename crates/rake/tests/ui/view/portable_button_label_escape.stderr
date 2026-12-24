@@ -1,7 +1,7 @@
-error: portable buttons take static text only; for a computed label use `<div role="button" aria-label={…} on:click={…}>{…}</div>`, or the per-node native embed escape hatch (the `<native>` element in a concrete backend context)
+error: portable buttons take text and `{expression}` children only; put markup in a `<div role="button" aria-label={…} on:click={…}>`
  --> tests/ui/view/portable_button_label_escape.rs:6:10
   |
-6 |         <button aria-label="Save" on:click={|_| {}}>{title.clone()}</button>
+6 |         <button aria-label="Save" on:click={|_| {}}><span>{title.clone()}</span></button>
   |          ^^^^^^
 
 warning: unused imports: `Backend` and `Setup`

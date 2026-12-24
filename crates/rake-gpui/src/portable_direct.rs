@@ -1542,7 +1542,19 @@ impl Backend for GpuiDirectBackend {
         let focus_key = format!("{}/{id}", scoped_id(&ncx, &spec.location.display()));
         let theme = rake_theme::resolve(cx.cx());
 
-        let mut element = div().child(spec.label);
+        let mut element = div();
+
+        element = match spec.computed_label {
+            Some(label) => {
+                // Apart from the other nodes built at this location.
+                let mut location = spec.location.clone();
+
+                location.file.to_mut().push_str("#label");
+
+                element.child(Self::bound_text(cx, location, move |cx| label.get(cx)))
+            }
+            None => element.child(spec.label),
+        };
 
         if !disabled {
             element = element.cursor_pointer();

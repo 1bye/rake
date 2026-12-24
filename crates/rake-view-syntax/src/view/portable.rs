@@ -566,6 +566,7 @@ pub(super) fn button_spec_tokens(
         #rake::portable::ButtonSpec {
             #id
             label: ::std::string::String::from(#label),
+            computed_label: ::core::option::Option::None,
             #class
             style: #style,
             #semantics
@@ -927,18 +928,30 @@ impl<'a> Lower<'a> {
         let param = self.param;
         let cx = self.cx;
         let mut label = String::new();
-        let mut children = Vec::new();
+        // The label's pieces in order, used once one of them is computed.
+        let mut parts = Vec::new();
+        let mut computed = false;
 
         for node in &element.children {
             match node {
-                Node::Text(text) => label.push_str(&text.value()),
-                Node::Element(_) | Node::Expression(_) => {
-                    children.push(self.node(node)?.tokens);
+                Node::Text(text) => {
+                    label.push_str(&text.value());
+                    parts.push(quote!(__rake_label.push_str(#text);));
+                }
+                Node::Expression(expression)
+                    if !self
+                        .children
+                        .is_some_and(|children| is_children_reference(expression, children)) =>
+                {
+                    computed = true;
+                    parts.push(quote_spanned! {expression.span()=>
+                        __rake_label.push_str(&#rake::portable::text_value(&(#expression)));
+                    });
                 }
                 _ => {
                     return Err(syn::Error::new_spanned(
                         &element.tag,
-                        "portable buttons support text and element children only",
+                        "portable buttons take text and `{expression}` children only; put markup in a `<div role=\"button\" aria-label={…} on:click={…}>`",
                     ));
                 }
             }
@@ -965,25 +978,27 @@ impl<'a> Lower<'a> {
         }
 
         let events = events_tokens(self, element)?;
-        let spec = button_spec_tokens(self, element, &label)?;
+        let mut spec = button_spec_tokens(self, element, if computed { "" } else { &label })?;
 
-        let constructed = quote! {
+        if computed {
+            spec = quote! {
+                #spec.with_computed_label(#rake::portable::Bound::computed(move |#cx| {
+                    let _ = &#cx;
+                    let mut __rake_label = ::std::string::String::new();
+                    #(#parts)*
+                    __rake_label
+                }))
+            };
+        }
+
+        Ok(Expanded::single(quote! {
             <#param as #rake::portable::Backend>::button(
                 #cx,
                 #spec,
                 #events,
                 ::core::default::Default::default(),
             )
-        };
-
-        if children.is_empty() {
-            Ok(Expanded::single(constructed))
-        } else {
-            Err(syn::Error::new_spanned(
-                &element.tag,
-                "portable buttons take static text only; for a computed label use `<div role=\"button\" aria-label={…} on:click={…}>{…}</div>`, or the per-node native embed escape hatch (the `<native>` element in a concrete backend context)",
-            ))
-        }
+        }))
     }
 
     /// Lowers `<input>` to `Backend::text_input`, in both lowerings: the

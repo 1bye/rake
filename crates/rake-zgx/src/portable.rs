@@ -1284,10 +1284,16 @@ impl Backend for ZgxBackend {
         events: EventHandlers,
         _ext: Self::Ext,
     ) -> Self::View {
+        let text = match spec.computed_label.clone() {
+            Some(label) => {
+                Self::bound_text(cx, spec.location.clone(), move |cx| label.get(cx))
+            }
+            None => compose::text(spec.label.clone()),
+        };
         let runtime = cx.cx().runtime();
         let ncx = cx.cx().clone();
         let zgx = cx.ambient().clone();
-        let mut view = compose::button().child(compose::text(spec.label.clone()));
+        let mut view = compose::button().child(text);
 
         view = apply_zgx_style(cx.cx(), &zgx, view, &spec.style);
 

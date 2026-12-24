@@ -162,16 +162,16 @@ fn refuses_what_needs_a_person() {
     }
 }
 
-/// The listener and the computed label are separate problems of one button.
+/// The listener and the markup inside are separate problems of one button.
 #[test]
-fn a_refused_handler_does_not_hide_a_computed_button_label() {
+fn a_refused_handler_does_not_hide_markup_in_a_button() {
     let text = messages(
-        "fn a() { view! { <button aria-label=\"Go\" on:click={cx.listener(Self::go)}>{label}</button> }; }\n",
+        "fn a() { view! { <button aria-label=\"Go\" on:click={cx.listener(Self::go)}><span>{label}</span></button> }; }\n",
         &[],
     );
 
     assert!(text.contains("`cx.listener`"), "{text}");
-    assert!(text.contains("static text only"), "{text}");
+    assert!(text.contains("text and `{expression}` children"), "{text}");
 }
 
 #[test]
