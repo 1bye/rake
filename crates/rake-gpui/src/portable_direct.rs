@@ -4,13 +4,13 @@
 //! constructor emits real GPUI elements during construction, with no retained
 //! tree in between. `docs/rfcs/direct-view-lowering.md` describes the design.
 //!
-//! Reactive nodes materialize as small GPUI entities. A neutral effect
-//! recomputes dependencies and pushes a notify thunk onto the ambient dirty
-//! sink; whoever ran `runtime.flush()` drains the sink with `&mut App`
-//! (event handlers directly, `GpuiHooks::schedule_flush` through
-//! `AsyncApp::update`). The entity's `Render` re-runs the node's compute
-//! closure. Stateless nodes (containers, text, buttons) are plain elements
-//! and redraw for free when an ancestor entity invalidates.
+//! Keyed lists and conditionals materialize as small GPUI entities; computed
+//! text is a plain element. A neutral effect recomputes dependencies and pushes
+//! a notify thunk onto the ambient dirty sink, naming the node's entity or the
+//! view that drew the text; whoever ran `runtime.flush()` drains the sink with
+//! `&mut App` (event handlers directly, `GpuiHooks::schedule_flush` through
+//! `AsyncApp::update`). Stateless nodes (containers, text, buttons) are plain
+//! elements and redraw for free when an ancestor entity invalidates.
 //!
 //! Construction is idempotent across re-renders through [`DirectNodes`], a
 //! per-tree registry keyed by `(OwnerId, SourceLocation, occurrence)`:
@@ -40,9 +40,9 @@ use std::hash::Hash;
 use std::rc::{Rc, Weak};
 
 use gpui::{
-    AnyElement, App, AsyncApp, Context, Div, Element as _, ElementId, Entity, EntityId,
-    IntoElement, Render, RenderOnce, SharedString, Stateful, ViewElement, Window, accesskit, div,
-    prelude::*,
+    AnyElement, App, AsyncApp, Bounds, Context, Div, Element, ElementId, Entity, EntityId,
+    GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Render, RenderOnce,
+    SharedString, Stateful, TextLayout, ViewElement, Window, accesskit, div, prelude::*,
 };
 
 use rake_reactive::{Cx, Owner, OwnerId, Runtime, Signal};
@@ -491,7 +491,7 @@ impl WeakAmbient {
     }
 }
 
-type TextCompute = Rc<RefCell<Box<dyn FnMut(&mut Cx) -> String>>>;
+type TextCompute = RefCell<Box<dyn FnMut(&mut Cx) -> String>>;
 type ItemsCompute<T> = Box<dyn FnMut(&mut Cx) -> Vec<T>>;
 type KeyCompute<T, K> = Box<dyn Fn(&T) -> K>;
 type RowCompute<T> = Box<dyn FnMut(T, &mut Setup<GpuiDirectBackend>) -> AnyElement>;
@@ -501,89 +501,111 @@ type DirectBuildFn = Box<dyn FnMut(&mut Setup<GpuiDirectBackend>) -> AnyElement>
 type DirectBuild = Rc<RefCell<DirectBuildFn>>;
 
 struct BoundTextSlot {
-    entity: RefCell<Option<Entity<BoundTextNode>>>,
+    /// The view that drew the node last, which a change redraws.
+    view: Cell<Option<EntityId>>,
     compute: TextCompute,
-    /// The text of the node's last draw, shared with the node.
-    drawn: Rc<RefCell<Option<String>>>,
+    /// The text of the node's last draw.
+    drawn: RefCell<Option<String>>,
     #[cfg(test)]
     effect_runs: Rc<Cell<u32>>,
 }
 
-struct BoundTextNode {
+/// A computed text node.
+///
+/// It needs no entity of its own: no view here is cached, so notifying the view
+/// that drew the text redraws exactly what notifying one below it would.
+struct BoundText {
+    slot: Rc<BoundTextSlot>,
     ncx: Cx,
-    compute: TextCompute,
-    drawn: Rc<RefCell<Option<String>>>,
 }
 
-impl Render for BoundTextNode {
-    fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+impl IntoElement for BoundText {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for BoundText {
+    type RequestLayoutState = (SharedString, TextLayout);
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static std::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
         #[cfg(test)]
         bump(|stats| stats.bound_text_renders += 1);
 
+        self.slot.view.set(Some(window.current_view()));
+
         let text = {
-            let mut compute = self.compute.borrow_mut();
+            let mut compute = self.slot.compute.borrow_mut();
 
             (**compute)(&mut self.ncx)
         };
 
         // `clone_from` reuses the buffer, so later draws do not allocate.
-        match &mut *self.drawn.borrow_mut() {
+        match &mut *self.slot.drawn.borrow_mut() {
             Some(drawn) => drawn.clone_from(&text),
             drawn => *drawn = Some(text.clone()),
         }
 
-        text_element(text)
+        let mut text = SharedString::from(text);
+        let (layout_id, layout) = text.request_layout(id, inspector_id, window, cx);
+
+        (layout_id, (text, layout))
     }
+
+    fn prepaint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (text, layout): &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        text.prepaint(id, inspector_id, bounds, layout, window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        (text, layout): &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        text.paint(id, inspector_id, bounds, layout, prepaint, window, cx);
+    }
+}
+
+fn bound_text_materialized(slot: &Rc<BoundTextSlot>, ncx: Cx) -> AnyElement {
+    BoundText {
+        slot: Rc::clone(slot),
+        ncx,
+    }
+    .into_any_element()
 }
 
 /// A text node: the string itself, so it costs one layout node and no wrapper.
 fn text_element(text: String) -> AnyElement {
     SharedString::from(text).into_any_element()
-}
-
-/// Defers [`BoundTextNode`] entity creation to element materialization, where
-/// `&mut App` is available. The produced `Entity` is cached in the slot so the
-/// next construction pass reuses it instead of recreating the subtree.
-struct LazyBoundText {
-    slot: Rc<BoundTextSlot>,
-    ncx: Cx,
-}
-
-impl RenderOnce for LazyBoundText {
-    fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let existing = self.slot.entity.borrow().clone();
-
-        if let Some(entity) = existing {
-            return entity.into_any_element();
-        }
-
-        #[cfg(test)]
-        bump(|stats| stats.bound_text_created += 1);
-
-        // rake-lint: allow(gpui-render-new) Deferred materialization: per-slot entity created exactly once, cached in DirectNodes, reused on every later render.
-        let entity = cx.new(|_cx| BoundTextNode {
-            ncx: self.ncx,
-            compute: Rc::clone(&self.slot.compute),
-            drawn: Rc::clone(&self.slot.drawn),
-        });
-
-        *self.slot.entity.borrow_mut() = Some(entity.clone());
-
-        entity.into_any_element()
-    }
-}
-
-/// The element of a retained node.
-///
-/// Every `*_materialized` function returns its `Lazy*` wrapper on every draw,
-/// not only the one that creates the entity: the wrapper is part of the GPUI
-/// element id path below it.
-fn bound_text_materialized(slot: &Rc<BoundTextSlot>, ncx: Cx) -> AnyElement {
-    ViewElement::new(LazyBoundText {
-        slot: Rc::clone(slot),
-        ncx,
-    })
-    .into_any_element()
 }
 
 fn schedule_notify<V: 'static>(ambient: &GpuiAmbient, entity: Entity<V>) {
@@ -639,10 +661,10 @@ fn register_bound_text_effect(slot: &Rc<BoundTextSlot>, ncx: &Cx, ambient: &Gpui
             return;
         }
 
-        if let Some(entity) = slot.entity.borrow().clone()
+        if let Some(view) = slot.view.get()
             && let Some(ambient) = ambient.upgrade()
         {
-            schedule_notify(&ambient, entity);
+            ambient.notify(view);
         }
     });
 }
@@ -902,6 +924,11 @@ where
     }
 }
 
+/// The element of a retained list.
+///
+/// Every `*_materialized` function of a node with an entity returns its `Lazy*`
+/// wrapper on every draw, not only the one that creates the entity: the wrapper
+/// is part of the GPUI element id path below it.
 fn keyed_materialized<T, K>(keyed: &Rc<KeyedShared<T, K>>, ncx: Cx) -> AnyElement
 where
     T: KeyedItem,
@@ -1380,10 +1407,13 @@ impl Backend for GpuiDirectBackend {
             return bound_text_materialized(&slot, ncx);
         }
 
+        #[cfg(test)]
+        bump(|stats| stats.bound_text_created += 1);
+
         let slot = Rc::new(BoundTextSlot {
-            entity: RefCell::new(None),
-            compute: Rc::new(RefCell::new(compute)),
-            drawn: Rc::new(RefCell::new(None)),
+            view: Cell::new(None),
+            compute: RefCell::new(compute),
+            drawn: RefCell::new(None),
             #[cfg(test)]
             effect_runs: Rc::new(Cell::new(0)),
         });
