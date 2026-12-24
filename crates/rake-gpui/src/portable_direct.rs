@@ -77,7 +77,29 @@ pub struct GpuiNodeExt;
 #[derive(Default)]
 struct Site {
     occurrences: usize,
-    slots: Vec<Box<dyn Any>>,
+    /// The first occurrence's slot, apart from the others because almost every
+    /// site has only one.
+    first: Option<Rc<dyn Any>>,
+    rest: Vec<Rc<dyn Any>>,
+}
+
+impl Site {
+    fn slot(&self, occurrence: usize) -> Option<&Rc<dyn Any>> {
+        match occurrence.checked_sub(1) {
+            None => self.first.as_ref(),
+            Some(index) => self.rest.get(index),
+        }
+    }
+
+    fn retain(&mut self, occurrence: usize, slot: Rc<dyn Any>) {
+        match occurrence.checked_sub(1) {
+            None => self.first = Some(slot),
+            Some(index) => match self.rest.get_mut(index) {
+                Some(existing) => *existing = slot,
+                None => self.rest.push(slot),
+            },
+        }
+    }
 }
 
 /// Per-owner registry state: the construction-pass serial last seen and the
@@ -132,12 +154,12 @@ impl DirectNodes {
     /// changes, keeping keys stable across rebuilds. Debug builds warn on a
     /// repeated occurrence: that pattern is correct only for a fixed call
     /// order and should use [`Setup::scope`] when calls are conditional.
-    fn next<'a, S: Clone + 'static>(
+    fn next<'a, S: 'static>(
         &mut self,
         owner: OwnerId,
         location: &'a SourceLocation,
         ncx: &Cx,
-    ) -> (NodeKey<'a>, Option<S>) {
+    ) -> (NodeKey<'a>, Option<Rc<S>>) {
         let serial = ncx.pass_serial();
         let nodes = self.owners.entry(owner).or_default();
 
@@ -158,9 +180,8 @@ impl DirectNodes {
                 site.occurrences += 1;
 
                 let existing = site
-                    .slots
-                    .get(occurrence)
-                    .and_then(|slot| slot.downcast_ref::<S>().cloned());
+                    .slot(occurrence)
+                    .and_then(|slot| Rc::clone(slot).downcast::<S>().ok());
 
                 (occurrence, existing)
             }
@@ -169,7 +190,7 @@ impl DirectNodes {
                     location.clone(),
                     Site {
                         occurrences: 1,
-                        slots: Vec::new(),
+                        ..Site::default()
                     },
                 );
 
@@ -195,7 +216,7 @@ impl DirectNodes {
     }
 
     /// Retains `slot` under a key returned by [`Self::next`].
-    fn insert(&mut self, key: NodeKey<'_>, slot: Box<dyn Any>) {
+    fn insert(&mut self, key: NodeKey<'_>, slot: Rc<dyn Any>) {
         let Some(site) = self
             .owners
             .get_mut(&key.owner)
@@ -204,10 +225,7 @@ impl DirectNodes {
             return;
         };
 
-        match site.slots.get_mut(key.occurrence) {
-            Some(existing) => *existing = slot,
-            None => site.slots.push(slot),
-        }
+        site.retain(key.occurrence, slot);
     }
 
     /// Drops every registry entry owned by `owner` and marks its descendants'
@@ -260,7 +278,8 @@ impl DirectNodes {
         self.owners
             .values()
             .flat_map(|nodes| nodes.sites.values())
-            .flat_map(|site| site.slots.iter().map(|slot| &**slot))
+            .flat_map(|site| site.first.iter().chain(&site.rest))
+            .map(|slot| &**slot)
     }
 
     #[cfg(test)]
@@ -695,7 +714,7 @@ fn semantic_values(
         ambient
             .nodes
             .borrow_mut()
-            .next::<Rc<SemanticsSlot>>(ncx.owner().id(), &location, &ncx);
+            .next::<SemanticsSlot>(ncx.owner().id(), &location, &ncx);
 
     if let Some(slot) = existing {
         *slot.semantics.borrow_mut() = semantics.clone();
@@ -712,7 +731,7 @@ fn semantic_values(
     ambient
         .nodes
         .borrow_mut()
-        .insert(key, Box::new(Rc::clone(&slot)));
+        .insert(key, slot.clone());
 
     register_semantics_effect(&slot, &ncx, &ambient);
 
@@ -1380,7 +1399,7 @@ impl Backend for GpuiDirectBackend {
             ambient
                 .nodes
                 .borrow_mut()
-                .next::<Rc<BoundTextSlot>>(ncx.owner().id(), &location, &ncx);
+                .next::<BoundTextSlot>(ncx.owner().id(), &location, &ncx);
 
         if let Some(slot) = existing {
             *slot.compute.borrow_mut() = compute;
@@ -1402,7 +1421,7 @@ impl Backend for GpuiDirectBackend {
         ambient
             .nodes
             .borrow_mut()
-            .insert(key, Box::new(slot.clone()));
+            .insert(key, slot.clone());
 
         register_bound_text_effect(&slot, &ncx, &ambient);
 
@@ -1482,7 +1501,7 @@ impl Backend for GpuiDirectBackend {
         let key: KeyCompute<T, K> = Box::new(key);
         let row: RowCompute<T> = Box::new(row);
 
-        let (slot_key, existing) = ambient.nodes.borrow_mut().next::<Rc<KeyedShared<T, K>>>(
+        let (slot_key, existing) = ambient.nodes.borrow_mut().next::<KeyedShared<T, K>>(
             ncx.owner().id(),
             &location,
             &ncx,
@@ -1508,7 +1527,7 @@ impl Backend for GpuiDirectBackend {
         ambient
             .nodes
             .borrow_mut()
-            .insert(slot_key, Box::new(keyed.clone()));
+            .insert(slot_key, keyed.clone());
 
         register_keyed_effect(&keyed, &ncx);
 
@@ -1529,7 +1548,7 @@ impl Backend for GpuiDirectBackend {
         let select: SelectCompute<K> = Box::new(select);
         let branch: BranchCompute<K> = Box::new(branch);
 
-        let (slot_key, existing) = ambient.nodes.borrow_mut().next::<Rc<ConditionalShared<K>>>(
+        let (slot_key, existing) = ambient.nodes.borrow_mut().next::<ConditionalShared<K>>(
             ncx.owner().id(),
             &location,
             &ncx,
@@ -1555,7 +1574,7 @@ impl Backend for GpuiDirectBackend {
         ambient
             .nodes
             .borrow_mut()
-            .insert(slot_key, Box::new(conditional.clone()));
+            .insert(slot_key, conditional.clone());
 
         register_conditional_effect(&conditional, &ncx);
 
@@ -1762,6 +1781,71 @@ mod tests {
     use super::*;
     use crate::portable::GpuiHooks;
     use portable_counter::{direct_leaf_setup, twin_card};
+
+    /// Keeps GPUI element state under an id every instance shares, and records
+    /// which state it was given.
+    #[derive(gpui::IntoElement)]
+    struct StateProbe {
+        seen: Rc<RefCell<Vec<EntityId>>>,
+    }
+
+    impl RenderOnce for StateProbe {
+        fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+            let state = window.use_keyed_state("probe", cx, |_, _| ());
+
+            self.seen.borrow_mut().push(state.entity_id());
+
+            gpui::Empty
+        }
+    }
+
+    #[gpui::test]
+    fn component_roots_keep_their_own_element_state(cx: &mut gpui::TestAppContext) {
+        let (ncx, ambient) = cx.update(|app| {
+            let hooks = GpuiHooks::new(app);
+            let ambient = hooks.ambient();
+
+            (hooks.runtime().root_cx(), ambient)
+        });
+
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let probed = Rc::clone(&seen);
+
+        let (root, cx) = cx.add_window_view(move |_window, _cx| {
+            DirectRoot::new(ncx, ambient, move |setup| {
+                let mut element = div();
+
+                for name in ["first", "second"] {
+                    let seen = Rc::clone(&probed);
+
+                    element = element.child(setup.scope(name, |setup| {
+                        GpuiDirectBackend::root(setup, move |_| {
+                            ViewElement::new(StateProbe {
+                                seen: Rc::clone(&seen),
+                            })
+                            .into_any_element()
+                        })
+                    }));
+                }
+
+                element.into_any_element()
+            })
+        });
+
+        cx.run_until_parked();
+        seen.borrow_mut().clear();
+        cx.update(|_window, app| root.update(app, |_, cx| cx.notify()));
+        cx.run_until_parked();
+
+        let first_draw = std::mem::take(&mut *seen.borrow_mut());
+
+        cx.update(|_window, app| root.update(app, |_, cx| cx.notify()));
+        cx.run_until_parked();
+
+        assert_eq!(first_draw.len(), 2);
+        assert_ne!(first_draw[0], first_draw[1], "instances must not share state");
+        assert_eq!(*seen.borrow(), first_draw, "state must survive a redraw");
+    }
 
     #[gpui::test]
     fn nodes_inside_an_explicit_scope_are_reused_across_passes(cx: &mut gpui::TestAppContext) {
@@ -1971,7 +2055,7 @@ mod tests {
 
             nodes
                 .slots()
-                .filter_map(|slot| slot.downcast_ref::<Rc<BoundTextSlot>>().cloned())
+                .filter_map(|slot| slot.downcast_ref::<BoundTextSlot>())
                 .map(|slot| slot.effect_runs.clone())
                 .collect()
         };

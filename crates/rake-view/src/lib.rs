@@ -31,8 +31,44 @@ pub mod portable {
         cx: Cx,
         ambient: B::Ambient,
         views: Vec<B::View>,
-        occurrences: HashMap<SourceLocation, u32>,
+        occurrences: Occurrences,
         sweep: bool,
+    }
+
+    /// How often each location was asked for during one pass. The first location
+    /// is held apart, because most setups ask for no more than one, such as a
+    /// keyed row holding one component.
+    #[derive(Default)]
+    struct Occurrences {
+        first: Option<(SourceLocation, u32)>,
+        rest: HashMap<SourceLocation, u32>,
+    }
+
+    impl Occurrences {
+        fn next(&mut self, location: &SourceLocation) -> u32 {
+            let count = match &mut self.first {
+                Some((first, count)) if first == location => count,
+                Some(_) => match self.rest.get_mut(location) {
+                    Some(count) => count,
+                    None => {
+                        self.rest.insert(location.clone(), 1);
+
+                        return 0;
+                    }
+                },
+                first @ None => {
+                    *first = Some((location.clone(), 1));
+
+                    return 0;
+                }
+            };
+
+            let index = *count;
+
+            *count += 1;
+
+            index
+        }
     }
 
     impl<B: Backend> Setup<B> {
@@ -44,7 +80,7 @@ pub mod portable {
                 cx,
                 ambient,
                 views: Vec::new(),
-                occurrences: HashMap::new(),
+                occurrences: Occurrences::default(),
                 sweep: true,
             }
         }
@@ -63,7 +99,7 @@ pub mod portable {
                 cx,
                 ambient,
                 views: Vec::new(),
-                occurrences: HashMap::new(),
+                occurrences: Occurrences::default(),
                 sweep: false,
             }
         }
@@ -75,17 +111,7 @@ pub mod portable {
         /// the source location. Counters reset when a new [`Setup`] begins a
         /// pass for the same owner, keeping identities stable across rebuilds.
         pub fn occurrence(&mut self, location: &SourceLocation) -> u32 {
-            if let Some(occurrence) = self.occurrences.get_mut(location) {
-                let index = *occurrence;
-
-                *occurrence += 1;
-
-                return index;
-            }
-
-            self.occurrences.insert(location.clone(), 1);
-
-            0
+            self.occurrences.next(location)
         }
 
         /// Backend services shared by every setup in this tree.
