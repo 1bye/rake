@@ -1529,6 +1529,15 @@ mounting went from 2.7 times to 2.0 times and updates from about 1.8 times to 1.
 to 1.5 times. These are `function_components` headless medians on a shared Linux
 box; the pull request has the runs.
 
+The 1,000-row portable rows of those runs sat in one column, mostly outside the
+window, because keyed rows did not follow their parent's `flex-wrap`. Plain
+GPUI laid its rows out 20 to a line, all visible. Since t3/portable-friction the
+rows follow the parent, and the benchmark asks for `flex-row` as plain does.
+Measured that way, 1,000 rows hold 11.2 MB after mount against 9.2 MB for plain,
+mount in 2.3 times and update in 1.4 to 1.7 times plain. Switching the layout
+off gave the earlier allocations and memory exactly, so none of the difference
+comes from the runtime.
+
 Delivered:
 
 - Computed text is a plain element, and a component root is a plain element that
