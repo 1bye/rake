@@ -1,8 +1,8 @@
 //! Portable style to the recorded layout and paint subset.
 
 use rake_view_core::portable::{
-    Align, Color, Direction, Display, Edges, FlexWrap, Justify, Length, Overflow, Style, StyleItem,
-    StyleProperty, ThemeColor, ThemeRadius, Visibility,
+    Align, Color, Direction, Display, Edges, FlexWrap, Justify, Length, Overflow, StateVariant,
+    Style, StyleItem, StyleProperty, ThemeColor, ThemeRadius, Visibility,
 };
 
 use taffy::prelude::{Dimension, LengthPercentage, LengthPercentageAuto};
@@ -53,12 +53,15 @@ pub struct Resolved {
     pub radius: Option<Radius>,
     /// Laid out but neither painted nor hit-testable.
     pub invisible: bool,
+    /// Ringed in the theme's focus color.
+    pub ring: bool,
 }
 
 impl Resolved {
     /// Whether painting depends on the theme.
     pub(crate) fn themed(&self) -> bool {
-        matches!(self.background, Some(Paint::Role(_)))
+        self.ring
+            || matches!(self.background, Some(Paint::Role(_)))
             || matches!(self.border_color, Some(Paint::Role(_)))
             || matches!(self.radius, Some(Radius::Role(_)))
     }
@@ -124,6 +127,52 @@ pub(crate) fn resolve(direction: Direction, style: &Style, window: &Window) -> R
 
     for item in &style.items {
         apply(&mut resolved, item, window);
+    }
+
+    // What a state style skips is reported when the element is built.
+    for variant in &style.variants {
+        apply(&mut Resolved::default(), &variant.item, window);
+    }
+
+    resolved
+}
+
+/// The interaction state of one node.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct State {
+    /// The pointer is over it.
+    pub hover: bool,
+    /// It is being pressed.
+    pub active: bool,
+    /// It has focus.
+    pub focus: bool,
+    /// It has focus that the keyboard moved.
+    pub focus_visible: bool,
+    /// Its `disabled` state is true.
+    pub disabled: bool,
+}
+
+/// `resolved` with the variants of `style` that apply in `state` layered over it.
+pub(crate) fn in_state(
+    mut resolved: Resolved,
+    style: &Style,
+    state: State,
+    window: &Window,
+) -> Resolved {
+    let enabled = !state.disabled;
+
+    for (variant, applies) in [
+        (StateVariant::Hover, enabled && state.hover),
+        (StateVariant::Focus, state.focus),
+        (StateVariant::FocusVisible, state.focus_visible),
+        (StateVariant::Active, enabled && state.active),
+        (StateVariant::Disabled, state.disabled),
+    ] {
+        if applies {
+            for item in style.variant(variant) {
+                apply(&mut resolved, item, window);
+            }
+        }
     }
 
     resolved
@@ -222,6 +271,7 @@ fn apply(resolved: &mut Resolved, item: &StyleItem, window: &Window) {
             None => window.skip(item),
         },
         StyleProperty::ThemedRadius(role) => resolved.radius = Some(Radius::Role(*role)),
+        StyleProperty::FocusRing => resolved.ring = true,
         // Kept on the node with the authored style; nothing is measured or
         // drawn from them.
         StyleProperty::Foreground(_)

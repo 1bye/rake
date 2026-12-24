@@ -1061,3 +1061,49 @@ fn gpui_hooks_are_rejected_outside_a_gpui_render() {
         "{plain}"
     );
 }
+
+#[test]
+fn portable_roles_names_and_states_lower_into_semantics() {
+    let text = expand_portable(
+        r#"cx => <div>
+            <label id="wifi">"Wi-Fi"</label>
+            <div role="switch" aria-labelledby="wifi" aria-checked={on.get(cx)} disabled={true}
+                class="focus-ring disabled:text-ink-muted hover:bg-surface" on:click={flip}>"On"</div>
+            <button aria-label={name.get(cx)} aria-expanded={open} on:click={toggle}>"More"</button>
+        </div>"#,
+    )
+    .expect("semantics lower")
+    .to_string()
+    .replace(' ', "");
+
+    assert!(text.contains("Role::Switch"), "{text}");
+    assert!(text.contains(r#"String::from("Wi-Fi")"#), "{text}");
+    assert!(text.contains("Bound::computed"), "{text}");
+    assert!(text.contains("Bound::Fixed(true)"), "{text}");
+}
+
+#[test]
+fn portable_semantics_diagnostics_name_the_problem() {
+    for (source, expected) in [
+        (
+            r#"cx => <div role="wizard"/>"#,
+            "unknown portable role `wizard`",
+        ),
+        (
+            r#"cx => <div aria-labelledby="missing"/>"#,
+            "needs one element with id=\"missing\"",
+        ),
+        (
+            r#"cx => <div><span id="a">"x"</span><span id="a">"y"</span><p aria-labelledby="a"/></div>"#,
+            "needs one element with id=\"a\"",
+        ),
+        (
+            r#"cx => <button style={big} on:click={go}>"Go"</button>"#,
+            "GPUI style closures are not portable",
+        ),
+    ] {
+        let error = expand_portable(source).expect_err(source);
+
+        assert!(error.to_string().contains(expected), "{source}: {error}");
+    }
+}

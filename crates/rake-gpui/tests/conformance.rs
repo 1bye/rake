@@ -12,7 +12,7 @@ use rake_gpui::gpui::{
     FontRun, GlyphId, IntoElement as _, KeyDownEvent, KeyUpEvent, Keystroke, LineLayout,
     MouseButton, NoopTextSystem, ParentElement as _, Pixels, PlatformTextSystem, Render,
     RenderGlyphParams, Rgba, Size, Styled as _, TestAppContext, TestDispatcher, TextRenderingMode,
-    VisualTestContext, Window, div, point, px, size,
+    VisualTestContext, Window, accesskit, div, point, px, size,
 };
 
 use rake_gpui::portable::GpuiHooks;
@@ -206,6 +206,34 @@ fn authored(painted: gpui::Hsla, candidates: &[Color]) -> Color {
         })
 }
 
+fn accessible(node: &accesskit::Node) -> Accessible {
+    let role = match node.role() {
+        accesskit::Role::Button => "button".to_owned(),
+        accesskit::Role::CheckBox => "checkbox".to_owned(),
+        accesskit::Role::Switch => "switch".to_owned(),
+        accesskit::Role::Link => "link".to_owned(),
+        accesskit::Role::Heading => "heading".to_owned(),
+        accesskit::Role::List => "list".to_owned(),
+        accesskit::Role::ListItem => "list-item".to_owned(),
+        accesskit::Role::Article => "article".to_owned(),
+        accesskit::Role::Group => "group".to_owned(),
+        accesskit::Role::TextInput => "textbox".to_owned(),
+        accesskit::Role::Tab => "tab".to_owned(),
+        other => format!("{other:?}"),
+    };
+
+    Accessible {
+        role,
+        name: node.label().unwrap_or_default().to_owned(),
+        checked: node
+            .toggled()
+            .map(|toggled| toggled == accesskit::Toggled::True),
+        disabled: node.is_disabled(),
+        expanded: node.is_expanded(),
+        selected: node.is_selected(),
+    }
+}
+
 impl Harness for Gpui {
     type Backend = GpuiDirectBackend;
 
@@ -237,6 +265,10 @@ impl Harness for Gpui {
         // GPUI reports focus changes only in the active window.
         window.update(|window, _| window.activate_window());
         app.run_until_parked();
+
+        // The test window starts with the pointer at its origin, on top of
+        // whatever is mounted there. Other harnesses start with none.
+        window.simulate_mouse_move(point(px(795.), px(595.)), None, gpui::Modifiers::default());
 
         Self {
             app,
@@ -364,7 +396,10 @@ impl Harness for Gpui {
         boxes
     }
 
+    // A real pointer moves to where it presses, and GPUI tracks hover by those
+    // moves alone.
     fn click_at(&mut self, x: f32, y: f32, modifiers: Modifiers) {
+        self.move_pointer(x, y);
         self.window
             .simulate_click(point(px(x), px(y)), gpui_modifiers(modifiers));
         self.settle();
@@ -374,10 +409,29 @@ impl Harness for Gpui {
         let position = point(px(x), px(y));
         let modifiers = gpui::Modifiers::default();
 
+        self.move_pointer(x, y);
         self.window
             .simulate_mouse_down(position, MouseButton::Right, modifiers);
         self.window
             .simulate_mouse_up(position, MouseButton::Right, modifiers);
+        self.settle();
+    }
+
+    fn pointer_down(&mut self, x: f32, y: f32) {
+        self.window.simulate_mouse_down(
+            point(px(x), px(y)),
+            MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
+        self.settle();
+    }
+
+    fn pointer_up(&mut self, x: f32, y: f32) {
+        self.window.simulate_mouse_up(
+            point(px(x), px(y)),
+            MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
         self.settle();
     }
 
@@ -412,8 +466,22 @@ impl Harness for Gpui {
     }
 
     // GPUI's test platform never activates accessibility, so no tree is built.
+    // The nodes are read from the elements of one draw instead.
     fn accessibility(&mut self) -> Option<Vec<Accessible>> {
-        None
+        self.settle();
+        self.ambient.start_accessibility_log();
+        self.window.update(|window, app| {
+            window.refresh();
+            window.draw(app).clear(app);
+        });
+
+        Some(
+            self.ambient
+                .take_accessibility_log()
+                .iter()
+                .map(accessible)
+                .collect(),
+        )
     }
 
     fn omissions(&mut self) -> Option<Vec<UnsupportedOperation>> {
@@ -447,16 +515,6 @@ impl Harness for Gpui {
 
 const GAPS: &[KnownGap] = &[
     KnownGap {
-        case: "semantic_roles_are_exposed",
-        symptom: "no accessibility tree is exposed headlessly",
-        reason: "the test platform builds no accessibility tree; the direct lowering also sets no role",
-    },
-    KnownGap {
-        case: "button_accessible_names",
-        symptom: "no accessibility tree is exposed headlessly",
-        reason: "the test platform builds no accessibility tree; the direct lowering also drops aria-label",
-    },
-    KnownGap {
         case: "unmounting_the_root_disposes_its_owner",
         symptom: "unmount cleanup runs exactly once",
         reason: "dropping a DirectRoot does not dispose the owner it was given",
@@ -472,11 +530,6 @@ const GAPS: &[KnownGap] = &[
         reason: "KeyedRowsNode wraps the rows in its own flex column",
     },
     KnownGap {
-        case: "input_is_exposed_to_accessibility",
-        symptom: "no accessibility tree is exposed headlessly",
-        reason: "the test platform builds no accessibility tree",
-    },
-    KnownGap {
         case: "skipped_items_are_recorded_for_inspection",
         symptom: "inspection keeps no record of skipped items",
         reason: "the direct lowering records no inspection omissions",
@@ -485,17 +538,4 @@ const GAPS: &[KnownGap] = &[
 
 conformance_suite!(Gpui, GAPS);
 
-const WIDGET_GAPS: &[KnownGap] = &[
-    KnownGap {
-        case: "buttons_expose_accessible_names",
-        symptom: "no accessibility tree is exposed headlessly",
-        reason: "the test platform builds no accessibility tree; the direct lowering also drops aria-label",
-    },
-    KnownGap {
-        case: "checkbox_names_its_state",
-        symptom: "no accessibility tree is exposed headlessly",
-        reason: "the test platform builds no accessibility tree; the direct lowering also drops aria-label",
-    },
-];
-
-widget_suite!(Gpui, WIDGET_GAPS);
+widget_suite!(Gpui, &[]);

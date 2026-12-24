@@ -4,8 +4,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use rake_view_core::portable::{
-    Cx, ElementKind, EventHandlers, Signal, SourceLocation, Style, TextState, ThemeColor,
-    ThemeRadius,
+    Cx, ElementKind, EventHandlers, Role, SemanticValues, Signal, SourceLocation, Style, TextState,
+    ThemeColor, ThemeRadius,
 };
 
 use crate::style::Resolved;
@@ -52,6 +52,8 @@ pub struct Node {
     /// A text field's child is its visible text: the value, or the placeholder
     /// while the value is empty.
     pub aria_label: Option<String>,
+    /// The authored role, else the tag's.
+    pub role: Option<Role>,
     /// The authored element location.
     pub location: SourceLocation,
     /// The authored style, unchanged.
@@ -65,6 +67,11 @@ pub struct Node {
     pub(crate) handler_cx: Option<Cx>,
     pub(crate) field: Option<Field>,
     pub(crate) _guard: Option<OwnerGuard>,
+    /// The computed name and states, kept current by an effect.
+    pub(crate) values: RefCell<SemanticValues>,
+    pub(crate) _values_guard: Option<OwnerGuard>,
+    /// A button, or a control role with a handler.
+    pub(crate) control: bool,
 }
 
 impl Node {
@@ -82,7 +89,39 @@ impl Node {
             handler_cx: None,
             field: None,
             _guard: None,
+            role: None,
+            values: RefCell::default(),
+            _values_guard: None,
+            control: false,
         }
+    }
+
+    /// The accessible name now.
+    pub fn name(&self) -> Option<String> {
+        self.values
+            .borrow()
+            .name
+            .clone()
+            .or_else(|| self.aria_label.clone())
+    }
+
+    /// The computed name and states now.
+    pub fn values(&self) -> SemanticValues {
+        self.values.borrow().clone()
+    }
+
+    /// Whether the `disabled` state is true now.
+    pub fn is_disabled(&self) -> bool {
+        self.values.borrow().disabled == Some(true)
+            || self
+                .field
+                .as_ref()
+                .is_some_and(|field| field.disabled.get())
+    }
+
+    /// Whether it takes focus now: a control or a text field that is enabled.
+    pub fn is_focusable(&self) -> bool {
+        (self.control || self.field.is_some()) && !self.is_disabled()
     }
 
     /// A static text node, also the backend's native view for `<native>`.

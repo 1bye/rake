@@ -1,8 +1,7 @@
 //! Single-line text fields.
 //!
-//! The portable vocabulary has no label association, so the visible label is
-//! a text run above the field and the same words are the field's accessible
-//! name.
+//! The visible label is a text run above the field, and the same words are the
+//! field's accessible name.
 
 use rake::portable::{
     Backend, ContainerSpec, ElementKind, EventHandlers, InputEvent, Setup, Signal, SourceLocation,

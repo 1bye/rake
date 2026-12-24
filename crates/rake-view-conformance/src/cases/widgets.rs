@@ -43,11 +43,12 @@ fn click_check_box<H: Harness>(harness: &mut H, role: ThemeColor) -> Outcome {
     let (x, y) = painted.center();
 
     harness.click_at(x, y, Modifiers::default());
+    harness.rest_pointer();
 
     Ok(())
 }
 
-/// The label button of the only checkbox: the surface box that is not its box.
+/// The row of the only checkbox: the surface box that is not its box.
 fn click_check_label<H: Harness>(harness: &mut H) -> Outcome {
     let label = harness
         .marked(ThemeColor::Surface)
@@ -58,6 +59,7 @@ fn click_check_label<H: Harness>(harness: &mut H) -> Outcome {
     let (x, y) = label.center();
 
     harness.click_at(x, y, Modifiers::default());
+    harness.rest_pointer();
 
     Ok(())
 }
@@ -228,10 +230,7 @@ pub fn buttons_expose_accessible_names<H: Harness>(harness: &mut H) -> Outcome {
         .ok_or("no accessibility tree is exposed headlessly")?;
 
     for name in ["Close", "Remove, Notes"] {
-        let expected = Accessible {
-            role: "button".to_owned(),
-            name: name.to_owned(),
-        };
+        let expected = Accessible::new("button", name);
 
         ensure!(
             nodes.contains(&expected),
@@ -444,24 +443,65 @@ pub fn disabled_checkbox_ignores_input<H: Harness>(harness: &mut H) -> Outcome {
     Ok(())
 }
 
-pub fn checkbox_names_its_state<H: Harness>(harness: &mut H) -> Outcome {
+pub fn checkbox_reports_its_role_and_state<H: Harness>(harness: &mut H) -> Outcome {
     let checked = harness.cx().signal(false);
+    let disabled = harness.cx().signal(false);
 
-    harness.mount(move |cx| checkbox(cx, CheckboxOptions::new("wrap", "Wrap", checked)));
+    harness.mount(move |cx| {
+        checkbox(
+            cx,
+            CheckboxOptions::new("wrap", "Wrap", checked).disabled(disabled),
+        )
+    });
 
-    for (value, state) in [(false, "Wrap: not checked"), (true, "Wrap: checked")] {
+    for (value, off) in [(false, false), (true, false), (true, true)] {
         checked.set(&harness.cx(), value);
+        disabled.set(&harness.cx(), off);
         harness.settle();
 
         let nodes = harness
             .accessibility()
             .ok_or("no accessibility tree is exposed headlessly")?;
 
-        ensure!(
-            nodes.iter().any(|node| node.name == state),
-            "`{state}` is not announced: {nodes:?}"
-        );
+        let expected = Accessible {
+            checked: Some(value),
+            disabled: off,
+            ..Accessible::new("checkbox", "Wrap")
+        };
+
+        // One control, so one node besides whatever holds the text.
+        let controls = nodes
+            .iter()
+            .filter(|node| node.role == "checkbox" || node.role == "button")
+            .collect::<Vec<_>>();
+
+        ensure_eq!(controls, [&expected], "checkbox nodes in {nodes:?}");
     }
+
+    Ok(())
+}
+
+pub fn checkbox_is_one_tab_stop<H: Harness>(harness: &mut H) -> Outcome {
+    let first = harness.cx().signal(false);
+    let second = harness.cx().signal(false);
+
+    harness.mount(move |cx| {
+        let one = checkbox(cx, CheckboxOptions::new("one", "One", first));
+        let two = checkbox(cx, CheckboxOptions::new("two", "Two", second));
+
+        stack(cx, StackOptions::column(), vec![one, two])
+    });
+
+    harness.press(Key::Tab);
+    harness.press(Key::Space);
+    ensure!(first.get(&harness.cx()), "Tab does not reach the checkbox");
+
+    harness.press(Key::Tab);
+    harness.press(Key::Space);
+    ensure!(
+        second.get(&harness.cx()),
+        "the second checkbox is not the next stop"
+    );
 
     Ok(())
 }
@@ -729,7 +769,8 @@ macro_rules! widget_suite {
             dividers_paint_hairlines
             checkbox_toggles_from_box_label_and_keyboard
             disabled_checkbox_ignores_input
-            checkbox_names_its_state
+            checkbox_reports_its_role_and_state
+            checkbox_is_one_tab_stop
             list_follows_keys_and_rows_act_on_their_item
             text_input_is_labelled_and_edits_its_signal
             disabled_text_input_ignores_input

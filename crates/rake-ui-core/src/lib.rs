@@ -26,13 +26,15 @@
 //!
 //! # Accessibility contract
 //!
-//! - A control that activates is always a button underneath: it takes focus,
-//!   and Enter and Space activate it. Widgets add no key handlers of their own,
-//!   so a key never activates twice. A text field is the backend's own.
+//! - A control takes focus, Tab reaches it, and the keyboard activates it.
+//!   Widgets add no key handlers of their own, so a key never activates twice.
+//!   A text field is the backend's own.
+//! - A control has the role of what it is, button or checkbox, and reports its
+//!   `checked` and `disabled` states rather than spelling them in its name.
 //! - A control always has an accessible name. An icon-only button cannot be
 //!   built without one, and added context keeps the visible words.
-//! - A disabled control keeps its place and name, never calls its handler and
-//!   paints muted.
+//! - A disabled control keeps its place and name, is skipped by Tab, never
+//!   calls its handler and paints muted.
 //!
 //! How much of this reaches assistive technology depends on the backend; see
 //! the phase 6 status section of the RFC.

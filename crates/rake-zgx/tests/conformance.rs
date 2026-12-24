@@ -209,6 +209,21 @@ impl Harness for Zgx {
         self.pointer(x, y, PointerButton::Secondary, Modifiers::default());
     }
 
+    fn pointer_down(&mut self, x: f32, y: f32) {
+        let button = PointerButton::Primary;
+
+        self.dispatch(
+            InputEvent::PointerDown { x, y, button },
+            Modifiers::default(),
+        );
+    }
+
+    fn pointer_up(&mut self, x: f32, y: f32) {
+        let button = PointerButton::Primary;
+
+        self.dispatch(InputEvent::PointerUp { x, y, button }, Modifiers::default());
+    }
+
     fn key_down(&mut self, key: Key, modifiers: Modifiers, repeat: bool) {
         self.dispatch(
             InputEvent::KeyDown {
@@ -264,14 +279,23 @@ impl Harness for Zgx {
                 .map(|(_, node)| Accessible {
                     role: match node.role {
                         Role::Button => "button".to_owned(),
+                        Role::CheckBox => "checkbox".to_owned(),
+                        Role::Switch => "switch".to_owned(),
+                        Role::Link => "link".to_owned(),
+                        Role::Group => "group".to_owned(),
+                        Role::TextInput => "textbox".to_owned(),
+                        Role::Tab => "tab".to_owned(),
                         Role::Heading => "heading".to_owned(),
                         Role::Article => "article".to_owned(),
                         Role::List => "list".to_owned(),
                         Role::ListItem => "list-item".to_owned(),
-                        Role::TextInput => "text-input".to_owned(),
                         other => format!("{other:?}"),
                     },
                     name: node.label.clone(),
+                    checked: node.checked,
+                    disabled: node.disabled,
+                    expanded: node.expanded,
+                    selected: node.selected,
                 })
                 .collect(),
         )

@@ -7,20 +7,25 @@
 //! `view!(gpui …)`.
 
 use std::cell::{Cell, OnceCell, RefCell};
+use std::collections::HashSet;
 use std::rc::{Rc, Weak};
 
-use ::gpui::{App, Div, Styled};
+use ::gpui::{
+    App, BoxShadow, Div, Global, InteractiveElement, Stateful, StatefulInteractiveElement, Styled,
+    Subscription, Window, WindowId, accesskit, point, px,
+};
 
 use rake_reactive::WeakRuntime;
 
 pub use rake_view_core::portable::{
-    Align, Backend, BackendHooks, ButtonSpec, Capabilities, Capability, Children, ClickEvent,
-    Color, ContainerSpec, Cursor, Cx, Direction, Display, Edges, ElementKind, EventHandlers,
-    FlexWrap, FocusEvent, InputEvent, InspectionMetadata, Justify, Key, KeyEvent, KeyEventKind,
-    KeyedItem, Length, LocalBoxFuture, Memo, Modifiers, Overflow, Owner, OwnerId, Point,
-    PointerButton, PointerEvent, Resource, ResourceStatus, Runtime, Setup, Signal, SourceLocation,
-    Style, StyleItem, StyleProperty, TaskCancellation, TextAlign, TextInputSpec,
-    UnsupportedOperation, UtilityUse, Visibility, keyed_items, warn_unsupported,
+    Align, Backend, BackendHooks, Bound, ButtonSpec, Capabilities, Capability, Children,
+    ClickEvent, Color, ContainerSpec, Cursor, Cx, Direction, Display, Edges, ElementKind,
+    EventHandlers, FlexWrap, FocusEvent, InputEvent, InspectionMetadata, Justify, Key, KeyEvent,
+    KeyEventKind, KeyedItem, Length, LocalBoxFuture, Memo, Modifiers, Overflow, Owner, OwnerId,
+    Point, PointerButton, PointerEvent, Resource, ResourceStatus, Role, Runtime, SemanticValues,
+    Semantics, Setup, Signal, SourceLocation, StateVariant, Style, StyleItem, StyleProperty,
+    TaskCancellation, TextAlign, TextInputSpec, ThemeColor, UnsupportedOperation, UtilityUse,
+    VariantStyle, Visibility, keyed_items, warn_unsupported,
 };
 
 pub mod gpui;
@@ -167,8 +172,17 @@ fn unsupported(item: &rake_view_core::portable::StyleItem) {
     warn_unsupported("gpui", &item.name(), &item.location);
 }
 
-fn apply_edges(mut element: Div, edges: rake_view_core::portable::Edges, margin: bool) -> Div {
-    let apply = |element: Div, length: Length, top: bool, right: bool, bottom: bool, left: bool| {
+fn apply_edges<E: Styled>(
+    mut element: E,
+    edges: rake_view_core::portable::Edges,
+    margin: bool,
+) -> E {
+    fn apply<E: Styled>(
+        element: E,
+        margin: bool,
+        length: Length,
+        [top, right, bottom, left]: [bool; 4],
+    ) -> E {
         let length = gpui_definite(length);
 
         match (margin, top, right, bottom, left) {
@@ -182,28 +196,28 @@ fn apply_edges(mut element: Div, edges: rake_view_core::portable::Edges, margin:
             (true, false, false, false, true) => element.ml(length),
             _ => element,
         }
-    };
+    }
 
     if let Some(length) = edges.top {
-        element = apply(element, length, true, false, false, false);
+        element = apply(element, margin, length, [true, false, false, false]);
     }
 
     if let Some(length) = edges.right {
-        element = apply(element, length, false, true, false, false);
+        element = apply(element, margin, length, [false, true, false, false]);
     }
 
     if let Some(length) = edges.bottom {
-        element = apply(element, length, false, false, true, false);
+        element = apply(element, margin, length, [false, false, true, false]);
     }
 
     if let Some(length) = edges.left {
-        element = apply(element, length, false, false, false, true);
+        element = apply(element, margin, length, [false, false, false, true]);
     }
 
     element
 }
 
-fn apply_border(mut element: Div, edges: rake_view_core::portable::Edges) -> Div {
+fn apply_border<E: Styled>(mut element: E, edges: rake_view_core::portable::Edges) -> E {
     if let Some(length) = edges.top
         && let Some(value) = length.logical_px(16.)
     {
@@ -231,8 +245,71 @@ fn apply_border(mut element: Div, edges: rake_view_core::portable::Edges) -> Div
     element
 }
 
-pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::Theme) -> Div {
-    for item in &style.items {
+pub(crate) fn apply_style<E: Styled>(element: E, style: &Style, theme: &rake_theme::Theme) -> E {
+    apply_items(element, &style.items, theme)
+}
+
+/// Applies the focus styles of `style`, for a text field whose focus is on the
+/// editor inside the styled element. Like a browser's, a field shows where
+/// typing goes however it was focused.
+pub(crate) fn apply_focused<E: Styled>(
+    mut element: E,
+    style: &Style,
+    theme: &rake_theme::Theme,
+) -> E {
+    for variant in [StateVariant::Focus, StateVariant::FocusVisible] {
+        element = apply_items(element, style.variant(variant), theme);
+    }
+
+    element
+}
+
+/// Layers the state variants of `style` over `element`.
+pub(crate) fn apply_variants(
+    mut element: Stateful<Div>,
+    style: &Style,
+    theme: &rake_theme::Theme,
+    disabled: bool,
+) -> Stateful<Div> {
+    if style.variants.is_empty() {
+        return element;
+    }
+
+    // GPUI takes each state once per element.
+    if !disabled && style.has_variant(StateVariant::Hover) {
+        element =
+            element.hover(|hover| apply_items(hover, style.variant(StateVariant::Hover), theme));
+    }
+
+    if !disabled && style.has_variant(StateVariant::Active) {
+        element = element
+            .active(|active| apply_items(active, style.variant(StateVariant::Active), theme));
+    }
+
+    if style.has_variant(StateVariant::Focus) {
+        element =
+            element.focus(|focus| apply_items(focus, style.variant(StateVariant::Focus), theme));
+    }
+
+    if style.has_variant(StateVariant::FocusVisible) {
+        element = element.focus_visible(|focus| {
+            apply_items(focus, style.variant(StateVariant::FocusVisible), theme)
+        });
+    }
+
+    if disabled {
+        element = apply_items(element, style.variant(StateVariant::Disabled), theme);
+    }
+
+    element
+}
+
+fn apply_items<'a, E: Styled>(
+    mut element: E,
+    items: impl IntoIterator<Item = &'a StyleItem>,
+    theme: &rake_theme::Theme,
+) -> E {
+    for item in items {
         element = match &item.property {
             StyleProperty::Display(Display::Flex) => element.flex(),
             StyleProperty::Display(Display::Block) => element.block(),
@@ -352,7 +429,7 @@ pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::T
             StyleProperty::Truncate(false) => element,
             StyleProperty::Cursor(Cursor::Pointer) => element.cursor_pointer(),
             StyleProperty::Cursor(Cursor::Text) => element.cursor_text(),
-            StyleProperty::Cursor(Cursor::Default) => element,
+            StyleProperty::Cursor(Cursor::Default) => element.cursor_default(),
             StyleProperty::ThemedBackground(role) => element.bg(color(theme.color(*role))),
             StyleProperty::ThemedForeground(role) => element.text_color(color(theme.color(*role))),
             StyleProperty::ThemedBorderColor(role) => {
@@ -367,6 +444,18 @@ pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::T
                     .line_height(::gpui::px(style.line_height))
                     .font_weight(::gpui::FontWeight(f32::from(style.weight)))
             }
+            // A spread shadow takes no room in layout, unlike a border.
+            StyleProperty::FocusRing => {
+                element.style().box_shadow = Some(vec![BoxShadow {
+                    color: color(theme.color(ThemeColor::Focus)),
+                    offset: point(px(0.), px(0.)),
+                    blur_radius: px(0.),
+                    spread_radius: px(FOCUS_RING_WIDTH),
+                    inset: false,
+                }]);
+
+                element
+            }
             StyleProperty::SelectedTextColor(_)
             | StyleProperty::Shadow
             | StyleProperty::Unsupported(_) => {
@@ -378,6 +467,135 @@ pub(crate) fn apply_style(mut element: Div, style: &Style, theme: &rake_theme::T
     }
 
     element
+}
+
+const FOCUS_RING_WIDTH: f32 = 2.;
+
+/// The AccessKit role of a portable one.
+pub(crate) fn accesskit_role(role: Role) -> accesskit::Role {
+    match role {
+        Role::Button => accesskit::Role::Button,
+        Role::Checkbox => accesskit::Role::CheckBox,
+        Role::Switch => accesskit::Role::Switch,
+        Role::Link => accesskit::Role::Link,
+        Role::Heading => accesskit::Role::Heading,
+        Role::List => accesskit::Role::List,
+        Role::ListItem => accesskit::Role::ListItem,
+        Role::Article => accesskit::Role::Article,
+        Role::Group => accesskit::Role::Group,
+        Role::TextBox => accesskit::Role::TextInput,
+        Role::Tab => accesskit::Role::Tab,
+    }
+}
+
+/// Gives `element` its role, name and states, as the GPUI `view!` emitter
+/// does. A named or stateful element without a role is a group, because GPUI
+/// reports nothing for an element without one.
+pub(crate) fn apply_semantics(
+    mut element: Stateful<Div>,
+    role: Option<accesskit::Role>,
+    level: Option<u8>,
+    label: Option<String>,
+    values: &SemanticValues,
+) -> Stateful<Div> {
+    let stateful = values.checked.is_some()
+        || values.disabled.is_some()
+        || values.expanded.is_some()
+        || values.selected.is_some();
+
+    let role = role.or_else(|| (label.is_some() || stateful).then_some(accesskit::Role::Group));
+
+    let Some(role) = role else {
+        return element;
+    };
+
+    element = element.role(role);
+
+    if let Some(level) = level {
+        element = element.aria_level(usize::from(level));
+    }
+
+    if let Some(label) = label {
+        element = element.aria_label(label);
+    }
+
+    if let Some(checked) = values.checked {
+        element = element.aria_toggled(if checked {
+            accesskit::Toggled::True
+        } else {
+            accesskit::Toggled::False
+        });
+    }
+
+    if let Some(expanded) = values.expanded {
+        element = element.aria_expanded(expanded);
+    }
+
+    if let Some(selected) = values.selected {
+        element = element.aria_selected(selected);
+    }
+
+    if values.disabled == Some(true) {
+        // GPUI has no `aria_disabled`; the element's own node is still the
+        // current one while synthetic children are built.
+        element = element.a11y_synthetic_children(|builder| builder.parent_node().set_disabled());
+    }
+
+    element
+}
+
+struct TabNavigation {
+    windows: HashSet<WindowId>,
+    _keys: Subscription,
+}
+
+impl Global for TabNavigation {}
+
+/// Lets Tab and Shift-Tab move focus between the tab stops of `window`.
+///
+/// Keystrokes are observed after GPUI has dispatched them, so an application
+/// keeps Tab for itself by binding it to an action, or by stopping propagation
+/// or preventing the default in a key handler.
+pub(crate) fn enable_tab_navigation(window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+
+    if !cx.has_global::<TabNavigation>() {
+        let keys = cx.observe_keystrokes(|event, window, cx| {
+            let keystroke = &event.keystroke;
+            let modifiers = keystroke.modifiers;
+
+            if keystroke.key != "tab"
+                || modifiers.control
+                || modifiers.alt
+                || modifiers.platform
+                || modifiers.function
+                || event.action.is_some()
+                || window.default_prevented()
+                || !cx.has_global::<TabNavigation>()
+                || !cx
+                    .global::<TabNavigation>()
+                    .windows
+                    .contains(&window.window_handle().window_id())
+            {
+                return;
+            }
+
+            if modifiers.shift {
+                window.focus_prev(cx);
+            } else {
+                window.focus_next(cx);
+            }
+        });
+
+        cx.set_global(TabNavigation {
+            windows: HashSet::new(),
+            _keys: keys,
+        });
+    }
+
+    if !cx.global::<TabNavigation>().windows.contains(&id) {
+        cx.global_mut::<TabNavigation>().windows.insert(id);
+    }
 }
 
 fn portable_modifiers(modifiers: ::gpui::Modifiers) -> rake_view_core::portable::Modifiers {

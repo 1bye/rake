@@ -240,10 +240,7 @@ pub fn input_is_exposed_to_accessibility<H: Harness>(h: &mut H) -> Outcome {
         .accessibility()
         .ok_or("no accessibility tree is exposed headlessly")?;
 
-    let expected = Accessible {
-        role: "text-input".to_owned(),
-        name: "Name".to_owned(),
-    };
+    let expected = Accessible::new("textbox", "Name");
 
     ensure!(nodes.contains(&expected), "no {expected:?} in {nodes:?}");
 

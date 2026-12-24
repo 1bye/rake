@@ -1,4 +1,7 @@
 //! One screen of `rake-ui-core` widgets, shared by the GPUI and zgx examples.
+//!
+//! Tab and Shift-Tab move between the controls, which ring themselves while the
+//! keyboard holds them.
 
 use rake::portable::{Backend, Setup, Signal};
 
@@ -54,6 +57,7 @@ pub fn Gallery<B: Backend>(cx: &mut Setup<B>) -> B::View {
     let notes = cx.signal(vec![1_u32, 2, 3]);
     let next = cx.signal(4_u32);
     let locked = cx.signal(false);
+    let counted = cx.signal(true);
     let empty = cx.memo(move |cx| notes.get(cx).is_empty());
     let title = cx.signal(String::new());
 
@@ -80,12 +84,33 @@ pub fn Gallery<B: Backend>(cx: &mut Setup<B>) -> B::View {
                     .role(TextRole::Heading(1))
                 }
             />
-            <Text
-                props={
-                    TextOptions::bound(move |cx| format!("Notes: {}", notes.get(cx).len()))
-                        .role(TextRole::Caption)
-                }
-            />
+            <div class="flex flex-row items-center gap-2">
+                <label id="counted-label">"Show the note count"</label>
+                <div
+                    id="counted"
+                    role="switch"
+                    aria-labelledby="counted-label"
+                    aria-checked={counted.get(cx)}
+                    class="px-2 py-1 rounded-control border border-line bg-surface text-ink cursor-pointer hover:bg-surface-raised active:bg-line focus-ring"
+                    on:click={
+                        move |_, cx| {
+                            let shown = counted.get(cx);
+
+                            counted.set(cx, !shown);
+                        }
+                    }
+                >
+                    {if counted.get(cx) { "On" } else { "Off" }}
+                </div>
+            </div>
+            if counted.get(cx) {
+                <Text
+                    props={
+                        TextOptions::bound(move |cx| format!("Notes: {}", notes.get(cx).len()))
+                            .role(TextRole::Caption)
+                    }
+                />
+            }
             <Stack
                 props={
                     StackOptions::column()

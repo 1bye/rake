@@ -10,7 +10,7 @@ use gpui::{
 
 use rake_reactive::Cx;
 
-use rake_view_core::portable::{EventHandlers, FocusEvent, KeyEventKind};
+use rake_view_core::portable::{Bound, EventHandlers, FocusEvent, KeyEventKind};
 
 use super::GpuiAmbient;
 use crate::portable::{portable_click, portable_key, portable_pointer};
@@ -21,6 +21,8 @@ pub(crate) struct Dispatch {
     events: Rc<RefCell<EventHandlers>>,
     ncx: Cx,
     ambient: GpuiAmbient,
+    /// The control's `disabled` state.
+    disabled: Option<Bound<bool>>,
 }
 
 impl Dispatch {
@@ -29,6 +31,30 @@ impl Dispatch {
             events,
             ncx: ncx.clone(),
             ambient: ambient.clone(),
+            disabled: None,
+        }
+    }
+
+    /// Refuses activation, keys and presses while `disabled` is true.
+    pub(crate) fn refusing(mut self, disabled: Option<Bound<bool>>) -> Self {
+        self.disabled = disabled;
+
+        self
+    }
+
+    /// Read as it is asked: a control disabled since it was drawn refuses.
+    fn is_disabled(&self) -> bool {
+        let mut cx = self.ncx.clone();
+
+        self.disabled
+            .as_ref()
+            .is_some_and(|disabled| disabled.get(&mut cx))
+    }
+
+    /// [`Dispatch::run`] for what a disabled control does not take.
+    fn act(&self, app: &mut App, handle: impl FnOnce(&mut EventHandlers, &mut Cx)) {
+        if !self.is_disabled() {
+            self.run(app, handle);
         }
     }
 
@@ -48,13 +74,13 @@ impl Dispatch {
 pub(crate) fn add_events(
     element: Stateful<Div>,
     events: EventHandlers,
+    disabled: Option<Bound<bool>>,
     ncx: &Cx,
     ambient: &GpuiAmbient,
 ) -> Stateful<Div> {
-    listen(
-        element,
-        &Dispatch::new(Rc::new(RefCell::new(events)), ncx, ambient),
-    )
+    let dispatch = Dispatch::new(Rc::new(RefCell::new(events)), ncx, ambient).refusing(disabled);
+
+    listen(element, &dispatch)
 }
 
 /// Attaches a listener for every click, key and pointer handler of `dispatch`.
@@ -77,7 +103,7 @@ pub(crate) fn listen(mut element: Stateful<Div>, dispatch: &Dispatch) -> Statefu
         let dispatch = dispatch.clone();
 
         element = element.on_click(move |event, _window, app| {
-            dispatch.run(app, |events, cx| {
+            dispatch.act(app, |events, cx| {
                 if let Some(handler) = events.on_click.as_mut() {
                     handler(portable_click(event), cx);
                 }
@@ -95,7 +121,7 @@ pub(crate) fn listen(mut element: Stateful<Div>, dispatch: &Dispatch) -> Statefu
 
             // The innermost handler answers, as a context menu would.
             app.stop_propagation();
-            dispatch.run(app, |events, cx| {
+            dispatch.act(app, |events, cx| {
                 if let Some(handler) = events.on_secondary_click.as_mut() {
                     let event = portable_pointer(
                         event.modifiers(),
@@ -113,7 +139,7 @@ pub(crate) fn listen(mut element: Stateful<Div>, dispatch: &Dispatch) -> Statefu
         let dispatch = dispatch.clone();
 
         element = element.on_key_down(move |event, _window, app| {
-            dispatch.run(app, |events, cx| {
+            dispatch.act(app, |events, cx| {
                 if let Some(handler) = events.on_key_down.as_mut() {
                     handler(
                         portable_key(KeyEventKind::Down, &event.keystroke, event.is_held),
@@ -128,7 +154,7 @@ pub(crate) fn listen(mut element: Stateful<Div>, dispatch: &Dispatch) -> Statefu
         let dispatch = dispatch.clone();
 
         element = element.on_key_up(move |event, _window, app| {
-            dispatch.run(app, |events, cx| {
+            dispatch.act(app, |events, cx| {
                 if let Some(handler) = events.on_key_up.as_mut() {
                     handler(portable_key(KeyEventKind::Up, &event.keystroke, false), cx);
                 }
@@ -140,7 +166,7 @@ pub(crate) fn listen(mut element: Stateful<Div>, dispatch: &Dispatch) -> Statefu
         let dispatch = dispatch.clone();
 
         element = element.on_any_mouse_down(move |event, _window, app| {
-            dispatch.run(app, |events, cx| {
+            dispatch.act(app, |events, cx| {
                 if let Some(handler) = events.on_pointer_down.as_mut() {
                     handler(
                         portable_pointer(event.modifiers, event.position, Some(event.button)),
@@ -157,7 +183,7 @@ pub(crate) fn listen(mut element: Stateful<Div>, dispatch: &Dispatch) -> Statefu
         element
             .interactivity()
             .on_any_mouse_up(move |event, _window, app| {
-                dispatch.run(app, |events, cx| {
+                dispatch.act(app, |events, cx| {
                     if let Some(handler) = events.on_pointer_up.as_mut() {
                         handler(
                             portable_pointer(event.modifiers, event.position, Some(event.button)),
@@ -244,9 +270,13 @@ impl RenderOnce for FocusObserved {
             FocusState::new(dispatch, window, cx)
         });
 
+        // A disabled control keeps its place but is no tab stop.
+        let enabled = !self.dispatch.is_disabled();
+
         // Handlers are rebuilt with the markup; the subscriptions are not.
         let handle = state.update(cx, |state, _| {
             state.dispatch = self.dispatch;
+            state.handle = state.handle.clone().tab_stop(enabled);
 
             state.handle.clone()
         });

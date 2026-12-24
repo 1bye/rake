@@ -5,8 +5,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, Render, RenderOnce, SharedString, Subscription,
-    ViewElement, Window, div, prelude::*, px,
+    AnyElement, App, Context, Entity, Focusable as _, IntoElement, Render, RenderOnce,
+    SharedString, Subscription, ViewElement, Window, div, prelude::*, px,
 };
 
 use rake_reactive::{Cx, Signal};
@@ -18,7 +18,7 @@ use rake_view_core::portable::{
 
 use super::events::{Dispatch, listen};
 use super::{GpuiAmbient, GpuiDirectBackend, WeakAmbient, row_revision, scoped_id};
-use crate::portable::{apply_style, color};
+use crate::portable::{apply_focused, apply_style, apply_variants, color};
 
 /// What the latest construction of the markup asked for.
 struct Props {
@@ -196,6 +196,8 @@ impl Render for TextInputNode {
 
         let label: Option<SharedString> = spec.aria_label.clone().map(SharedString::from);
 
+        ambient.log_field(label.clone(), disabled);
+
         let accessibility = InputAccessibility::new(Some(gpui::Role::TextInput))
             .with_label(label)
             .with_placeholder(
@@ -204,6 +206,9 @@ impl Render for TextInputNode {
             );
 
         let write = self.text.write(&value);
+
+        // A disabled field keeps its place but is no tab stop.
+        let _ = self.field.read(cx).focus_handle(cx).tab_stop(!disabled);
 
         self.field.update(cx, |field, cx| {
             if write {
@@ -226,11 +231,16 @@ impl Render for TextInputNode {
             .px(px(theme.spacing.sm))
             .py(px(theme.spacing.xs + theme.spacing.xxs));
 
-        let element = apply_style(element, &spec.style, &theme);
-        let id = spec.id.clone().unwrap_or_else(|| spec.location.display());
+        let mut element = apply_style(element, &spec.style, &theme);
 
-        let element = element
-            .id(gpui::ElementId::Name(scoped_id(&self.ncx, &id).into()))
+        if self.field.read(cx).focus_handle(cx).is_focused(window) {
+            element = apply_focused(element, &spec.style, &theme);
+        }
+
+        let id = spec.id.clone().unwrap_or_else(|| spec.location.display());
+        let element = element.id(gpui::ElementId::Name(scoped_id(&self.ncx, &id).into()));
+
+        let element = apply_variants(element, &spec.style, &theme, disabled)
             // A press on a disabled field must not focus it.
             .when(disabled, |element| {
                 element.capture_any_mouse_down(|_, window, _| window.prevent_default())
