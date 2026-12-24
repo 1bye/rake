@@ -13,8 +13,11 @@ help: the trait `KeyedItem` is not implemented for `Item`
 note: required by a bound in `rake::portable::keyed_items`
   --> $WORKSPACE/crates/rake-view/src/lib.rs
    |
-   |     pub fn keyed_items<T: KeyedItem>(items: Vec<T>) -> Vec<T> {
-   |                           ^^^^^^^^^ required by this bound in `keyed_items`
+   |     pub fn keyed_items<I>(items: I) -> Vec<I::Item>
+   |            ----------- required by a bound in this function
+...
+   |         I::Item: KeyedItem,
+   |                  ^^^^^^^^^ required by this bound in `keyed_items`
 
 error[E0277]: keyed list items must implement `Clone` and `PartialEq`, but `Item` does not
   --> tests/ui/view/keyed_item_not_partial_eq.rs:9:5

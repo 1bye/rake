@@ -160,6 +160,7 @@ pub fn button<B: Backend>(cx: &mut Setup<B>, options: ButtonOptions) -> B::View 
         id: Some(options.id.clone()),
         aria_label: Some(options.accessible_name()),
         label: options.visible().to_owned(),
+        computed_label: None,
         style: tokens::style(&classes, &location),
         class: Some(classes),
         semantics: Semantics {

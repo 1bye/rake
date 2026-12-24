@@ -9,7 +9,7 @@ use gpui::{
     Styled, Window,
 };
 
-use super::{Element, Layout, Snapshot, SourceLocation, Status, Store};
+use super::{Element, Layout, Snapshot, SourceLocation, Status, Store, StyleSource, ViewMetadata};
 use crate::router::{EntryId, TabId, WindowId};
 
 mod accessibility;
@@ -26,6 +26,47 @@ mod window;
 
 #[cfg(all(feature = "kit", feature = "devtools", not(target_family = "wasm")))]
 pub(super) use window::capture as capture_window;
+
+/// What a portable backend's markup says about one element: what `view!`
+/// compiles into a static definition for concrete GPUI.
+pub(crate) struct Markup {
+    view: ViewMetadata,
+    handlers: Vec<&'static str>,
+    truncated: bool,
+}
+
+impl Markup {
+    /// `class` is the authored class list and where it was written; `handlers`
+    /// names the events without `on:`.
+    pub(crate) fn new(
+        tag: &str,
+        class: Option<(&str, SourceLocation)>,
+        handlers: Vec<&'static str>,
+    ) -> Self {
+        let mut truncated = false;
+        let tag = limited(tag, 128, &mut truncated);
+
+        let style_sources = class
+            .map(|(class, source)| StyleSource {
+                scope: tag.clone(),
+                attribute: "class".into(),
+                expression: limited(&format!("{class:?}"), 512, &mut truncated),
+                source,
+            })
+            .into_iter()
+            .collect();
+
+        Self {
+            view: ViewMetadata {
+                tag,
+                style_sources,
+                signals: Vec::new(),
+            },
+            handlers,
+            truncated,
+        }
+    }
+}
 
 /// Adds a named inspection boundary to a styled GPUI element. Call after styling.
 pub trait InspectElement: IntoElement + Styled {
@@ -66,6 +107,7 @@ pub fn inspect<E: IntoElement>(element: E) -> Inspected<E::Element> {
         focus: None,
         scroll: None,
         definition: None,
+        markup: None,
         view_key: None,
         style_reader: None,
         original_style: None,
@@ -93,6 +135,7 @@ pub struct Inspected<E: gpui::Element> {
     focus: Option<gpui::FocusHandle>,
     scroll: Option<gpui::ScrollHandle>,
     definition: Option<&'static authored::Definition>,
+    markup: Option<Box<Markup>>,
     view_key: Option<ElementId>,
     style_reader: Option<fn(&mut E) -> gpui::StyleRefinement>,
     original_style: Option<gpui::StyleRefinement>,
@@ -200,6 +243,14 @@ impl<E: gpui::Element> Inspected<E> {
             line,
             column,
         });
+        self
+    }
+
+    /// Reports what a portable backend's markup says about this element, and
+    /// the style it authored.
+    pub(crate) fn markup(mut self, markup: Markup, style: Option<gpui::StyleRefinement>) -> Self {
+        self.markup = Some(Box::new(markup));
+        self.style = style;
         self
     }
 
@@ -801,6 +852,17 @@ impl<E: gpui::Element> gpui::Element for Inspected<E> {
 
             let (a11y, text) = a11y.expect("active capture sampled accessibility");
             let mut handlers = Vec::new();
+            if let Some(markup) = &self.markup {
+                truncated |= markup.truncated;
+
+                for name in markup.handlers.iter().take(32) {
+                    handlers.push(super::EventHandler {
+                        name: (*name).into(),
+                        origin: "view".into(),
+                        source: source.clone(),
+                    });
+                }
+            }
             if let Some(definition) = self.definition {
                 for handler in definition.handlers.iter().take(32) {
                     handlers.push(super::EventHandler {
@@ -866,13 +928,16 @@ impl<E: gpui::Element> gpui::Element for Inspected<E> {
                 kind,
                 semantic_id,
                 source: Some(source),
-                view: self.definition.map(|definition| {
-                    self.cache
-                        .as_ref()
-                        .expect("captured boundary cache")
-                        .borrow_mut()
-                        .view(definition, std::any::type_name::<E>(), &mut truncated)
-                }),
+                view: self
+                    .definition
+                    .map(|definition| {
+                        self.cache
+                            .as_ref()
+                            .expect("captured boundary cache")
+                            .borrow_mut()
+                            .view(definition, std::any::type_name::<E>(), &mut truncated)
+                    })
+                    .or_else(|| self.markup.as_ref().map(|markup| markup.view.clone())),
                 layout: valid.then_some(layout),
                 box_model: valid
                     .then(|| {

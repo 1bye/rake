@@ -190,6 +190,55 @@ impl Default for Theme {
     }
 }
 
+/// The mode `preference` selects when the system appearance is `system_dark`.
+fn selected_mode(preference: ModePreference, system_dark: bool) -> Mode {
+    match preference {
+        ModePreference::System if system_dark => Mode::Dark,
+        ModePreference::System | ModePreference::Light => Mode::Light,
+        ModePreference::Dark => Mode::Dark,
+    }
+}
+
+/// An application's own light and dark themes. A backend's `install_palette`
+/// resolves the appearance preference against them, so custom colors follow
+/// the system as the built-in ones do. For a look that does not change with the
+/// appearance, set both to the same theme.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Palette {
+    /// The theme of the light appearance.
+    pub light: Theme,
+    /// The theme of the dark appearance.
+    pub dark: Theme,
+}
+
+impl Default for Palette {
+    fn default() -> Self {
+        Self {
+            light: Theme::light(),
+            dark: Theme::dark(),
+        }
+    }
+}
+
+impl Palette {
+    /// The theme `preference` selects, using `system_dark` for
+    /// [`ModePreference::System`]. Its [`Theme::mode`] is the one selected,
+    /// whichever preset the theme was made from.
+    pub fn resolve(&self, preference: ModePreference, system_dark: bool) -> Theme {
+        let mode = selected_mode(preference, system_dark);
+
+        let theme = match mode {
+            Mode::Light => &self.light,
+            Mode::Dark => &self.dark,
+        };
+
+        Theme {
+            mode,
+            ..theme.clone()
+        }
+    }
+}
+
 impl Theme {
     /// The built-in light palette.
     pub fn light() -> Self {
@@ -274,13 +323,7 @@ impl Theme {
     /// Resolves a [`ModePreference`], using `system_dark` for
     /// [`ModePreference::System`].
     pub fn for_preference(preference: ModePreference, system_dark: bool) -> Self {
-        let mode = match preference {
-            ModePreference::System if system_dark => Mode::Dark,
-            ModePreference::System | ModePreference::Light => Mode::Light,
-            ModePreference::Dark => Mode::Dark,
-        };
-
-        Self::for_mode(mode)
+        Self::for_mode(selected_mode(preference, system_dark))
     }
 
     /// Resolves a color role.
@@ -422,6 +465,34 @@ mod tests {
         runtime.flush();
 
         assert_eq!(runs.get(), 2, "equal themes must not invalidate");
+    }
+
+    #[test]
+    fn a_palette_resolves_by_preference_and_appearance() {
+        let mut dark = Theme::light();
+
+        dark.colors.accent = Color::rgb(1, 2, 3);
+
+        let palette = Palette {
+            dark,
+            ..Palette::default()
+        };
+
+        assert_eq!(
+            palette.resolve(ModePreference::System, false),
+            Theme::light()
+        );
+
+        for (preference, system_dark) in [
+            (ModePreference::System, true),
+            (ModePreference::Dark, false),
+        ] {
+            let theme = palette.resolve(preference, system_dark);
+
+            // Made from the light preset, and still reported as dark.
+            assert_eq!(theme.mode, Mode::Dark);
+            assert_eq!(theme.colors.accent, Color::rgb(1, 2, 3));
+        }
     }
 
     #[test]

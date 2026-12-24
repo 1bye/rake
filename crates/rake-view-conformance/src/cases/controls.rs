@@ -507,3 +507,42 @@ pub fn disabled_style_replaces_hover<H: Harness>(harness: &mut H) -> Outcome {
 
     Ok(())
 }
+
+fn cart<B: Backend>(cx: &mut Setup<B>, count: Signal<u32>) -> B::View {
+    rake::view! { portable cx =>
+        <div class="flex flex-col">
+            // rake-lint: allow(view-button-label) The case checks that the computed label names the button.
+            <button on:click={move || {}}>"Remove " {count.get(cx)} " items"</button>
+        </div>
+    }
+}
+
+/// A button label that reads a signal is shown and announced as it changes.
+pub fn computed_button_labels_follow_signals<H: Harness>(harness: &mut H) -> Outcome {
+    let count = harness.cx().signal(1_u32);
+
+    harness.mount(move |cx| cart(cx, count));
+
+    for items in [1, 2] {
+        count.set(&harness.cx(), items);
+        harness.settle();
+
+        let label = format!("Remove {items} items");
+
+        ensure!(
+            harness.texts().contains(&label),
+            "the label shows {:?}",
+            harness.texts()
+        );
+
+        if harness.accessibility().is_some() {
+            ensure_eq!(
+                node(harness, "button")?,
+                Accessible::new("button", &label),
+                "the button's name"
+            );
+        }
+    }
+
+    Ok(())
+}

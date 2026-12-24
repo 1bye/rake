@@ -26,6 +26,9 @@ mod view;
 pub(crate) use view::authored;
 #[cfg(all(feature = "gpui", feature = "experimental-reactive"))]
 pub(crate) use view::component_signals;
+// The portable backend, which describes its elements with this, needs GPUI.
+#[cfg(feature = "gpui")]
+pub(crate) use view::Markup;
 
 #[cfg(feature = "gpui")]
 pub use view::{InspectElement, Inspected, inspect};

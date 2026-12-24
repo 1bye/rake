@@ -1491,21 +1491,23 @@ Broken, and fixed here (GPUI direct):
 - `rake migrate portable` did not report a computed button label when the same
   button's `on:click` was a `cx.listener`.
 
+Friction found by the pilot and resolved since (t3/portable-friction):
+
+- The inspector now gets fixed text, authored classes and style, and handlers
+  from portable views, and the containers and buttons of `view!(gpui)`. Only
+  with `devtools`; without it nothing is kept.
+- A portable `button` takes a computed label.
+- `theme::install_palette` installs an application's own light and dark themes,
+  which follow the system like the built-in ones. The nine color roles are the
+  same: more roles, or an application's own theme type, still have no portable
+  form.
+- A `for` loop takes any iterator of owned items.
+- Keyed rows take the parent's direction and `gap`, and an empty list or branch
+  takes no gap. A loop written directly as a component's children does not see
+  the component's layout.
+
 Friction that remains, roughly by how much it will matter:
 
-- The inspector still gets no fixed text (`Backend::text` has no source
-  location), no authored styles and no handlers from portable views. It gets
-  nothing from the containers and buttons of `view!(gpui)`, which are built
-  without an inspection boundary. A test reading a heading's text would fail.
-- A `button` cannot have a computed label. The replacement, a `div` with
-  `role="button"`, has to restate the button's centering and pointer cursor.
-- The theme has nine colors and no way to install a custom set: the host writes
-  over the signal `theme::install` returns and gives up following the system.
-  An application's own theme type has no portable form.
-- A `for` loop takes only a `Vec`. A range fails as `error[E0308]: mismatched
-  types` with no word about the loop, and the codemod does not report it.
-- Keyed rows ignore the parent's `gap`. Per-row margin leaves one extra gap after
-  the last row, and the codemod does not report the difference.
 - The codemod cannot start from a `Render` implementation, which is how the
   application screens in `examples/` were written: none of them had a
   `#[component]`. Here it reported nine manual changes (seven before the fix
@@ -1526,6 +1528,15 @@ after mount from 14.8 MB to 9.0 MB, against 9.2 MB for plain. With 100 rows,
 mounting went from 2.7 times to 2.0 times and updates from about 1.8 times to 1.4
 to 1.5 times. These are `function_components` headless medians on a shared Linux
 box; the pull request has the runs.
+
+The 1,000-row portable rows of those runs sat in one column, mostly outside the
+window, because keyed rows did not follow their parent's `flex-wrap`. Plain
+GPUI laid its rows out 20 to a line, all visible. Since t3/portable-friction the
+rows follow the parent, and the benchmark asks for `flex-row` as plain does.
+Measured that way, 1,000 rows hold 11.2 MB after mount against 9.2 MB for plain,
+mount in 2.3 times and update in 1.4 to 1.7 times plain. Switching the layout
+off gave the earlier allocations and memory exactly, so none of the difference
+comes from the runtime.
 
 Delivered:
 

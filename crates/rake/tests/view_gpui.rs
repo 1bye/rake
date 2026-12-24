@@ -306,3 +306,51 @@ fn gpui_focus_key_context_and_key_hooks_reach_the_element(cx: &mut gpui::TestApp
 
     assert_eq!(cx.read(|cx| host.read(cx).keys.clone()), ["x"]);
 }
+
+/// Portable markup reached through the application facade, which re-exports
+/// everything the lowering names.
+#[rake::component]
+fn Stacked<B: Backend>(count: Signal<u32>, cx: &mut Setup<B>) -> B::View {
+    rake::view! { cx =>
+        <div class="flex flex-col gap-4">
+            for row in 0..count.get(cx) {
+                <div id={row} class="h-4" />
+            }
+            if count.get(cx) > 9 {
+                <span>"Many"</span>
+            }
+            // rake-lint: allow(view-button-label) A portable button takes its name from its computed label.
+            <button class="h-4" on:click={|_| {}}>"Rows " {count.get(cx)}</button>
+        </div>
+    }
+}
+
+struct Stack;
+
+impl gpui::Render for Stack {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl gpui::IntoElement {
+        let mut setup = rake::portable::gpui::setup(window, cx);
+        let rows = setup.signal(3_u32);
+
+        rake::view!(gpui setup =>
+            <div class="flex flex-col">
+                <div
+                    class="flex flex-col"
+                    gpui:style={|element| element.debug_selector(|| "stack".into())}
+                >
+                    <Stacked count={rows} />
+                </div>
+            </div>
+        )
+    }
+}
+
+#[gpui::test]
+fn keyed_rows_and_an_empty_branch_follow_the_parent_gap(cx: &mut gpui::TestAppContext) {
+    let (_, cx) = cx.add_window_view(|_, _| Stack);
+
+    draw(cx);
+
+    // Three rows and the button, 16px each, with three gaps of 16px.
+    assert_eq!(cx.debug_bounds("stack").unwrap().size.height, px(112.));
+}

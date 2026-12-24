@@ -335,11 +335,6 @@ const GAPS: &[KnownGap] = &[
         reason: "children are built eagerly under the caller's owner (all backends)",
     },
     KnownGap {
-        case: "keyed_rows_follow_the_parent_layout",
-        symptom: "rows ignore the parent's row direction and gap",
-        reason: "compose::keyed wraps the rows in its own column container",
-    },
-    KnownGap {
         case: "skipped_items_are_recorded_for_inspection",
         symptom: "inspection keeps no record of skipped items",
         reason: "zgx has no inspection capability",

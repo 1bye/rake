@@ -525,11 +525,6 @@ const GAPS: &[KnownGap] = &[
         reason: "children are built eagerly under the caller's owner (all backends)",
     },
     KnownGap {
-        case: "keyed_rows_follow_the_parent_layout",
-        symptom: "rows ignore the parent's row direction and gap",
-        reason: "KeyedRowsNode wraps the rows in its own flex column",
-    },
-    KnownGap {
         case: "skipped_items_are_recorded_for_inspection",
         symptom: "inspection keeps no record of skipped items",
         reason: "the direct lowering records no inspection omissions",
@@ -541,3 +536,40 @@ conformance_suite!(Gpui, GAPS);
 widget_suite!(Gpui, &[]);
 
 portable_matrix::matrix_suite!(Gpui);
+
+#[test]
+fn a_custom_palette_follows_the_mode() {
+    let mut harness = Gpui::new();
+
+    harness.install_theme(false);
+
+    let mut dark = theme::Theme::dark();
+
+    dark.colors.accent = Color::rgb(1, 2, 3);
+
+    let palette = theme::Palette {
+        dark,
+        ..theme::Palette::default()
+    };
+
+    let cx = harness.cx();
+
+    let accent = |harness: &mut Gpui| {
+        harness.settle();
+
+        rake_theme::resolve(&cx).colors.accent
+    };
+
+    assert!(
+        harness
+            .app
+            .update(|app| theme::set_palette(app, palette.clone()))
+    );
+    assert_eq!(accent(&mut harness), theme::Theme::light().colors.accent);
+
+    harness.set_theme(true);
+    assert_eq!(accent(&mut harness), Color::rgb(1, 2, 3));
+
+    harness.set_theme(false);
+    assert_eq!(accent(&mut harness), theme::Theme::light().colors.accent);
+}

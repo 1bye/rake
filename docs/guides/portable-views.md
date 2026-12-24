@@ -155,8 +155,10 @@ A handler is `|| …`, `|cx| …` or `|event, cx| …`, with the neutral events 
 
 ### Controls, roles and states
 
-- A `button` requires `on:click` and takes static text and elements. For a
-  computed label use `<div role="button" aria-label={…} on:click={…}>`.
+- A `button` requires `on:click` and takes text and `{expression}` children. A
+  computed label follows the signals it reads and also names the button, unless
+  `aria-label` or `aria-labelledby` does. For markup inside a button use
+  `<div role="button" aria-label={…} on:click={…}>`.
 - `<input>` is one line of text. `value` takes a `Signal<String>`; it needs
   `aria-label` or `aria-labelledby`, and accepts `placeholder` and `disabled`.
 - `role` accepts `button`, `checkbox`, `switch`, `link`, `heading`, `list`,
@@ -168,12 +170,16 @@ A handler is `|| …`, `|cx| …` or `|event, cx| …`, with the neutral events 
 
 ### Keyed loops and control flow
 
-`if`, `if let` and `match` work as in Rust. A `for` loop has one element child
-with a stable `id` taken from the data. It loops over a `Vec`, so collect a range
-or another iterator first. On GPUI and zgx the rows sit in a column of their own,
-which the parent's `gap` and direction do not reach: put the spacing on the row,
-as `mb-2`. Items are `Clone + PartialEq`, so a backend can tell which rows
-changed:
+`if`, `if let` and `match` work as in Rust. A branch that shows nothing takes no
+space, not even one of the parent's gaps. A branch with several nodes puts them
+in a row of their own.
+
+A `for` loop has one element child with a stable `id` taken from the data. It
+loops over any iterator of owned items, such as a `Vec` or a range; write
+`.cloned()` after `.iter()`. The rows follow the direction and `gap` of the
+element the loop is written in. A loop written directly as a component's
+children is the exception: wrap it in an element with those classes. Items are
+`Clone + PartialEq`, so a backend can tell which rows changed:
 
 <!-- sample: tests/portable-matrix/src/guide.rs#plan -->
 
@@ -367,8 +373,12 @@ impl Render for Preview {
 }
 ```
 
-`theme::install` takes a light or dark preference. For your own colors, install
-with a fixed preference and replace the theme through the signal it returns:
+`theme::install` takes a light or dark preference, or follows the system. For
+your own colors, `theme::install_palette` also takes a `Palette`: a light and a
+dark `Theme`, each made from a preset. Custom colors then follow the system as
+the built-in ones do, `theme::set_mode` still switches them, and
+`theme::set_palette` replaces them. A theme keeps its nine color roles; you
+choose their values.
 
 <!-- sample: examples/preview/src/main.rs#palette -->
 
@@ -377,26 +387,30 @@ with a fixed preference and replace the theme through the signal it returns:
 /// window backdrop shows through them.
 fn install_palette(window: &mut Window, cx: &mut App) {
     let runtime = rake::portable::gpui::runtime(cx);
-    let mut palette = Theme::dark();
+    let mut dark = Theme::dark();
 
-    palette.colors.surface = Color::rgba(0x15, 0x23, 0x32, 0x66);
-    palette.colors.surface_raised = Color::rgba(0x30, 0x47, 0x66, 0x88);
-    palette.colors.ink = Color::rgb(0xff, 0xff, 0xff);
-    palette.colors.accent = Color::rgb(0x28, 0x57, 0xa4);
+    dark.colors.surface = Color::rgba(0x15, 0x23, 0x32, 0x66);
+    dark.colors.surface_raised = Color::rgba(0x30, 0x47, 0x66, 0x88);
+    dark.colors.ink = Color::rgb(0xff, 0xff, 0xff);
+    dark.colors.accent = Color::rgb(0x28, 0x57, 0xa4);
 
-    // A fixed mode: under `System`, the next appearance change would put the
-    // built-in palette back.
-    theme::install(cx, window, runtime.clone(), ModePreference::Dark)
-        .set_if_changed(&runtime.root_cx(), palette);
+    // The fixture is always dark. Under `ModePreference::System` it would take
+    // the light theme of the palette in a light appearance.
+    let palette = Palette {
+        dark,
+        ..Palette::default()
+    };
+
+    theme::install_palette(cx, window, runtime, ModePreference::Dark, palette);
 }
 ```
 
 ### Inspector
 
-With `devtools`, the GPUI inspector lists the containers, buttons and computed
-text of portable components under their `id`, box and markup location. It does
-not yet get fixed text such as `"Save"`, authored styles or handlers, or the
-containers and buttons written directly in `view!(gpui)`. zgx has no inspection.
+With `devtools`, the GPUI inspector lists the containers, buttons, inputs and
+text of portable components and of `view!(gpui)` markup, with their `id`, box,
+markup location, classes and handlers. A string from `{…}` in `view!(gpui)` is
+listed too. zgx has no inspection.
 
 ## Run it
 
@@ -723,7 +737,6 @@ command renames both. There is no deprecation period.
 | --- | --- | --- | --- |
 | Scroll regions | scroll | one warning, no scrolling | one warning, no scrolling |
 | Box shadows | one warning, not painted | the same | the same |
-| Keyed rows | own column: the parent's direction and gap do not reach them | the same | follow the parent |
 | Changed keyed item | reactive nodes are kept and re-run | the row node is replaced; component state is kept | rebuilt under the same owner |
 | Context a component provides around its `{children}` | not seen by them | the same | the same |
 | Pointer position | per event | click uses the last tracked position; enter and leave report the last one seen | per event |

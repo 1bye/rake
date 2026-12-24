@@ -323,6 +323,8 @@ macro_rules! conformance_suite {
             keyed::retained_rows_receive_new_item_data
             keyed::changed_rows_update_and_keep_their_state
             keyed::keyed_rows_follow_the_parent_layout
+            keyed::keyed_rows_take_the_parent_gap
+            keyed::keyed_loops_take_any_iterator
             conditional::conditional_branches_own_their_state
             conditional::match_arms_and_guards_switch
             conditional::conditional_branch_is_a_direct_layout_child
@@ -336,6 +338,7 @@ macro_rules! conformance_suite {
             events::first_click_reaches_a_freshly_mounted_component
             controls::roles_names_and_states_are_reported
             controls::states_and_computed_names_follow_signals
+            controls::computed_button_labels_follow_signals
             controls::disabled_controls_refuse_activation
             controls::disabled_controls_refuse_presses
             controls::tab_and_shift_tab_move_focus

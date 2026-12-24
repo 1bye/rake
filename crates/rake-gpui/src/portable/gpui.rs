@@ -54,7 +54,8 @@ use super::{
 };
 
 use crate::portable_direct::{
-    Dispatch, GpuiAmbient, GpuiDirectBackend, add_events, base_container, listen, scoped_id,
+    Described, Dispatch, GpuiAmbient, GpuiDirectBackend, add_events, base_container, listen,
+    scoped_id,
 };
 
 struct HostState {
@@ -361,6 +362,67 @@ pub fn container(
     cx.ambient().log_accessibility(&element, disabled);
 
     element
+}
+
+/// What one container of `view!(gpui …)` output was written as, for the
+/// inspector. `has_id` says whether the markup authored an id: a fallback one
+/// is not reported.
+#[doc(hidden)]
+pub fn describe_container(
+    spec: &ContainerSpec,
+    has_id: bool,
+    handlers: &'static [&'static str],
+) -> Described {
+    Described::new(
+        spec.kind,
+        spec.id.as_deref().filter(|_| has_id),
+        spec.class.as_deref(),
+        &spec.style,
+        handlers.iter().copied(),
+        &spec.location,
+    )
+}
+
+/// [`describe_container`] for a button.
+#[doc(hidden)]
+pub fn describe_button(
+    spec: &ButtonSpec,
+    has_id: bool,
+    handlers: &'static [&'static str],
+) -> Described {
+    Described::new(
+        Some(ElementKind::Button),
+        spec.id.as_deref().filter(|_| has_id),
+        spec.class.as_deref(),
+        &spec.style,
+        handlers.iter().copied(),
+        &spec.location,
+    )
+}
+
+/// One `{expression}` child of `view!(gpui …)`. A string is reported to the
+/// inspector where it was written; an element already reports itself.
+#[doc(hidden)]
+pub fn child<E: IntoElement>(value: E, location: SourceLocation) -> AnyElement {
+    #[cfg(feature = "devtools")]
+    {
+        let element = value.into_element();
+
+        if (&element as &dyn std::any::Any).is::<SharedString>() {
+            return crate::inspection::inspect(element)
+                .authored_at(&location.file, location.line, location.column)
+                .into_any_element();
+        }
+
+        element.into_any_element()
+    }
+
+    #[cfg(not(feature = "devtools"))]
+    {
+        let _ = location;
+
+        value.into_any_element()
+    }
 }
 
 /// The element of one button in `view!(gpui …)` output, without its label.

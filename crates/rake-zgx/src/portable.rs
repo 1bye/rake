@@ -21,10 +21,10 @@ use rake_reactive::{
 use rake_view_core::portable::{
     Align, Backend, Bound, ButtonSpec, Capabilities, Capability, ClickEvent, ContainerSpec, Cursor,
     Direction, Display, ElementKind, EventHandlers, FlexWrap, FocusEvent, InputEvent, Justify, Key,
-    KeyEvent, KeyEventKind, KeyedItem, Length, Modifiers, Overflow, Point, PointerButton,
-    PointerEvent, Role, Semantics, Setup, SourceLocation, StateVariant, Style, StyleItem,
-    StyleProperty, TextAlign, TextInputSpec, TextState, ThemeColor, ThemeRadius, ThemeText,
-    Visibility, warn_unsupported,
+    KeyEvent, KeyEventKind, KeyedItem, Length, ListLayout, Modifiers, Overflow, Point,
+    PointerButton, PointerEvent, Role, Semantics, Setup, SourceLocation, StateVariant, Style,
+    StyleItem, StyleProperty, TextAlign, TextInputSpec, TextState, ThemeColor, ThemeRadius,
+    ThemeText, Visibility, warn_unsupported,
 };
 
 pub use rake_view_core::portable;
@@ -1284,10 +1284,14 @@ impl Backend for ZgxBackend {
         events: EventHandlers,
         _ext: Self::Ext,
     ) -> Self::View {
+        let text = match spec.computed_label.clone() {
+            Some(label) => Self::bound_text(cx, spec.location.clone(), move |cx| label.get(cx)),
+            None => compose::text(spec.label.clone()),
+        };
         let runtime = cx.cx().runtime();
         let ncx = cx.cx().clone();
         let zgx = cx.ambient().clone();
-        let mut view = compose::button().child(compose::text(spec.label.clone()));
+        let mut view = compose::button().child(text);
 
         view = apply_zgx_style(cx.cx(), &zgx, view, &spec.style);
 
@@ -1429,6 +1433,49 @@ impl Backend for ZgxBackend {
         });
 
         attach_events(view, events, None, ncx, runtime)
+    }
+
+    fn keyed_in<T, K>(
+        cx: &mut Setup<Self>,
+        location: SourceLocation,
+        layout: ListLayout,
+        mut items: impl FnMut(&mut Cx) -> Vec<T> + 'static,
+        key: impl Fn(&T) -> K + 'static,
+        row: impl FnMut(T, &mut Setup<Self>) -> Self::View + 'static,
+    ) -> Self::View
+    where
+        T: KeyedItem,
+        K: Eq + Hash + Clone + 'static,
+    {
+        let zgx = cx.ambient().clone();
+        // A box with no rows would still take one of the parent's gaps.
+        let empty = zgx.signal(true);
+        let written = empty.clone();
+
+        let mut view = Self::keyed(
+            cx,
+            location,
+            move |cx| {
+                let items = items(cx);
+
+                written.set(items.is_empty());
+
+                items
+            },
+            key,
+            row,
+        )
+        .items_stretch();
+
+        if layout.direction == Direction::Row {
+            view = view.flex_row();
+        }
+
+        apply_zgx_style(cx.cx(), &zgx, view, &layout.style).reactive_style(move || {
+            let styles = zgx::style::Styles::new();
+
+            if empty.get() { styles.hidden() } else { styles }
+        })
     }
 
     fn keyed<T, K>(
@@ -1615,6 +1662,9 @@ impl Backend for ZgxBackend {
                 branch_cx.untracked(|| branch(selected, &mut setup))
             },
         )
+        // The branch takes this node's place: a hidden or empty one takes
+        // none of the parent's gaps.
+        .contents()
     }
 }
 
@@ -1633,18 +1683,19 @@ impl Backend for ZgxBackend {
 /// the neutral palette keeps its last resolution until [`Selection::set_mode`]
 /// or another [`install`] runs.
 pub mod theme {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     use rake_reactive::{Cx, Signal, WeakRuntime};
     use zgx::reactive::Runtime as ZgxRuntime;
     use zgx::theme::{Appearance, DARK, LIGHT, Themes};
 
-    pub use rake_theme::{ModePreference, Theme};
+    pub use rake_theme::{ModePreference, Palette, Theme};
 
     /// The resolved neutral theme plus the preference it was resolved from.
     pub struct Selection {
         preference: Rc<Cell<ModePreference>>,
+        palette: Rc<RefCell<Palette>>,
         themes: Rc<Themes>,
         signal: Signal<Theme>,
         cx: Cx,
@@ -1667,12 +1718,23 @@ pub mod theme {
             self.resolve();
         }
 
+        /// Replaces the light and dark themes, keeping the preference.
+        pub fn set_palette(&self, palette: Palette) {
+            *self.palette.borrow_mut() = palette;
+            self.resolve();
+        }
+
         fn resolve(&self) {
             let dark = matches!(self.themes.system_appearance(), Appearance::Dark);
-            let theme = Theme::for_preference(self.preference.get(), dark);
+            let theme = self.palette.borrow().resolve(self.preference.get(), dark);
 
             self.signal.set_if_changed(&self.cx, theme);
         }
+    }
+
+    /// [`install_palette`] with the built-in light and dark themes.
+    pub fn install(cx: &mut Cx, zgx: &ZgxRuntime, preference: ModePreference) -> Selection {
+        install_palette(cx, zgx, preference, Palette::default())
     }
 
     /// Installs the neutral theme for the runtime behind `cx`, resolving
@@ -1682,18 +1744,24 @@ pub mod theme {
     /// The returned [`Selection`] also follows the zgx theme pair so the
     /// desktop host's appearance reports reach this bridge; call
     /// [`Themes::set`] afterwards to pin a zgx theme instead.
-    pub fn install(cx: &mut Cx, zgx: &ZgxRuntime, preference: ModePreference) -> Selection {
+    pub fn install_palette(
+        cx: &mut Cx,
+        zgx: &ZgxRuntime,
+        preference: ModePreference,
+        palette: Palette,
+    ) -> Selection {
         let themes = Themes::of(zgx);
         // `follow_system` makes `Themes::current` notify when an appearance
         // report flips the applied zgx theme, which is the bridge's trigger.
         themes.follow_system(Some((DARK, LIGHT)));
 
         let dark = matches!(themes.system_appearance(), Appearance::Dark);
-        let theme = Theme::for_preference(preference, dark);
+        let theme = palette.resolve(preference, dark);
         let signal = rake_theme::install(cx, theme);
 
         let selection = Selection {
             preference: Rc::new(Cell::new(preference)),
+            palette: Rc::new(RefCell::new(palette)),
             themes,
             signal,
             cx: cx.clone(),
@@ -1701,6 +1769,7 @@ pub mod theme {
 
         let bridge = Rc::new(Bridge {
             preference: selection.preference.clone(),
+            palette: selection.palette.clone(),
             themes: selection.themes.clone(),
             signal: selection.signal,
             runtime: cx.runtime().downgrade(),
@@ -1726,6 +1795,7 @@ pub mod theme {
     /// appearance effect.
     struct Bridge {
         preference: Rc<Cell<ModePreference>>,
+        palette: Rc<RefCell<Palette>>,
         themes: Rc<Themes>,
         signal: Signal<Theme>,
         /// Weak: the zgx runtime holds this for as long as the window exists,
@@ -1740,7 +1810,7 @@ pub mod theme {
             };
 
             let dark = matches!(self.themes.system_appearance(), Appearance::Dark);
-            let theme = Theme::for_preference(self.preference.get(), dark);
+            let theme = self.palette.borrow().resolve(self.preference.get(), dark);
 
             self.signal.set_if_changed(&runtime.root_cx(), theme);
         }

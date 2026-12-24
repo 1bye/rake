@@ -49,8 +49,8 @@ use rake_reactive::{Cx, Owner, OwnerId, Runtime, Signal};
 
 use rake_view_core::portable::{
     Backend, ButtonSpec, Capabilities, Capability, ContainerSpec, Direction, ElementKind,
-    EventHandlers, KeyedItem, Overflow, SemanticValues, Semantics, Setup, SourceLocation,
-    StyleProperty, TextInputSpec, warn_unsupported,
+    EventHandlers, KeyedItem, ListLayout, Overflow, SemanticValues, Semantics, Setup,
+    SourceLocation, Style, StyleProperty, TextInputSpec, warn_unsupported,
 };
 
 use crate::inspection;
@@ -673,11 +673,134 @@ fn boundary(
     }
 }
 
-/// The id to report to the inspector, copied only when one is compiled in.
-fn inspected_id(authored: &Option<String>) -> Option<String> {
-    cfg!(feature = "devtools")
-        .then(|| authored.clone())
-        .flatten()
+/// What the markup says about one container or control, for the inspector.
+/// Without devtools it holds nothing.
+#[doc(hidden)]
+pub struct Described {
+    #[cfg(feature = "devtools")]
+    markup: inspection::Markup,
+    #[cfg(feature = "devtools")]
+    style: Option<gpui::StyleRefinement>,
+    #[cfg(feature = "devtools")]
+    id: Option<String>,
+    #[cfg(feature = "devtools")]
+    location: SourceLocation,
+}
+
+#[cfg(feature = "devtools")]
+impl Described {
+    /// `handlers` are the events' markup names, such as `on:click`.
+    pub(crate) fn new(
+        kind: Option<ElementKind>,
+        id: Option<&str>,
+        class: Option<&str>,
+        style: &Style,
+        handlers: impl IntoIterator<Item = &'static str>,
+        location: &SourceLocation,
+    ) -> Self {
+        let tag = markup_tag(kind);
+
+        let class = class.map(|class| {
+            let written = style.items.first().map_or(location, |item| &item.location);
+
+            let source = inspection::SourceLocation {
+                file: written.file.to_string(),
+                line: written.line,
+                column: written.column,
+            };
+
+            (class, source)
+        });
+
+        let handlers = handlers
+            .into_iter()
+            .map(|name| {
+                name.strip_prefix("on:")
+                    .or_else(|| name.strip_prefix("gpui:on-"))
+                    .unwrap_or(name)
+            })
+            .collect();
+
+        Self {
+            markup: inspection::Markup::new(&tag, class, handlers),
+            style: None,
+            id: id.map(str::to_owned),
+            location: location.clone(),
+        }
+    }
+
+    /// Keeps the style `element` was built with.
+    pub fn styled(mut self, element: &mut impl Styled) -> Self {
+        self.style = Some(element.style().clone());
+
+        self
+    }
+
+    /// Reports `element` to the inspector as this markup.
+    pub fn report(self, element: impl IntoElement) -> AnyElement {
+        let element = inspection::inspect(element)
+            .authored_at(
+                &self.location.file,
+                self.location.line,
+                self.location.column,
+            )
+            .markup(self.markup, self.style);
+
+        match self.id {
+            Some(id) => element.semantic_id(id).into_any_element(),
+            None => element.into_any_element(),
+        }
+    }
+}
+
+#[cfg(not(feature = "devtools"))]
+impl Described {
+    #[inline(always)]
+    pub(crate) fn new(
+        _: Option<ElementKind>,
+        _: Option<&str>,
+        _: Option<&str>,
+        _: &Style,
+        _: impl IntoIterator<Item = &'static str>,
+        _: &SourceLocation,
+    ) -> Self {
+        Self {}
+    }
+
+    /// Returns itself: no style is kept.
+    #[inline(always)]
+    pub fn styled(self, _: &mut impl Styled) -> Self {
+        self
+    }
+
+    /// Only erases the element's type.
+    #[inline(always)]
+    pub fn report(self, element: impl IntoElement) -> AnyElement {
+        element.into_any_element()
+    }
+}
+
+/// The tag an element was written as.
+#[cfg(feature = "devtools")]
+fn markup_tag(kind: Option<ElementKind>) -> String {
+    let tag = match kind {
+        None | Some(ElementKind::Div) => "div",
+        Some(ElementKind::Section) => "section",
+        Some(ElementKind::Article) => "article",
+        Some(ElementKind::List) => "ul",
+        Some(ElementKind::ListItem) => "li",
+        Some(ElementKind::Paragraph) => "p",
+        Some(ElementKind::Heading(level)) => return format!("h{level}"),
+        Some(ElementKind::Span) => "span",
+        Some(ElementKind::Strong) => "strong",
+        Some(ElementKind::Emphasis) => "em",
+        Some(ElementKind::LineBreak) => "br",
+        Some(ElementKind::Button) => "button",
+        Some(ElementKind::TextInput) => "input",
+        Some(ElementKind::TextArea) => "textarea",
+    };
+
+    tag.to_owned()
 }
 
 /// Whether the element scrolls its content. GPUI keeps the offset by element
@@ -899,6 +1022,9 @@ struct KeyedShared<T, K> {
     key: Rc<RefCell<KeyCompute<T, K>>>,
     row: Rc<RefCell<RowCompute<T>>>,
     state: RefCell<KeyedState<T, K>>,
+    /// How the element around the loop lays its children out, when the list's
+    /// box has to do the same.
+    layout: RefCell<Option<ListLayout>>,
     ambient: WeakAmbient,
 }
 
@@ -942,7 +1068,21 @@ where
         }
 
         let state = keyed.state.borrow();
+        let layout = keyed.layout.borrow();
         let mut element = div().flex().flex_col();
+
+        if let Some(layout) = &*layout {
+            // No rows take no room, so the parent spends no gap on the list.
+            if state.order.is_empty() {
+                return gpui::Empty.into_any_element();
+            }
+
+            if layout.direction == Direction::Row {
+                element = element.flex_row();
+            }
+
+            element = apply_style(element, &layout.style, &rake_theme::resolve(&self.ncx));
+        }
 
         for key in &state.order {
             let Some(entry) = state.entries.get(key) else {
@@ -1406,6 +1546,15 @@ impl Backend for GpuiDirectBackend {
             return div().child("\n").into_any_element();
         }
 
+        let described = Described::new(
+            spec.kind,
+            spec.id.as_deref(),
+            spec.class.as_deref(),
+            &spec.style,
+            events.names(),
+            &spec.location,
+        );
+
         let mut element = base_container(cx, &spec);
 
         for child in children {
@@ -1416,8 +1565,6 @@ impl Backend for GpuiDirectBackend {
             (spec.kind == Some(ElementKind::Paragraph)).then_some(accesskit::Role::Paragraph)
         });
 
-        let authored = inspected_id(&spec.id);
-
         // A plain element needs no id.
         if events.is_empty()
             && role.is_none()
@@ -1426,7 +1573,7 @@ impl Backend for GpuiDirectBackend {
             && spec.style.variants.is_empty()
             && !scrolls(&spec)
         {
-            return boundary(element, authored, &spec.location);
+            return described.styled(&mut element).report(element);
         }
 
         let focusable = spec.is_focusable(&events);
@@ -1453,13 +1600,18 @@ impl Backend for GpuiDirectBackend {
         element = apply_semantics(element, role, level, label, &values);
         ambient.log_accessibility(&element, disabled);
 
-        let element = add_events(element, events, spec.semantics.disabled, cx.cx(), &ambient);
+        let mut element = add_events(element, events, spec.semantics.disabled, cx.cx(), &ambient);
 
-        boundary(element, authored, &spec.location)
+        described.styled(&mut element).report(element)
     }
 
     fn text(_cx: &mut Setup<Self>, text: &str) -> Self::View {
         text_element(text.to_owned())
+    }
+
+    fn located_text(_cx: &mut Setup<Self>, location: SourceLocation, text: &str) -> Self::View {
+        // Not erased first: the inspector reads text from the text element.
+        boundary(SharedString::from(text.to_owned()), None, &location)
     }
 
     fn bound_text(
@@ -1511,7 +1663,16 @@ impl Backend for GpuiDirectBackend {
         let role = accesskit_role(spec.role());
         let values = semantic_values(cx, &spec.semantics, &spec.location);
         let disabled = values.disabled == Some(true);
-        let authored = inspected_id(&spec.id);
+
+        let described = Described::new(
+            Some(ElementKind::Button),
+            spec.id.as_deref(),
+            spec.class.as_deref(),
+            &spec.style,
+            events.names(),
+            &spec.location,
+        );
+
         let id = element_id(cx, spec.id, &spec.location);
 
         let label = values
@@ -1525,7 +1686,18 @@ impl Backend for GpuiDirectBackend {
         let focus_key = format!("{}/{id}", scoped_id(&ncx, &spec.location.display()));
         let theme = rake_theme::resolve(cx.cx());
 
-        let mut element = div().child(spec.label);
+        let mut element = div();
+
+        element = match spec.computed_label {
+            Some(label) => element.child(Self::bound_text(cx, spec.location.clone(), move |cx| {
+                label.get(cx)
+            })),
+            None => element.child(boundary(
+                SharedString::from(spec.label),
+                None,
+                &spec.location,
+            )),
+        };
 
         if !disabled {
             element = element.cursor_pointer();
@@ -1545,9 +1717,10 @@ impl Backend for GpuiDirectBackend {
         let dispatch = Dispatch::new(Rc::new(RefCell::new(events)), &ncx, &ambient)
             .refusing(spec.semantics.disabled);
 
-        let element = observe_focus(listen(element, &dispatch), focus_key, &dispatch);
+        let mut element = listen(element, &dispatch);
+        let described = described.styled(&mut element);
 
-        boundary(element, authored, &spec.location)
+        described.report(observe_focus(element, focus_key, &dispatch))
     }
 
     fn text_input(
@@ -1572,40 +1745,22 @@ impl Backend for GpuiDirectBackend {
         T: KeyedItem,
         K: Eq + Hash + Clone + 'static,
     {
-        let ncx = cx.cx().clone();
-        let ambient = cx.ambient().clone();
-        let items: ItemsCompute<T> = Box::new(items);
-        let key: KeyCompute<T, K> = Box::new(key);
-        let row: RowCompute<T> = Box::new(row);
+        keyed_node(cx, location, None, items, key, row)
+    }
 
-        let (slot_key, existing) =
-            ambient
-                .nodes
-                .borrow_mut()
-                .next::<KeyedShared<T, K>>(ncx.owner().id(), &location, &ncx);
-
-        if let Some(existing) = existing {
-            *existing.items.borrow_mut() = items;
-            *existing.key.borrow_mut() = key;
-            *existing.row.borrow_mut() = row;
-
-            return keyed_materialized(&existing, ncx);
-        }
-
-        let keyed = Rc::new(KeyedShared {
-            entity: RefCell::new(None),
-            items: Rc::new(RefCell::new(items)),
-            key: Rc::new(RefCell::new(key)),
-            row: Rc::new(RefCell::new(row)),
-            state: RefCell::new(keyed_state()),
-            ambient: ambient.downgrade(),
-        });
-
-        ambient.nodes.borrow_mut().insert(slot_key, keyed.clone());
-
-        register_keyed_effect(&keyed, &ncx);
-
-        keyed_materialized(&keyed, ncx)
+    fn keyed_in<T, K>(
+        cx: &mut Setup<Self>,
+        location: SourceLocation,
+        layout: ListLayout,
+        items: impl FnMut(&mut Cx) -> Vec<T> + 'static,
+        key: impl Fn(&T) -> K + 'static,
+        row: impl FnMut(T, &mut Setup<Self>) -> Self::View + 'static,
+    ) -> Self::View
+    where
+        T: KeyedItem,
+        K: Eq + Hash + Clone + 'static,
+    {
+        keyed_node(cx, location, Some(layout), items, key, row)
     }
 
     fn conditional<K>(
@@ -1654,6 +1809,56 @@ impl Backend for GpuiDirectBackend {
 
         conditional_materialized(&conditional, ncx)
     }
+}
+
+fn keyed_node<T, K>(
+    cx: &mut Setup<GpuiDirectBackend>,
+    location: SourceLocation,
+    layout: Option<ListLayout>,
+    items: impl FnMut(&mut Cx) -> Vec<T> + 'static,
+    key: impl Fn(&T) -> K + 'static,
+    row: impl FnMut(T, &mut Setup<GpuiDirectBackend>) -> AnyElement + 'static,
+) -> AnyElement
+where
+    T: KeyedItem,
+    K: Eq + Hash + Clone + 'static,
+{
+    let ncx = cx.cx().clone();
+    let ambient = cx.ambient().clone();
+    let items: ItemsCompute<T> = Box::new(items);
+    let key: KeyCompute<T, K> = Box::new(key);
+    let row: RowCompute<T> = Box::new(row);
+
+    let (slot_key, existing) =
+        ambient
+            .nodes
+            .borrow_mut()
+            .next::<KeyedShared<T, K>>(ncx.owner().id(), &location, &ncx);
+
+    if let Some(existing) = existing {
+        *existing.items.borrow_mut() = items;
+        *existing.key.borrow_mut() = key;
+        *existing.row.borrow_mut() = row;
+        *existing.layout.borrow_mut() = layout;
+
+        return keyed_materialized(&existing, ncx);
+    }
+
+    let keyed = Rc::new(KeyedShared {
+        entity: RefCell::new(None),
+        items: Rc::new(RefCell::new(items)),
+        key: Rc::new(RefCell::new(key)),
+        row: Rc::new(RefCell::new(row)),
+        state: RefCell::new(keyed_state()),
+        layout: RefCell::new(layout),
+        ambient: ambient.downgrade(),
+    });
+
+    ambient.nodes.borrow_mut().insert(slot_key, keyed.clone());
+
+    register_keyed_effect(&keyed, &ncx);
+
+    keyed_materialized(&keyed, ncx)
 }
 
 fn root_materialized(build: DirectBuild, ncx: Cx, ambient: GpuiAmbient) -> AnyElement {
@@ -1960,10 +2165,52 @@ mod tests {
                         |_| "Clicks: 0".to_owned(),
                     );
 
+                    let fixed = GpuiDirectBackend::located_text(
+                        setup,
+                        SourceLocation::new("markup.rs", 11, 9),
+                        "Fixed words",
+                    );
+
+                    let save = GpuiDirectBackend::button(
+                        setup,
+                        ButtonSpec {
+                            id: Some("save".into()),
+                            aria_label: None,
+                            label: "Save".into(),
+                            computed_label: None,
+                            class: Some("h-8".into()),
+                            style: styled("h-8", "save").style,
+                            semantics: Semantics::default(),
+                            location: SourceLocation::new("markup.rs", 13, 9),
+                        },
+                        EventHandlers::click(|_, _| {}),
+                        Default::default(),
+                    );
+
+                    // What `view!(gpui …)` emits for one element and child.
+                    let mut spec = styled("gap-2", "inline");
+
+                    spec.class = Some("gap-2".into());
+
+                    let described =
+                        crate::portable::gpui::describe_container(&spec, true, &["gpui:on-click"]);
+
+                    let mut host =
+                        base_container(setup, &spec).child(crate::portable::gpui::child(
+                            "Inline words".to_owned(),
+                            SourceLocation::new("markup.rs", 17, 13),
+                        ));
+
+                    let inline = described.styled(&mut host).report(host);
+
+                    let mut card = styled("p-2", "card");
+
+                    card.class = Some("p-2".into());
+
                     GpuiDirectBackend::container(
                         setup,
-                        styled("p-2", "card"),
-                        vec![text],
+                        card,
+                        vec![text, fixed, save, inline],
                         EventHandlers::default(),
                         Default::default(),
                     )
@@ -1994,6 +2241,39 @@ mod tests {
             .expect("the bound text");
 
         assert_eq!(line(text), ("markup.rs".to_owned(), 9));
+
+        for (words, written) in [("Fixed words", 11), ("Save", 13), ("Inline words", 17)] {
+            let text = elements
+                .iter()
+                .find(|element| element.text.as_deref() == Some(words))
+                .unwrap_or_else(|| panic!("the text {words}"));
+
+            assert_eq!(line(text), ("markup.rs".to_owned(), written), "{words}");
+        }
+
+        for (id, tag, classes, handlers) in [
+            ("card", "div", "\"p-2\"", &[][..]),
+            ("save", "button", "\"h-8\"", &["click"][..]),
+            ("inline", "div", "\"gap-2\"", &["click"][..]),
+        ] {
+            let element = elements
+                .iter()
+                .find(|element| element.semantic_id.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("the element {id}"));
+
+            let view = element.view.as_ref().expect("what the markup says");
+
+            assert_eq!(view.tag, tag, "{id}");
+            assert_eq!(view.style_sources[0].expression, classes, "{id}");
+
+            let named = element
+                .handlers
+                .iter()
+                .map(|handler| handler.name.as_str())
+                .collect::<Vec<_>>();
+
+            assert_eq!(named, handlers, "{id}");
+        }
     }
 
     /// Keeps GPUI element state under an id every instance shares, and records

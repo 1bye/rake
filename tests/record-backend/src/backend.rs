@@ -251,6 +251,11 @@ impl Backend for RecordBackend {
 
         let role = Some(spec.role());
 
+        let text = match spec.computed_label {
+            Some(label) => Self::bound_text(cx, spec.location.clone(), move |cx| label.get(cx)),
+            None => Node::text_view(spec.label.clone()),
+        };
+
         element(
             cx,
             Element {
@@ -264,7 +269,7 @@ impl Backend for RecordBackend {
                 style: spec.style,
                 resolved,
             },
-            vec![Node::text_view(spec.label)],
+            vec![text],
             events,
         )
     }

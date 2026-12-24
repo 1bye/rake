@@ -253,12 +253,10 @@ impl Lower<'_> {
         let hooks = self.hooks(element)?;
         let children = self.child_vec(&element.children)?;
 
-        let finished = quote!(#rake::gpui::ParentElement::children(__rake_node, __rake_children));
-
         let finished = if observes_focus(element) {
-            quote!(#rake::portable::gpui::observe_focus(#finished, __rake_focus))
+            quote!(#rake::portable::gpui::observe_focus(__rake_node, __rake_focus))
         } else {
-            quote!(#rake::gpui::IntoElement::into_any_element(#finished))
+            quote!(__rake_node)
         };
 
         Ok(quote! {{
@@ -266,8 +264,30 @@ impl Lower<'_> {
             #events
             #hooks
             let __rake_children = #children;
-            #finished
+            let mut __rake_node =
+                #rake::gpui::ParentElement::children(__rake_node, __rake_children);
+            let __rake_described = __rake_described.styled(&mut __rake_node);
+
+            __rake_described.report(#finished)
         }})
+    }
+
+    /// `let __rake_described = …;`, read from the spec before the node takes it.
+    fn described_binding(&self, element: &Element, helper: &str) -> TokenStream {
+        let rake = self.rake;
+        let helper = Ident::new(helper, Span::call_site());
+        let has_id = has_attribute(element, "id");
+
+        let handlers = element
+            .attributes
+            .iter()
+            .map(|attribute| attribute.name.as_str())
+            .filter(|name| name.starts_with("on:") || name.starts_with("gpui:on-"));
+
+        quote! {
+            let __rake_described =
+                #rake::portable::gpui::#helper(&__rake_spec, #has_id, &[#(#handlers),*]);
+        }
     }
 
     /// `let __rake_spec = …;`, with an id of its own when GPUI keeps hover
@@ -302,12 +322,14 @@ impl Lower<'_> {
         let fallback = fallback_id(element.tag.span());
         let spec = self.spec_binding(element, &spec, &fallback);
         let disabled = disabled_binding(element);
+        let described = self.described_binding(element, "describe_container");
 
         self.finish(
             element,
             quote! {
                 #spec
                 #disabled
+                #described
                 let __rake_node =
                     #rake::portable::gpui::container(&mut *#cx, __rake_spec, #fallback);
             },
@@ -365,6 +387,7 @@ impl Lower<'_> {
         };
 
         let disabled = disabled_binding(element);
+        let described = self.described_binding(element, "describe_button");
 
         self.finish(
             element,
@@ -372,6 +395,7 @@ impl Lower<'_> {
                 #spec
                 #label
                 #disabled
+                #described
                 #focus_key
                 let __rake_node =
                     #rake::portable::gpui::button(&mut *#cx, __rake_spec, #fallback);
@@ -410,12 +434,21 @@ impl Lower<'_> {
                 quote!(#views.push(#view);)
             }
             Node::Text(text) => {
-                quote!(#views.push(<#param as #rake::portable::Backend>::text(&mut *#cx, #text));)
+                let location = location(text.span(), rake);
+
+                quote! {
+                    #views.push(<#param as #rake::portable::Backend>::located_text(
+                        &mut *#cx,
+                        #location,
+                        #text,
+                    ));
+                }
             }
             Node::Expression(expression) => {
                 let value = self.read(expression);
+                let location = location(expression.span(), rake);
 
-                quote!(#views.push(#rake::gpui::IntoElement::into_any_element(#value));)
+                quote!(#views.push(#rake::portable::gpui::child(#value, #location));)
             }
             Node::If {
                 condition,

@@ -411,6 +411,86 @@ pub fn keyed_rows_follow_the_parent_layout<H: Harness>(h: &mut H) -> Outcome {
     Ok(())
 }
 
+fn stack<B: Backend>(rows: Signal<Vec<u32>>, grouped: Signal<bool>, cx: &mut Setup<B>) -> B::View {
+    rake::view! { portable cx =>
+        <div class="flex flex-col gap-4">
+            <div class="bg-danger w-10 h-10" />
+            if grouped.get(cx) {
+                for row in rows.get(cx).into_iter().take(2) {
+                    <div id={row} class="bg-accent w-10 h-10" />
+                }
+            }
+            <div class="bg-focus w-10 h-10" />
+        </div>
+    }
+}
+
+/// A list inside a branch of a column takes the column's gap between its rows
+/// as well as around itself, and none while it is empty. A loop takes any
+/// iterator.
+pub fn keyed_rows_take_the_parent_gap<H: Harness>(h: &mut H) -> Outcome {
+    let cx = h.cx();
+    let rows = cx.clone().signal(vec![1_u32, 2, 3]);
+    let grouped = cx.clone().signal(true);
+
+    h.mount(move |setup| stack::<H::Backend>(rows, grouped, setup));
+
+    let offsets = |h: &mut H| {
+        let top = h.marked(ThemeColor::Danger)[0].y;
+        let below = h.marked(ThemeColor::Focus)[0].y - top;
+
+        let rows = h
+            .marked(ThemeColor::Accent)
+            .into_iter()
+            .map(|row| (row.y - top).round())
+            .collect::<Vec<_>>();
+
+        (rows, below.round())
+    };
+
+    ensure_eq!(
+        offsets(h),
+        (vec![56., 112.], 168.),
+        "rows ignore the parent's gap"
+    );
+
+    for (next, expected) in [(vec![], (vec![], 56.)), (vec![4], (vec![56.], 112.))] {
+        rows.set(&cx, next);
+        h.settle();
+        ensure_eq!(offsets(h), expected, "the list after a change");
+    }
+
+    grouped.set(&cx, false);
+    h.settle();
+    ensure_eq!(offsets(h), (vec![], 56.), "an empty branch takes a gap");
+
+    grouped.set(&cx, true);
+    h.settle();
+    ensure_eq!(offsets(h), (vec![56.], 112.), "the branch came back");
+
+    Ok(())
+}
+
+fn ranged<B: Backend>(cx: &mut Setup<B>) -> B::View {
+    rake::view! { portable cx =>
+        <ul class="flex flex-row gap-4">
+            for row in 1..4_u32 {
+                <li id={row}>{row}</li>
+            }
+        </ul>
+    }
+}
+
+pub fn keyed_loops_take_any_iterator<H: Harness>(h: &mut H) -> Outcome {
+    h.mount(ranged::<H::Backend>);
+
+    for expected in ["1", "2", "3"] {
+        ensure!(h.has_text(expected), "missing row {expected:?}");
+    }
+
+    Ok(())
+}
+
 fn duplicates<B: Backend>(cx: &mut Setup<B>) -> B::View {
     rake::view! { portable cx =>
         <ul class="flex flex-col">

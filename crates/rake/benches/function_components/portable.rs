@@ -180,7 +180,7 @@ fn PortableBench<B: Backend>(
     control.install(rows, next);
 
     rake::view! { cx =>
-        <div class="flex flex-wrap w-[960px]">
+        <div class="flex flex-row flex-wrap w-[960px]">
             for row in rows.get(cx) {
                 <PortableRow
                     id={row}

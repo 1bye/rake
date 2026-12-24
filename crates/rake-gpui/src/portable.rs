@@ -21,11 +21,11 @@ pub use rake_view_core::portable::{
     Align, Backend, BackendHooks, Bound, ButtonSpec, Capabilities, Capability, Children,
     ClickEvent, Color, ContainerSpec, Cursor, Cx, Direction, Display, Edges, ElementKind,
     EventHandlers, FlexWrap, FocusEvent, InputEvent, InspectionMetadata, Justify, Key, KeyEvent,
-    KeyEventKind, KeyedItem, Length, LocalBoxFuture, Memo, Modifiers, Overflow, Owner, OwnerId,
-    Point, PointerButton, PointerEvent, Resource, ResourceStatus, Role, Runtime, SemanticValues,
-    Semantics, Setup, Signal, SourceLocation, StateVariant, Style, StyleItem, StyleProperty,
-    TaskCancellation, TextAlign, TextInputSpec, ThemeColor, UnsupportedOperation, UtilityUse,
-    VariantStyle, Visibility, keyed_items, text_value, warn_unsupported,
+    KeyEventKind, KeyedItem, Length, ListLayout, LocalBoxFuture, Memo, Modifiers, Overflow, Owner,
+    OwnerId, Point, PointerButton, PointerEvent, Resource, ResourceStatus, Role, Runtime,
+    SemanticValues, Semantics, Setup, Signal, SourceLocation, StateVariant, Style, StyleItem,
+    StyleProperty, TaskCancellation, TextAlign, TextInputSpec, ThemeColor, UnsupportedOperation,
+    UtilityUse, VariantStyle, Visibility, keyed_items, text_value, warn_unsupported,
 };
 
 pub mod gpui;
@@ -690,15 +690,19 @@ pub(crate) fn portable_key(
 /// [`rake_theme::ModePreference::System`] follows light/dark switches. The
 /// portable renderer resolves theme-token styles from that signal on every
 /// render; replacing the signal schedules a flush that re-renders roots.
+///
+/// For an application's own colors, `install_palette` takes a light and a dark
+/// theme and resolves the preference against them.
 pub mod theme {
     use ::gpui::{App, Global, Window, WindowAppearance};
 
     use super::{Runtime, Signal};
 
-    pub use rake_theme::{ModePreference, Theme};
+    pub use rake_theme::{ModePreference, Palette, Theme};
 
     struct Selection {
         preference: ModePreference,
+        palette: Palette,
         appearance: WindowAppearance,
         signal: Signal<Theme>,
         runtime: Runtime,
@@ -717,8 +721,9 @@ pub mod theme {
         let (signal, runtime, theme) = {
             let selection = cx.global::<Selection>();
 
-            let theme =
-                Theme::for_preference(selection.preference, system_dark(selection.appearance));
+            let theme = selection
+                .palette
+                .resolve(selection.preference, system_dark(selection.appearance));
 
             (selection.signal, selection.runtime.clone(), theme)
         };
@@ -728,9 +733,10 @@ pub mod theme {
         signal.set_if_changed(&ncx, theme);
     }
 
-    /// Installs the neutral theme for `runtime` and tracks `window`'s
+    /// Installs the built-in theme for `runtime` and tracks `window`'s
     /// appearance. Returns the theme signal for manual overrides via
-    /// [`Signal::set_if_changed`].
+    /// [`Signal::set_if_changed`]; an override lasts until the preference or
+    /// the appearance changes. Use [`install_palette`] for your own colors.
     ///
     /// The application theme keeps `runtime` alive until another install
     /// replaces it.
@@ -740,8 +746,19 @@ pub mod theme {
         runtime: Runtime,
         preference: ModePreference,
     ) -> Signal<Theme> {
+        install_palette(cx, window, runtime, preference, Palette::default())
+    }
+
+    /// [`install`] with the application's own light and dark themes.
+    pub fn install_palette(
+        cx: &mut App,
+        window: &mut Window,
+        runtime: Runtime,
+        preference: ModePreference,
+        palette: Palette,
+    ) -> Signal<Theme> {
         let appearance = window.appearance();
-        let theme = Theme::for_preference(preference, system_dark(appearance));
+        let theme = palette.resolve(preference, system_dark(appearance));
         let mut ncx = runtime.root_cx();
         let signal = rake_theme::install(&mut ncx, theme);
         let app = cx.to_async();
@@ -762,6 +779,7 @@ pub mod theme {
 
         cx.set_global(Selection {
             preference,
+            palette,
             appearance,
             signal,
             runtime: runtime.clone(),
@@ -829,6 +847,19 @@ pub mod theme {
         }
 
         cx.global_mut::<Selection>().preference = preference;
+        apply(cx);
+
+        true
+    }
+
+    /// Replaces the installed light and dark themes, keeping the preference.
+    /// Returns false before [`install`].
+    pub fn set_palette(cx: &mut App, palette: Palette) -> bool {
+        if !cx.has_global::<Selection>() {
+            return false;
+        }
+
+        cx.global_mut::<Selection>().palette = palette;
         apply(cx);
 
         true
