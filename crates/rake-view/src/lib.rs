@@ -2171,6 +2171,27 @@ pub mod portable {
     #[diagnostic::do_not_recommend]
     impl<T: Clone + PartialEq + 'static> KeyedItem for T {}
 
+    /// What a `{…}` child of portable markup needs: [`Display`](std::fmt::Display).
+    ///
+    /// Portable expression children are text. A backend's own views and
+    /// handles are not, and the diagnostic names the way to embed one.
+    #[diagnostic::on_unimplemented(
+        message = "`{Self}` cannot be a child of portable markup: `{{…}}` children are text and need `Display`",
+        label = "not text",
+        note = "show a value read from it, or embed a backend-native view with `<native>{{…}}</native>` where the backend is concrete"
+    )]
+    pub trait TextValue: std::fmt::Display {}
+
+    #[diagnostic::do_not_recommend]
+    impl<T: std::fmt::Display + ?Sized> TextValue for T {}
+
+    /// Formats an expression child. `view!` calls it so the [`TextValue`]
+    /// bound is checked on the expression.
+    #[doc(hidden)]
+    pub fn text_value<T: TextValue + ?Sized>(value: &T) -> String {
+        value.to_string()
+    }
+
     /// Returns `items`. `view!` passes each keyed loop's iterator through it
     /// so the [`KeyedItem`] bound is checked where the loop was written.
     #[doc(hidden)]

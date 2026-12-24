@@ -1,0 +1,13 @@
+error[E0277]: `Entity<Editor>` cannot be a child of portable markup: `{…}` children are text and need `Display`
+ --> tests/ui/view/portable_entity_value_escape.rs:9:15
+  |
+9 |         <div>{editor}</div>
+  |               ^^^^^^ not text
+  |
+  = help: the trait `TextValue` is not implemented for `Entity<Editor>`
+  = note: show a value read from it, or embed a backend-native view with `<native>{…}</native>` where the backend is concrete
+note: required by a bound in `rake::portable::text_value`
+ --> $WORKSPACE/crates/rake-view/src/lib.rs
+  |
+  |     pub fn text_value<T: TextValue + ?Sized>(value: &T) -> String {
+  |                          ^^^^^^^^^ required by this bound in `text_value`

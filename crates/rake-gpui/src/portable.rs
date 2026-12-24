@@ -25,7 +25,7 @@ pub use rake_view_core::portable::{
     Point, PointerButton, PointerEvent, Resource, ResourceStatus, Role, Runtime, SemanticValues,
     Semantics, Setup, Signal, SourceLocation, StateVariant, Style, StyleItem, StyleProperty,
     TaskCancellation, TextAlign, TextInputSpec, ThemeColor, UnsupportedOperation, UtilityUse,
-    VariantStyle, Visibility, keyed_items, warn_unsupported,
+    VariantStyle, Visibility, keyed_items, text_value, warn_unsupported,
 };
 
 pub mod gpui;

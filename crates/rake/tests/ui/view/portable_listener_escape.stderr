@@ -1,0 +1,13 @@
+error: `cx.listener` builds a GPUI handler, which is not portable; use an `(event, cx)` closure that writes signals, `gpui:on-click={cx.listener(…)}` in a `view!(gpui setup => …)` view, or the per-node native embed escape hatch (the `<native>` element in a concrete backend context)
+ --> tests/ui/view/portable_listener_escape.rs:8:17
+  |
+8 |         <button on:click={cx.listener(save)}>"Save"</button>
+  |                 ^^
+
+warning: unused imports: `Backend` and `Setup`
+ --> tests/ui/view/portable_listener_escape.rs:1:22
+  |
+1 | use rake::portable::{Backend, Setup};
+  |                      ^^^^^^^  ^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default

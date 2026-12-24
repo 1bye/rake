@@ -65,6 +65,8 @@ pub(super) fn expand(args: TokenStream, mut function: ItemFn) -> syn::Result<Tok
         return expand_portable(function, &param);
     }
 
+    reject_unparameterised_setup(&function)?;
+
     let output = &function.sig.output;
     let rake = crate::facade()?;
     let name = &function.sig.ident;
@@ -588,6 +590,111 @@ fn portable_backend_param(function: &ItemFn) -> Option<syn::Ident> {
     None
 }
 
+/// A component returning `B::View` for a `Backend` parameter means to be
+/// portable; without `Setup<B>` it would lower as a GPUI component and report
+/// unrelated errors.
+fn reject_unparameterised_setup(function: &ItemFn) -> syn::Result<()> {
+    let ReturnType::Type(_, output) = &function.sig.output else {
+        return Ok(());
+    };
+
+    let returns_backend_view = function.sig.generics.type_params().any(|param| {
+        param.bounds.iter().any(|bound| {
+            matches!(bound, syn::TypeParamBound::Trait(bound) if bound.path.segments.last().is_some_and(|segment| segment.ident == "Backend"))
+        }) && matches!(&**output, Type::Path(path)
+            if path.path.segments.len() == 2
+                && path.path.segments[0].ident == param.ident
+                && path.path.segments[1].ident == "View")
+    });
+
+    if !returns_backend_view {
+        return Ok(());
+    }
+
+    for argument in &function.sig.inputs {
+        if let FnArg::Typed(argument) = argument
+            && is_setup(&argument.ty)
+        {
+            return Err(syn::Error::new_spanned(
+                &argument.ty,
+                "a backend-generic component takes `cx: &mut rake::portable::Setup<B>`, with its backend parameter",
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+/// Rejects the GPUI-only shapes a portable component cannot have, naming what
+/// replaces each. Without this they surface as errors inside the expansion.
+fn reject_gpui_signature(function: &ItemFn) -> syn::Result<()> {
+    // `Backend<View = …>` may make the returned view an element.
+    let constrained_view = function.sig.generics.type_params().any(|param| {
+        param.bounds.iter().any(|bound| {
+            matches!(bound, syn::TypeParamBound::Trait(bound)
+                if bound.path.segments.last().is_some_and(|segment| {
+                    matches!(&segment.arguments, syn::PathArguments::AngleBracketed(_))
+                }))
+        })
+    });
+
+    if let ReturnType::Type(_, output) = &function.sig.output
+        && !constrained_view
+        && is_gpui_element_type(output)
+    {
+        return Err(syn::Error::new_spanned(
+            output,
+            "a portable component returns `B::View`; a GPUI element cannot be returned from backend-generic code",
+        ));
+    }
+
+    for argument in &function.sig.inputs {
+        let FnArg::Typed(argument) = argument else {
+            continue;
+        };
+
+        // `AnyElement` is not `Clone`, so no portable property can hold it.
+        if holds_any_element(&argument.ty) {
+            return Err(syn::Error::new_spanned(
+                &argument.ty,
+                "`AnyElement` is a built GPUI element, which a portable component cannot hold; take markup as `children: rake::portable::Children<B>`, or keep this component GPUI-only",
+            ));
+        }
+    }
+
+    Ok(())
+}
+
+fn is_gpui_element_type(ty: &Type) -> bool {
+    match ty {
+        Type::ImplTrait(bounds) => bounds.bounds.iter().any(|bound| {
+            matches!(bound, syn::TypeParamBound::Trait(bound) if bound.path.segments.last().is_some_and(|segment| segment.ident == "IntoElement"))
+        }),
+        _ => holds_any_element(ty),
+    }
+}
+
+/// `AnyElement`, alone or in a `Vec` or `Option`.
+fn holds_any_element(ty: &Type) -> bool {
+    let Type::Path(path) = ty else {
+        return false;
+    };
+
+    let Some(segment) = path.path.segments.last() else {
+        return false;
+    };
+
+    if segment.ident == "AnyElement" {
+        return true;
+    }
+
+    (segment.ident == "Vec" || segment.ident == "Option")
+        && matches!(&segment.arguments, syn::PathArguments::AngleBracketed(arguments)
+            if arguments.args.iter().any(|argument| {
+                matches!(argument, syn::GenericArgument::Type(inner) if holds_any_element(inner))
+            }))
+}
+
 fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<TokenStream> {
     if function.sig.generics.params.len() != 1 {
         return Err(syn::Error::new_spanned(
@@ -595,6 +702,8 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
             "portable components support exactly one backend type parameter",
         ));
     }
+
+    reject_gpui_signature(&function)?;
 
     let rake = crate::portable_facade()?;
     let name = function.sig.ident.clone();
@@ -838,7 +947,7 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
                 Self {
                     props,
                     children: ::core::option::Option::Some(children),
-                    __rake_backend: ::core::marker::PhantomData,
+                    __use_view_gpui_setup_for_portable_components: ::core::marker::PhantomData,
                 }
             }
         }
@@ -898,7 +1007,9 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
         #vis struct #name #struct_impl_generics #struct_where_clause {
             props: #props_name,
             children: ::core::option::Option<#rake::portable::Children<#param>>,
-            __rake_backend: ::core::marker::PhantomData<fn() -> #param>,
+            // Rust names this field when a concrete `view!` builds the
+            // component, which makes the name the diagnostic.
+            __use_view_gpui_setup_for_portable_components: ::core::marker::PhantomData<fn() -> #param>,
         }
 
         /// Properties for a portable function component.
@@ -957,7 +1068,7 @@ fn expand_portable(mut function: ItemFn, param: &syn::Ident) -> syn::Result<Toke
                 Self {
                     props,
                     children: ::core::option::Option::None,
-                    __rake_backend: ::core::marker::PhantomData,
+                    __use_view_gpui_setup_for_portable_components: ::core::marker::PhantomData,
                 }
             }
 
