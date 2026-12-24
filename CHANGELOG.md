@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Portable `nav`, `header`, `footer`, `main` and `aside` keep their landmark
+  roles, and `role` also accepts `navigation`, `banner`, `contentinfo`, `main`,
+  `complementary` and `alert`. zgx has no landmark roles. **Breaking for code
+  that matches `portable::Role` or `ElementKind` exhaustively.**
 - Portable runtimes are now freed once nothing that renders them is left. The
   GPUI and zgx hooks hold their runtime weakly, as do effects, memos and
   resources, so code that only creates a runtime must keep a `Runtime` or `Cx`

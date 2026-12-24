@@ -485,6 +485,12 @@ pub(crate) fn accesskit_role(role: Role) -> accesskit::Role {
         Role::Group => accesskit::Role::Group,
         Role::TextBox => accesskit::Role::TextInput,
         Role::Tab => accesskit::Role::Tab,
+        Role::Navigation => accesskit::Role::Navigation,
+        Role::Banner => accesskit::Role::Banner,
+        Role::ContentInfo => accesskit::Role::ContentInfo,
+        Role::Main => accesskit::Role::Main,
+        Role::Complementary => accesskit::Role::Complementary,
+        Role::Alert => accesskit::Role::Alert,
     }
 }
 

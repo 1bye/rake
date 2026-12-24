@@ -281,20 +281,6 @@ impl Audit<'_> {
             );
         }
 
-        if let ElementKind::Container(Some(role)) = element.kind()
-            && role != "Article"
-        {
-            self.report(
-                element.tag.span(),
-                true,
-                format!(
-                    "<{}> is a plain container in portable markup; its {role} landmark is lost",
-                    element.display_name()
-                ),
-                from,
-            );
-        }
-
         let Some(syn::Expr::Lit(syn::ExprLit {
             lit: syn::Lit::Str(classes),
             ..

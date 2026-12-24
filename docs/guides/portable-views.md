@@ -120,7 +120,7 @@ pub fn Disclosure<B: Backend>(open: Signal<bool>, cx: &mut Setup<B>) -> B::View 
 | `p`, `h1` to `h6` | paragraphs and headings |
 | `span`, `strong`, `em`, `br`, `label` | inline runs |
 | `button`, `input` | controls |
-| `nav`, `header`, `footer`, `main`, `aside` | plain containers: the landmark is lost on every backend |
+| `nav`, `header`, `footer`, `main`, `aside` | the `navigation`, `banner`, `contentinfo`, `main` and `complementary` landmarks (not on zgx) |
 | `native` | a backend's own view, where the backend is known |
 
 `a`, `img`, `svg`, `hr`, embedded entities and `<view>` are not portable.
@@ -165,7 +165,11 @@ A handler is `|| …`, `|cx| …` or `|event, cx| …`, with the neutral events 
 - `<input>` is one line of text. `value` takes a `Signal<String>`; it needs
   `aria-label` or `aria-labelledby`, and accepts `placeholder` and `disabled`.
 - `role` accepts `button`, `checkbox`, `switch`, `link`, `heading`, `list`,
-  `listitem`, `article`, `group`, `textbox` and `tab`.
+  `listitem`, `article`, `group`, `textbox`, `tab`, `navigation`, `banner`,
+  `contentinfo`, `main`, `complementary` and `alert`.
+- As in GPUI\x27s `view!`, a `header` or `footer` is a landmark wherever it is, also
+  inside a `section` or `article`, where HTML would not make it one. Write `div`
+  for a header that is only layout.
 - Names and states: `aria-label`, `aria-labelledby` (literal ids in the same
   `view!`), `aria-checked`, `aria-expanded`, `aria-selected` and `disabled`.
 - Buttons, inputs and elements with `on:click` take keyboard focus. Tab and
@@ -740,6 +744,7 @@ command renames both. There is no deprecation period.
 | --- | --- | --- | --- |
 | Scroll regions | scroll | one warning, no scrolling | one warning, no scrolling |
 | Box shadows | one warning, not painted | the same | the same |
+| Landmarks | reported | zgx has none: a named one is a group, an unnamed one is not reported | reported |
 | Changed keyed item | reactive nodes are kept and re-run | the row node is replaced; component state is kept | rebuilt under the same owner |
 | Context a component provides around its `{children}` | not seen by them | the same | the same |
 | Pointer position | per event | click uses the last tracked position; enter and leave report the last one seen | per event |

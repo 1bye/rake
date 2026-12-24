@@ -289,6 +289,7 @@ impl Harness for Zgx {
                         Role::Article => "article".to_owned(),
                         Role::List => "list".to_owned(),
                         Role::ListItem => "list-item".to_owned(),
+                        Role::Alert => "alert".to_owned(),
                         other => format!("{other:?}"),
                     },
                     name: node.label.clone(),
@@ -329,6 +330,11 @@ impl Harness for Zgx {
 }
 
 const GAPS: &[KnownGap] = &[
+    KnownGap {
+        case: "landmark_roles_are_exposed",
+        symptom: "landmark nodes",
+        reason: "zgx has no landmark roles",
+    },
     KnownGap {
         case: "context_reaches_children_passed_as_markup",
         symptom: "slot=none",

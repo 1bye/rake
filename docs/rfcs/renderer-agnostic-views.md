@@ -310,7 +310,7 @@ was installed); events the platform can produce must not be silently dropped.
 
 | Markup | Meaning |
 | --- | --- |
-| `role="checkbox"` | `button`, `checkbox`, `switch`, `link`, `heading`, `list`, `listitem`, `article`, `group`, `textbox`, `tab`, or `role={Role::…}`. Buttons, headings, lists, list items and articles have the role of their tag. |
+| `role="checkbox"` | `button`, `checkbox`, `switch`, `link`, `heading`, `list`, `listitem`, `article`, `group`, `textbox`, `tab`, `navigation`, `banner`, `contentinfo`, `main`, `complementary`, `alert`, or `role={Role::…}`. Buttons, headings, lists, list items, articles and landmark tags have the role of their tag. |
 | `aria-label="…"`, `aria-label={…}` | The accessible name, fixed or computed. |
 | `aria-labelledby="id"` | The text of the element with that `id`, typically `<label id="…">`. It wins over `aria-label`. |
 | `aria-checked={…}`, `aria-expanded={…}`, `aria-selected={…}`, `disabled={…}` | A literal, or an expression the backend follows. |
@@ -1442,9 +1442,10 @@ Where this differs from section 7:
 
 Gaps found:
 
-- `nav`, `header`, `footer`, `main` and `aside` lower to plain containers in
-  portable markup, so their landmark roles are lost. The codemod reports this as
-  `degrades`.
+- `nav`, `header`, `footer`, `main` and `aside` lowered to plain containers in
+  portable markup, so their landmark roles were lost. Since
+  t3/portable-landmarks they have the roles plain `view!` gives them on GPUI and
+  in the record backend. zgx 0.1.3 has no landmark roles.
 - A property of type `B::View` cannot be declared, because views are not
   `Clone`. A portable component has one markup slot, its `Children<B>`.
 - A handler that returns a value, such as a bare `signal.update(…)`, is reported

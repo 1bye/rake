@@ -1030,10 +1030,12 @@ fn apply_zgx_items<'a, S: Styled>(
     view
 }
 
-fn zgx_role(role: Role) -> zgx::semantics::Role {
+/// zgx has no landmark roles: a named landmark is reported as a group, and an
+/// unnamed one is not reported.
+fn zgx_role(role: Role) -> Option<zgx::semantics::Role> {
     use zgx::semantics::Role as ZgxRole;
 
-    match role {
+    let role = match role {
         Role::Button => ZgxRole::Button,
         Role::Checkbox => ZgxRole::CheckBox,
         Role::Switch => ZgxRole::Switch,
@@ -1045,7 +1047,15 @@ fn zgx_role(role: Role) -> zgx::semantics::Role {
         Role::Group => ZgxRole::Group,
         Role::TextBox => ZgxRole::TextInput,
         Role::Tab => ZgxRole::Tab,
-    }
+        Role::Alert => ZgxRole::Alert,
+        Role::Navigation
+        | Role::Banner
+        | Role::ContentInfo
+        | Role::Main
+        | Role::Complementary => return None,
+    };
+
+    Some(role)
 }
 
 /// A zgx reader of a portable value. A computed value gets a zgx signal that a
@@ -1092,8 +1102,11 @@ fn apply_zgx_semantics(
 ) -> View {
     let named = label.is_some() || semantics.has_values();
 
-    if let Some(role) = role.or(named.then_some(Role::Group)) {
-        view = view.role(zgx_role(role));
+    if let Some(role) = role
+        .and_then(zgx_role)
+        .or(named.then_some(zgx::semantics::Role::Group))
+    {
+        view = view.role(role);
     }
 
     match &semantics.name {
