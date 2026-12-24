@@ -7,6 +7,14 @@
   resources, so code that only creates a runtime must keep a `Runtime` or `Cx`
   for as long as it needs it. See "Runtime ownership" in
   `docs/rfcs/renderer-agnostic-views.md`.
+- Portable views mount and update faster and use less memory on GPUI.
+  **Breaking for code that names these types:** `SourceLocation::file` and
+  `UtilityUse::name` are now `Cow<'static, str>`, `StyleItem::utility` is
+  `Option<Cow<'static, str>>`, and `SourceLocation::new` and `UtilityUse::new`
+  no longer accept a borrowed `&str` that is not `'static`; pass an owned
+  `String` instead. Portable components and computed text no longer have GPUI
+  entities of their own, so inside a component `window.current_view()` is the
+  enclosing view, and a text change notifies the view that drew it.
 
 ## 0.1.0-alpha.7 — 2026-11-23
 

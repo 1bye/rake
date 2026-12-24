@@ -728,10 +728,7 @@ fn semantic_values(
         drawn: RefCell::new(values.clone()),
     });
 
-    ambient
-        .nodes
-        .borrow_mut()
-        .insert(key, slot.clone());
+    ambient.nodes.borrow_mut().insert(key, slot.clone());
 
     register_semantics_effect(&slot, &ncx, &ambient);
 
@@ -1418,10 +1415,7 @@ impl Backend for GpuiDirectBackend {
             effect_runs: Rc::new(Cell::new(0)),
         });
 
-        ambient
-            .nodes
-            .borrow_mut()
-            .insert(key, slot.clone());
+        ambient.nodes.borrow_mut().insert(key, slot.clone());
 
         register_bound_text_effect(&slot, &ncx, &ambient);
 
@@ -1501,11 +1495,11 @@ impl Backend for GpuiDirectBackend {
         let key: KeyCompute<T, K> = Box::new(key);
         let row: RowCompute<T> = Box::new(row);
 
-        let (slot_key, existing) = ambient.nodes.borrow_mut().next::<KeyedShared<T, K>>(
-            ncx.owner().id(),
-            &location,
-            &ncx,
-        );
+        let (slot_key, existing) =
+            ambient
+                .nodes
+                .borrow_mut()
+                .next::<KeyedShared<T, K>>(ncx.owner().id(), &location, &ncx);
 
         if let Some(existing) = existing {
             *existing.items.borrow_mut() = items;
@@ -1524,10 +1518,7 @@ impl Backend for GpuiDirectBackend {
             ambient: ambient.downgrade(),
         });
 
-        ambient
-            .nodes
-            .borrow_mut()
-            .insert(slot_key, keyed.clone());
+        ambient.nodes.borrow_mut().insert(slot_key, keyed.clone());
 
         register_keyed_effect(&keyed, &ncx);
 
@@ -1609,10 +1600,7 @@ impl ComponentRoot {
 
         self.ncx.owner().id().hash(&mut hasher);
 
-        ElementId::NamedInteger(
-            SharedString::new_static("rake-component"),
-            hasher.finish(),
-        )
+        ElementId::NamedInteger(SharedString::new_static("rake-component"), hasher.finish())
     }
 }
 
@@ -1691,8 +1679,9 @@ impl Element for ComponentRoot {
 /// [`Render::render`] re-runs the construction closure on every invalidation.
 /// The `(OwnerId, SourceLocation, occurrence)` registry inside
 /// [`DirectNodes`] makes repeated construction idempotent: reactive nodes
-/// reuse their entities, keyed and conditional owners persist, and per-pass
-/// occurrence counters reset through the owner's construction serial.
+/// reuse their slots, keyed and conditional nodes keep their entities and
+/// owners, and per-pass occurrence counters reset through the owner's
+/// construction serial.
 pub struct DirectRoot {
     ncx: Cx,
     ambient: GpuiAmbient,
@@ -1767,8 +1756,7 @@ impl Render for DirectRoot {
 
         self.ambient.sweep(&self.ncx);
 
-        let mut setup =
-            Setup::<GpuiDirectBackend>::new(self.ncx.clone(), self.ambient.clone());
+        let mut setup = Setup::<GpuiDirectBackend>::new(self.ncx.clone(), self.ambient.clone());
 
         let mut build = self.build.borrow_mut();
 
@@ -1843,7 +1831,10 @@ mod tests {
         cx.run_until_parked();
 
         assert_eq!(first_draw.len(), 2);
-        assert_ne!(first_draw[0], first_draw[1], "instances must not share state");
+        assert_ne!(
+            first_draw[0], first_draw[1],
+            "instances must not share state"
+        );
         assert_eq!(*seen.borrow(), first_draw, "state must survive a redraw");
     }
 

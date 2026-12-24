@@ -366,10 +366,7 @@ pub(super) fn text_input(
             })),
         });
 
-        ambient
-            .nodes
-            .borrow_mut()
-            .insert(key, slot.clone());
+        ambient.nodes.borrow_mut().insert(key, slot.clone());
 
         register_input_effect(&slot, &ncx, &ambient);
 

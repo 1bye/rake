@@ -1465,3 +1465,39 @@ Remaining for real application migration:
   truncation attributes, `class:*` toggles, images and links.
 - Follow-up: port one real screen, for example part of `examples/notes`, to
   find which of these matter first.
+
+## Portable mount performance status (t3/portable-mount-perf)
+
+Mounting 1,000 rows on GPUI direct went from 2.9 times plain GPUI to 1.8 times,
+updates from about 2 times to 1.2 to 1.3 times, and live memory after mount from
+14.7 MB to 9.0 MB, against 9.2 MB for plain. These are `function_components`
+headless medians on a shared Linux box; the pull request has the runs.
+
+Delivered:
+
+- Computed text is a plain element, and a component root is a plain element that
+  scopes element ids by its owner. Neither has a GPUI entity. Every view in a
+  direct-lowered tree is uncached, so notifying the view that drew a node
+  redraws what notifying an entity below it did.
+- `SourceLocation` and utility names borrow compiled strings.
+- Fewer copies and allocations in `rake-reactive`, the node registry and the
+  generated component code.
+
+Cached subtrees, if added, need an invalidation target at each cache boundary.
+They should add an entity there, not one per node.
+
+The benchmark's "mount" step replaces every row, so it includes disposal. Its
+portable row also keeps two signals, a memo and a cleanup that the plain row has
+no equivalent for. A diagnostic row without them mounted 1,000 rows at 1.6 times
+plain.
+
+Follow-ups, each a larger change:
+
+- Owner and observer storage. A row's owner allocates separate lists for nodes,
+  observers, context and scoped children, and an effect allocates its callback,
+  cleanup cell and record apart. Arena storage would remove most of these.
+- Keyed rows. Every row creates a revision signal and provides it as context,
+  whether or not anything inside reads it again.
+- Layout. A portable container is a flex box where a plain `div()` is a block,
+  which costs more in layout. Changing it would change how views lay out.
+
