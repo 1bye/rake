@@ -183,7 +183,21 @@ fn vec_of(ty: &Type) -> Option<&syn::Path> {
 }
 
 /// Markup the component can take from a caller, written the GPUI way.
-fn is_element_children(ty: &Type, param: Option<&syn::Ident>) -> bool {
+fn is_element_children(ty: &Type, param: Option<&syn::Ident>, imports: &Imports) -> bool {
+    // The GPUI function component's re-runnable children.
+    if let Type::Path(path) = ty
+        && let Some(last) = path.path.segments.last()
+        && last.ident == "Children"
+        && last.arguments.is_empty()
+    {
+        return path
+            .path
+            .segments
+            .iter()
+            .any(|segment| segment.ident == "reactive")
+            || (path.path.segments.len() == 1 && imports.from("Children", "reactive"));
+    }
+
     vec_of(ty).is_some_and(|path| {
         path.segments
             .last()
@@ -320,7 +334,7 @@ fn complete(
     }
 
     for (argument, name) in component.arguments() {
-        if name == "children" && is_element_children(&argument.ty, Some(param)) {
+        if name == "children" && is_element_children(&argument.ty, Some(param), &file.imports) {
             let text = format!("{facade}::portable::Children<{param}>");
 
             rewrite(
@@ -562,6 +576,22 @@ fn blockers<'a>(
         }
     }
 
+    let handles = handles(component);
+
+    for view in &views {
+        attribute_reads(view.root(), &mut |name, expression| {
+            if let Some(handle) = bare_name(expression)
+                && handles.contains(&handle)
+            {
+                block(
+                    expression.span(),
+                    "component: a signal or memo used as an attribute value",
+                    format!("`{name}={{{handle}}}` needs the value, as `{{{handle}.get(cx)}}`"),
+                );
+            }
+        });
+    }
+
     for (argument, name) in component.arguments() {
         if setup_path(&argument.ty).is_some() {
             continue;
@@ -581,7 +611,17 @@ fn blockers<'a>(
             );
         }
 
-        if name == "children" && is_element_children(&argument.ty, None) {
+        if name == "children" && is_element_children(&argument.ty, None, &file.imports) {
+            let spliced: usize = views.iter().map(|view| spliced_children(view.root())).sum();
+
+            if spliced != mentions(tokens.clone(), "children") {
+                block(
+                    argument.span(),
+                    "component: `children` used other than as `{children}` in a container",
+                    String::new(),
+                );
+            }
+
             continue;
         }
 
@@ -715,46 +755,19 @@ fn handler_closures(
     element: &rake_view_syntax::Element,
     visit: &mut impl FnMut(&syn::ExprClosure),
 ) {
-    use rake_view_syntax::{AttributeValue, Node};
+    use rake_view_syntax::AttributeValue;
 
-    fn nodes(children: &[Node], visit: &mut impl FnMut(&syn::ExprClosure)) {
-        for node in children {
-            match node {
-                Node::Element(element) => handler_closures(element, visit),
-                Node::If {
-                    then_nodes,
-                    else_nodes,
-                    ..
-                } => {
-                    nodes(then_nodes, visit);
-                    nodes(else_nodes, visit);
-                }
-                Node::Match { arms, .. } => {
-                    for arm in arms {
-                        nodes(&arm.children, visit);
-                    }
-                }
-                Node::For { children, .. } => nodes(children, visit),
-                Node::Text(_) | Node::Expression(_) => {}
+    elements(element, &mut |element| {
+        for attribute in &element.attributes {
+            if let AttributeValue::Expression(expression) = &attribute.value
+                && attribute.name.starts_with("on:")
+                && let Expr::Closure(closure) = &**expression
+                && closure.inputs.len() == 3
+            {
+                visit(closure);
             }
         }
-    }
-
-    for attribute in &element.attributes {
-        match &attribute.value {
-            AttributeValue::Expression(expression) => {
-                if attribute.name.starts_with("on:")
-                    && let Expr::Closure(closure) = &**expression
-                    && closure.inputs.len() == 3
-                {
-                    visit(closure);
-                }
-            }
-            AttributeValue::Markup(markup) => handler_closures(markup, visit),
-        }
-    }
-
-    nodes(&element.children, visit);
+    });
 }
 
 fn three_argument_handlers(view: &rake_view_syntax::View) -> usize {
@@ -820,14 +833,8 @@ fn has_control_flow(element: &rake_view_syntax::Element) -> bool {
     })
 }
 
-/// A GPUI view shows a signal or memo placed among its children; portable
-/// text is the value read from it.
-fn read_handles(
-    component: &Component<'_>,
-    invocations: &[Invocation],
-    edits: &mut Vec<Edit>,
-    analysis: &mut Analysis,
-) {
+/// The names that hold a signal or a memo in the component's body.
+fn handles(component: &Component<'_>) -> BTreeSet<String> {
     let mut handles = BTreeSet::new();
 
     for statement in &component.function.block.stmts {
@@ -849,6 +856,110 @@ fn read_handles(
             handles.insert(name);
         }
     }
+
+    handles
+}
+
+fn bare_name(expression: &Expr) -> Option<String> {
+    let Expr::Path(path) = expression else {
+        return None;
+    };
+
+    path.path.get_ident().map(ToString::to_string)
+}
+
+/// Visits each element of a view, including those in attributes and control flow.
+fn elements<'a>(
+    element: &'a rake_view_syntax::Element,
+    visit: &mut impl FnMut(&'a rake_view_syntax::Element),
+) {
+    use rake_view_syntax::{AttributeValue, Node};
+
+    fn nodes<'a>(children: &'a [Node], visit: &mut impl FnMut(&'a rake_view_syntax::Element)) {
+        for node in children {
+            match node {
+                Node::Element(element) => elements(element, visit),
+                Node::If {
+                    then_nodes,
+                    else_nodes,
+                    ..
+                } => {
+                    nodes(then_nodes, visit);
+                    nodes(else_nodes, visit);
+                }
+                Node::Match { arms, .. } => {
+                    for arm in arms {
+                        nodes(&arm.children, visit);
+                    }
+                }
+                Node::For { children, .. } => nodes(children, visit),
+                Node::Text(_) | Node::Expression(_) => {}
+            }
+        }
+    }
+
+    visit(element);
+
+    for attribute in &element.attributes {
+        if let AttributeValue::Markup(markup) = &attribute.value {
+            elements(markup, visit);
+        }
+    }
+
+    nodes(&element.children, visit);
+}
+
+/// The expression attributes of intrinsic elements that take a value, not a
+/// handle. A component tag may take a signal, and so does an input's `value`.
+fn attribute_reads(element: &rake_view_syntax::Element, visit: &mut impl FnMut(&str, &Expr)) {
+    use rake_view_syntax::{AttributeValue, ElementKind};
+
+    elements(element, &mut |element| {
+        if element.kind() == ElementKind::Component {
+            return;
+        }
+
+        for attribute in &element.attributes {
+            if let AttributeValue::Expression(expression) = &attribute.value
+                && !(element.kind() == ElementKind::Input && attribute.name == "value")
+            {
+                visit(&attribute.name, expression);
+            }
+        }
+    });
+}
+
+/// How often `{children}` sits directly in a container.
+fn spliced_children(element: &rake_view_syntax::Element) -> usize {
+    use rake_view_syntax::{ElementKind, Node};
+
+    let mut count = 0;
+
+    elements(element, &mut |element| {
+        if matches!(element.kind(), ElementKind::Container(_)) {
+            count += element
+                .children
+                .iter()
+                .filter(|node| {
+                    matches!(node, Node::Expression(expression)
+                        if bare_name(expression).as_deref() == Some("children"))
+                })
+                .count();
+        }
+    });
+
+    count
+}
+
+/// A GPUI view shows a signal or memo placed among its children; portable
+/// text is the value read from it.
+fn read_handles(
+    component: &Component<'_>,
+    invocations: &[Invocation],
+    edits: &mut Vec<Edit>,
+    analysis: &mut Analysis,
+) {
+    let handles = handles(component);
 
     for view in component
         .views(invocations)
@@ -883,12 +994,11 @@ fn read_handles(
 }
 
 fn child_expressions(element: &rake_view_syntax::Element, visit: &mut impl FnMut(&Expr)) {
-    use rake_view_syntax::{AttributeValue, Node};
+    use rake_view_syntax::Node;
 
     fn nodes(children: &[Node], visit: &mut impl FnMut(&Expr)) {
         for node in children {
             match node {
-                Node::Element(element) => child_expressions(element, visit),
                 Node::If {
                     then_nodes,
                     else_nodes,
@@ -904,18 +1014,13 @@ fn child_expressions(element: &rake_view_syntax::Element, visit: &mut impl FnMut
                 }
                 Node::For { children, .. } => nodes(children, visit),
                 Node::Expression(expression) => visit(expression),
-                Node::Text(_) => {}
+                // Elements are reached by `elements`.
+                Node::Element(_) | Node::Text(_) => {}
             }
         }
     }
 
-    for attribute in &element.attributes {
-        if let AttributeValue::Markup(markup) = &attribute.value {
-            child_expressions(markup, visit);
-        }
-    }
-
-    nodes(&element.children, visit);
+    elements(element, &mut |element| nodes(&element.children, visit));
 }
 
 /// Adds `B: Backend` to a component nothing keeps concrete.
@@ -977,7 +1082,7 @@ fn convert(
     }
 
     for (argument, prop) in component.arguments() {
-        if prop == "children" && is_element_children(&argument.ty, None) {
+        if prop == "children" && is_element_children(&argument.ty, None, &file.imports) {
             let text = format!("{facade}::portable::Children<B>");
 
             rewrite(

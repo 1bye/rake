@@ -134,6 +134,16 @@ fn refuses_what_needs_a_person() {
             "a variant backends skip",
         ),
         (
+            "(cx: &mut Setup) -> impl IntoElement",
+            "let open = cx.signal(false);\nview! { <div aria-expanded={open} /> }",
+            "needs the value",
+        ),
+        (
+            "(children: Vec<AnyElement>) -> impl IntoElement",
+            "view! { <p>{children}</p> }",
+            "`children` used other than",
+        ),
+        (
             "() -> impl IntoElement",
             "let id = 1;\nview! { <div>{id}</div> }",
             "which runs once",
@@ -187,4 +197,15 @@ fn regenerate_fixtures_on_request() {
         migrated(PARTIAL, &["--write"]),
     )
     .unwrap();
+}
+
+#[test]
+fn reactive_children_become_portable_children() {
+    let source = "use rake::reactive::Children;\n\n#[rake::component]\nfn Frame(children: Children) -> impl IntoElement {\n    view! { <div>{children}</div> }\n}\n";
+    let output = migrated(source, &["--write", "--component", "Frame"]);
+
+    assert!(
+        output.contains("children: rake::portable::Children<B>"),
+        "{output}"
+    );
 }
