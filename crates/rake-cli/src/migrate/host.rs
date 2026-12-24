@@ -199,6 +199,7 @@ pub(super) fn plan(
                 );
 
                 finding.group = Some("a Render view: an attribute takes the gpui: prefix");
+
                 finding
             }
         };
@@ -433,7 +434,7 @@ pub(super) fn scrolls(file: &File<'_>, invocations: &[Invocation]) -> Vec<Scroll
             let keys = if name == "scroll" { used.len() } else { 0 };
             let known = declarations.declared + declarations.made + borrows + keys;
 
-            (mentions(tokens.clone(), name) == known).then(|| Scroll {
+            (mentions(tokens.clone(), name) == known).then_some(Scroll {
                 span: *span,
                 handle: written,
             })

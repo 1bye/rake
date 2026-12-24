@@ -197,7 +197,41 @@ impl HostSetup {
         self.retained(std::panic::Location::caller(), |cx| cx.memo(compute))
     }
 
-    fn retained<H: Copy + 'static>(
+    /// Sets something of the window when `value` changes: on the first render
+    /// that reaches this call, and on each later one whose value differs.
+    ///
+    /// `apply` runs once the current render is over. The last value is kept at
+    /// the call site, as with [`Self::signal`], so a render that skips the call
+    /// forgets it and the next one applies again.
+    ///
+    /// ```ignore
+    /// let blurred = dark.get(setup.cx());
+    ///
+    /// setup.window_effect(window, cx, blurred, |blurred, window, _| {
+    ///     window.set_background_appearance(appearance(blurred));
+    /// });
+    /// ```
+    #[track_caller]
+    pub fn window_effect<T: Clone + PartialEq + 'static>(
+        &mut self,
+        window: &Window,
+        cx: &mut App,
+        value: T,
+        apply: impl FnOnce(T, &mut Window, &mut App) + 'static,
+    ) {
+        let applied = self.retained(std::panic::Location::caller(), |_| {
+            Rc::new(RefCell::new(None::<T>))
+        });
+
+        if applied.borrow().as_ref() == Some(&value) {
+            return;
+        }
+
+        *applied.borrow_mut() = Some(value.clone());
+        window.defer(cx, move |window, cx| apply(value, window, cx));
+    }
+
+    fn retained<H: Clone + 'static>(
         &mut self,
         caller: &'static std::panic::Location<'static>,
         create: impl FnOnce(&mut Cx) -> H,
@@ -216,7 +250,7 @@ impl HostSetup {
 
                 let handle = create(ncx);
 
-                ncx.provide(handle);
+                ncx.provide(handle.clone());
 
                 handle
             },
@@ -565,6 +599,48 @@ mod tests {
     use crate::portable::theme;
     // The parent module would otherwise shadow the crate.
     use ::gpui;
+
+    struct Effects {
+        value: u32,
+        applied: Rc<RefCell<Vec<u32>>>,
+    }
+
+    impl gpui::Render for Effects {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let applied = self.applied.clone();
+
+            setup(window, cx).window_effect(window, cx, self.value, move |value, _, _| {
+                applied.borrow_mut().push(value);
+            });
+
+            div()
+        }
+    }
+
+    #[gpui::test]
+    fn a_window_effect_runs_when_its_value_changes(cx: &mut gpui::TestAppContext) {
+        let applied = Rc::new(RefCell::new(Vec::new()));
+        let seen = applied.clone();
+
+        let window = cx.add_window(move |_, _| Effects {
+            value: 1,
+            applied: seen,
+        });
+
+        cx.run_until_parked();
+
+        for value in [1, 2, 2, 1] {
+            window
+                .update(cx, |view, _, cx| {
+                    view.value = value;
+                    cx.notify();
+                })
+                .expect("the window is open");
+            cx.run_until_parked();
+        }
+
+        assert_eq!(*applied.borrow(), [1, 2, 1]);
+    }
 
     struct Hosted {
         /// Captured by every row, so it counts the lists still retained.
