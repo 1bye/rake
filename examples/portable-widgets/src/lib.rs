@@ -77,7 +77,7 @@ pub fn Gallery<B: Backend>(cx: &mut Setup<B>) -> B::View {
                             title
                         }
                     })
-                        .role(TextRole::Heading(1))
+                    .role(TextRole::Heading(1))
                 }
             />
             <Text

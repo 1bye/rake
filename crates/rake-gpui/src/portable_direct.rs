@@ -1142,6 +1142,7 @@ impl Backend for GpuiDirectBackend {
         if events.on_pointer_enter.is_some() || events.on_pointer_leave.is_some() {
             id = scoped_id(cx.cx(), &id);
         }
+
         let ambient = cx.ambient().clone();
         let element = element.id(gpui::ElementId::Name(id.into()));
 

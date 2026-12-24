@@ -64,6 +64,7 @@ impl TextInputNode {
             let mut field = InputState::new(window, cx).placeholder(placeholder.clone());
 
             field.set_value(value.clone(), window, cx);
+
             field
         });
 
@@ -224,6 +225,7 @@ impl Render for TextInputNode {
             .w(px(240.))
             .px(px(theme.spacing.sm))
             .py(px(theme.spacing.xs + theme.spacing.xxs));
+
         let element = apply_style(element, &spec.style, &theme);
         let id = spec.id.clone().unwrap_or_else(|| spec.location.display());
 

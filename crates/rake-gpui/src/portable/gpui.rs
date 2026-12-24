@@ -48,6 +48,7 @@ use rake_view_core::portable::{
 };
 
 use super::{DirtySink, GpuiHooks, apply_style};
+
 use crate::portable_direct::{
     Dispatch, GpuiAmbient, GpuiDirectBackend, add_events, base_container, listen, scoped_id,
 };

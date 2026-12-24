@@ -247,6 +247,7 @@ impl RenderOnce for FocusObserved {
         // Handlers are rebuilt with the markup; the subscriptions are not.
         let handle = state.update(cx, |state, _| {
             state.dispatch = self.dispatch;
+
             state.handle.clone()
         });
 

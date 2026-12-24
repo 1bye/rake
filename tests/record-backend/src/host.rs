@@ -661,6 +661,7 @@ fn edit(node: &Node, event: &KeyEvent) {
         }
         Key::Enter => {
             commit(node);
+
             return;
         }
         _ => return,

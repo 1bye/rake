@@ -684,6 +684,7 @@ pub fn widgets_use_only_supported_utilities<H: Harness>(harness: &mut H) -> Outc
 
             let upright = divider(cx, Orientation::Vertical);
             let rows = item_list(cx, items);
+
             let field = text_input(
                 cx,
                 TextInputOptions::new("name", "Name", name).disabled(disabled),
