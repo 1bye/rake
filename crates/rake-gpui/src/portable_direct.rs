@@ -42,7 +42,7 @@ use std::rc::{Rc, Weak};
 use gpui::{
     AnyElement, App, AsyncApp, Bounds, Context, Div, Element, ElementId, Entity, EntityId,
     GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Render, RenderOnce,
-    SharedString, Stateful, ViewElement, Window, accesskit, div, prelude::*,
+    SharedString, Stateful, TextLayout, ViewElement, Window, accesskit, div, prelude::*,
 };
 
 use rake_reactive::{Cx, Owner, OwnerId, Runtime, Signal};
@@ -537,6 +537,13 @@ struct BoundText {
     ncx: Cx,
 }
 
+/// What a [`BoundText`] draws. Only the inspector needs a boundary around the
+/// text; a second element layer would cost every other build a dispatch node.
+enum BoundTextBody {
+    Text(SharedString, TextLayout),
+    Inspected(AnyElement),
+}
+
 impl IntoElement for BoundText {
     type Element = Self;
 
@@ -546,7 +553,7 @@ impl IntoElement for BoundText {
 }
 
 impl Element for BoundText {
-    type RequestLayoutState = AnyElement;
+    type RequestLayoutState = BoundTextBody;
     type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
@@ -559,8 +566,8 @@ impl Element for BoundText {
 
     fn request_layout(
         &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
@@ -581,40 +588,59 @@ impl Element for BoundText {
             drawn => *drawn = Some(text.clone()),
         }
 
-        // Not erased first: the inspector reads text from the text element.
-        let mut element = match &self.slot.location {
-            Some(location) => boundary(SharedString::from(text), None, location),
-            None => text_element(text),
-        };
+        let mut text = SharedString::from(text);
 
-        let layout_id = element.request_layout(window, cx);
+        match &self.slot.location {
+            // Not erased first: the inspector reads text from the text element.
+            Some(location) => {
+                let mut element = boundary(text, None, location);
+                let layout_id = element.request_layout(window, cx);
 
-        (layout_id, element)
+                (layout_id, BoundTextBody::Inspected(element))
+            }
+            None => {
+                let (layout_id, layout) = text.request_layout(id, inspector_id, window, cx);
+
+                (layout_id, BoundTextBody::Text(text, layout))
+            }
+        }
     }
 
     fn prepaint(
         &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        element: &mut Self::RequestLayoutState,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        body: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        element.prepaint(window, cx);
+        match body {
+            BoundTextBody::Text(text, layout) => {
+                text.prepaint(id, inspector_id, bounds, layout, window, cx);
+            }
+            BoundTextBody::Inspected(element) => {
+                element.prepaint(window, cx);
+            }
+        }
     }
 
     fn paint(
         &mut self,
-        _id: Option<&GlobalElementId>,
-        _inspector_id: Option<&InspectorElementId>,
-        _bounds: Bounds<Pixels>,
-        element: &mut Self::RequestLayoutState,
-        _prepaint: &mut Self::PrepaintState,
+        id: Option<&GlobalElementId>,
+        inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        body: &mut Self::RequestLayoutState,
+        prepaint: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
-        element.paint(window, cx);
+        match body {
+            BoundTextBody::Text(text, layout) => {
+                text.paint(id, inspector_id, bounds, layout, prepaint, window, cx);
+            }
+            BoundTextBody::Inspected(element) => element.paint(window, cx),
+        }
     }
 }
 

@@ -1521,11 +1521,11 @@ commands, async loading and compound components.
 ## Portable mount performance status (t3/portable-mount-perf)
 
 With 1,000 rows on GPUI direct, mounting went from 2.9 times plain GPUI to 1.8
-times, updates from about 2 times to 1.2 to 1.3 times, and live memory after
-mount from 14.7 MB to 9.0 MB, against 9.2 MB for plain. With 100 rows, mounting
-went from 2.7 times to 2.0 times and updates from about 1.9 times to 1.4 to 1.5
-times. These are `function_components` headless medians on a shared Linux box;
-the pull request has the runs.
+to 2.0 times, updates from about 2 times to 1.1 to 1.3 times, and live memory
+after mount from 14.8 MB to 9.0 MB, against 9.2 MB for plain. With 100 rows,
+mounting went from 2.7 times to 2.0 times and updates from about 1.8 times to 1.4
+to 1.5 times. These are `function_components` headless medians on a shared Linux
+box; the pull request has the runs.
 
 Delivered:
 
