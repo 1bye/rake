@@ -1679,6 +1679,7 @@ pub mod portable {
             }
 
             self.computed_label = Some(label);
+
             self
         }
     }

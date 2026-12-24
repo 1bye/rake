@@ -160,6 +160,7 @@ impl Render for TextInputNode {
         let disabled = (props.disabled)(&mut self.ncx);
         let dispatch = Dispatch::new(props.events.clone(), &self.ncx, &ambient);
         let spec = props.spec.clone();
+
         let described = Described::new(
             Some(ElementKind::TextInput),
             spec.id.as_deref(),

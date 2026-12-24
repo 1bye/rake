@@ -732,6 +732,7 @@ impl Described {
     /// Keeps the style `element` was built with.
     pub fn styled(mut self, element: &mut impl Styled) -> Self {
         self.style = Some(element.style().clone());
+
         self
     }
 
@@ -1553,6 +1554,7 @@ impl Backend for GpuiDirectBackend {
             events.names(),
             &spec.location,
         );
+
         let mut element = base_container(cx, &spec);
 
         for child in children {
@@ -1661,6 +1663,7 @@ impl Backend for GpuiDirectBackend {
         let role = accesskit_role(spec.role());
         let values = semantic_values(cx, &spec.semantics, &spec.location);
         let disabled = values.disabled == Some(true);
+
         let described = Described::new(
             Some(ElementKind::Button),
             spec.id.as_deref(),
@@ -1669,6 +1672,7 @@ impl Backend for GpuiDirectBackend {
             events.names(),
             &spec.location,
         );
+
         let id = element_id(cx, spec.id, &spec.location);
 
         let label = values
@@ -2190,11 +2194,13 @@ mod tests {
 
                     let described =
                         crate::portable::gpui::describe_container(&spec, true, &["gpui:on-click"]);
+
                     let mut host =
                         base_container(setup, &spec).child(crate::portable::gpui::child(
                             "Inline words".to_owned(),
                             SourceLocation::new("markup.rs", 17, 13),
                         ));
+
                     let inline = described.styled(&mut host).report(host);
 
                     let mut card = styled("p-2", "card");

@@ -551,9 +551,12 @@ fn a_custom_palette_follows_the_mode() {
         dark,
         ..theme::Palette::default()
     };
+
     let cx = harness.cx();
+
     let accent = |harness: &mut Gpui| {
         harness.settle();
+
         rake_theme::resolve(&cx).colors.accent
     };
 

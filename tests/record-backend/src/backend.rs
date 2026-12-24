@@ -250,6 +250,7 @@ impl Backend for RecordBackend {
         resolved.layout.align_items = taffy::AlignItems::CENTER;
 
         let role = Some(spec.role());
+
         let text = match spec.computed_label {
             Some(label) => Self::bound_text(cx, spec.location.clone(), move |cx| label.get(cx)),
             None => Node::text_view(spec.label.clone()),

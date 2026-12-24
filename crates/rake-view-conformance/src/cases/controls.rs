@@ -511,6 +511,7 @@ pub fn disabled_style_replaces_hover<H: Harness>(harness: &mut H) -> Outcome {
 fn cart<B: Backend>(cx: &mut Setup<B>, count: Signal<u32>) -> B::View {
     rake::view! { portable cx =>
         <div class="flex flex-col">
+            // rake-lint: allow(view-button-label) The case checks that the computed label names the button.
             <button on:click={move || {}}>"Remove " {count.get(cx)} " items"</button>
         </div>
     }

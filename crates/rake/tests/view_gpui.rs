@@ -319,6 +319,7 @@ fn Stacked<B: Backend>(count: Signal<u32>, cx: &mut Setup<B>) -> B::View {
             if count.get(cx) > 9 {
                 <span>"Many"</span>
             }
+            // rake-lint: allow(view-button-label) A portable button takes its name from its computed label.
             <button class="h-4" on:click={|_| {}}>"Rows " {count.get(cx)}</button>
         </div>
     }
