@@ -202,7 +202,7 @@ fn Startup<B: Backend>(screen: Signal<Screen>, send: Dispatch, cx: &mut Setup<B>
             class="size-full min-h-0 flex flex-col justify-center items-center gap-4 p-12"
         >
             <h1 class="min-w-0 text-[32px] font-semibold">"Fieldnotes"</h1>
-            <p class="min-w-0 max-w-[500px] text-[#858b80]">{status.get(cx)}</p>
+            <p class="flex flex-col min-w-0 max-w-[500px] text-[#858b80]">{status.get(cx)}</p>
             if failed.get(cx) {
                 <button
                     id="notes.retry-open"
@@ -212,7 +212,7 @@ fn Startup<B: Backend>(screen: Signal<Screen>, send: Dispatch, cx: &mut Setup<B>
                     "Try again"
                 </button>
             }
-            <p class="min-w-0 text-[12px] text-[#858b80]">
+            <p class="flex flex-col min-w-0 text-[12px] text-[#858b80]">
                 "Your existing files will never be replaced by an empty library."
             </p>
         </div>
@@ -290,7 +290,9 @@ fn Sidebar<B: Backend>(
                 "＋  New note"
             </button>
             <div class="flex-1" />
-            <p class="min-w-0 text-[11px] leading-[22px] text-[#858b80]">{shortcuts}</p>
+            <p class="flex flex-col min-w-0 text-[11px] leading-[22px] text-[#858b80]">
+                {shortcuts}
+            </p>
             <footer class="mt-5 pt-4 border-t-1 text-[11px] border-[#e3e5dc] text-[#858b80]">
                 "●  On this device"
                 <button
@@ -390,7 +392,7 @@ fn NoteList<B: Backend>(screen: Signal<Screen>, send: Dispatch, cx: &mut Setup<B
                 </header>
                 <div id="notes.entries" class="flex-1 min-h-0 overflow-y-scroll px-3 pb-3">
                     if empty.get(cx) {
-                        <p class="min-w-0 p-4 mt-8 leading-[24px] text-[#858b80]">
+                        <p class="flex flex-col min-w-0 p-4 mt-8 leading-[24px] text-[#858b80]">
                             {nothing.get(cx)}
                         </p>
                     }
@@ -463,7 +465,9 @@ fn NoteBody<B: Backend>(row: Memo<NoteRow>, cx: &mut Setup<B>) -> B::View {
                     <span class="text-[11px] text-[#49674e]">"◆"</span>
                 }
             </div>
-            <p class="min-w-0 text-[12px] leading-[19px] text-[#92968c]">{row.get(cx).preview}</p>
+            <p class="flex flex-col min-w-0 text-[12px] leading-[19px] text-[#92968c]">
+                {row.get(cx).preview}
+            </p>
             <span class="mt-3 text-[10px] text-[#858b80]">{row.get(cx).meta}</span>
         </div>
     }
@@ -576,10 +580,10 @@ fn DocumentPane<B: Backend>(
                         id="notes.about"
                         class="mx-8 mt-5 p-5 rounded-lg leading-[24px] bg-[#f0f1e9]"
                     >
-                        <p class="min-w-0">
+                        <p class="flex flex-col min-w-0">
                             "A quiet place to think. Fieldnotes saves notes on this device, without an account. Edits get a recovery checkpoint, then an automatic save after a short pause. Use Save now before unplugging a drive or copying the library. Archive keeps notes until you restore them."
                         </p>
-                        <p class="min-w-0 mt-2 text-[#49674e]">
+                        <p class="flex flex-col min-w-0 mt-2 text-[#49674e]">
                             "Keyboard: Cmd/Ctrl N · new note   /   F · search   /   S · save   /   Z · undo"
                         </p>
                     </section>

@@ -68,6 +68,14 @@ pub fn Tally<B: Backend>(step: u32, cx: &mut Setup<B>) -> B::View {
 - The backend parameter is bounded by `Backend`. `view!(portable …)` names it
   `B`, so use that name.
 - `cx: &mut Setup<B>` is the last parameter and is named `cx`.
+- A property cannot name the backend parameter, except `Children<B>`. Hand
+  anything else that does, such as a function that builds a native field, down
+  as context.
+- A `<native>` expression, a branch and a row take what they name. For a value
+  that is not `Copy`, such as an `Rc`, make one handle per use in a block
+  around the view, and write `portable` there: a `view!` inside a block is not
+  recognised as the component's own.
+  `{ let field = field.clone(); rake::view! { portable cx => … } }`
 - The body before `view!` runs once per instance. Signals and memos belong
   there. The `view!` at the end may run again.
 - Properties are `Clone + 'static`. `#[prop(track)]` makes the body receive a
@@ -175,6 +183,14 @@ A handler is `|| …`, `|cx| …` or `|event, cx| …`, with the neutral events 
 - Buttons, inputs and elements with `on:click` take keyboard focus. Tab and
   Shift-Tab move it, and Enter and Space click.
 
+### Differences from `view!`
+
+- A `<button>` is a plain box, not a centred flex row. Add
+  `flex flex-row items-center justify-center`.
+- A `role="button"` element needs `cursor-pointer`.
+- A `<p>` or `<span>` is a flex row, so inline runs sit side by side. A
+  paragraph of plain text needs `flex flex-col` to wrap.
+
 ### Keyed loops and control flow
 
 `if`, `if let` and `match` work as in Rust. A branch that shows nothing takes no
@@ -187,6 +203,10 @@ loops over any iterator of owned items, such as a `Vec` or a range; write
 element the loop is written in. A loop written directly as a component's
 children is the exception: wrap it in an element with those classes. Items are
 `Clone + PartialEq`, so a backend can tell which rows changed:
+
+zgx and the recording backend rebuild a row whose item changed, which drops
+keyboard focus inside it. To keep focus, let the items hold only what
+identifies a row and read the rest through memos inside the row component.
 
 <!-- sample: tests/portable-matrix/src/guide.rs#plan -->
 
@@ -312,6 +332,12 @@ impl Render for Toolbar {
     }
 }
 ```
+
+A change the host makes to portable signals while it renders reaches
+conditionals and loops once effects run. To show it in the same frame, call
+`rake::portable::gpui::runtime(cx).flush()` before `gpui::setup`. A flush
+during the setup drops the reads it has tracked, so the view no longer renders
+again when they change.
 
 Plain `view!` still has the full GPUI syntax, for views that need none of this.
 

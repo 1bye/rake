@@ -1574,3 +1574,58 @@ Follow-ups, each a larger change:
   whether or not anything inside reads it again.
 - Layout. A portable container is a flex box where a plain `div()` is a block,
   which costs more in layout. Changing it would change how views lay out.
+
+### Pilot migration notes (notes migration)
+
+`examples/notes` is the second application on portable views. Its sidebar, note
+list and open note are ten `B: Backend` components in `view/screen.rs`, mounted
+on all three backends by `tests/portable-matrix`. The GPUI host keeps the
+notebook, the keyboard shortcuts and focus, and the three text editors. It
+describes what to show as one `Signal`, hands the editors down as context and
+takes intents back over a channel.
+
+`view!` in notes: 1 GPUI-only view before; 14 after, of which 10 are portable, 3
+are the editor islands (focus handles) and 1 is the `view!(gpui)` host root (a
+font style and a key listener). Under Xvfb the old and new builds drew
+pixel-identical frames in 29 steps of clicking and typing.
+
+Friction, roughly by cost:
+
+- No portable text editor: textarea, focus handles, byte limits, grapheme
+  editing and validators. This is why the editors and shortcuts stay GPUI.
+- A portable handler gets no window or application context, so anything that
+  touches the host is an intent.
+- A property cannot name the backend parameter, and the diagnostic suggests
+  unrelated fixes. There is one markup slot. Both lead to context.
+- Branches, rows and `<native>` move what they name, and the errors point at the
+  macro. A `view!` inside a block silently lowers as a GPUI view unless it says
+  `portable`, which also requires the parameter to be named `B`.
+- No conditional classes or selected state. Notes writes the box twice under
+  `if`, inside an element that stays put so that focus does.
+- A changed keyed item is rebuilt on zgx and record, which loses focus.
+- `flush` during `gpui::setup` clears the host's tracking. Only a debug warning
+  says so.
+- `<p>` is a flex row and `<button>` is not centred, unlike `view!`. Wrapped
+  text stopped wrapping until notes asked for `flex-col`.
+- A one-argument handler wrapped in a block, `{ let x = …; move |cx| … }`, is
+  taken for two arguments and fails to compile. `move |_, cx|` works.
+- The inspector reports no role, name or keyboard focus for portable
+  `<button>` elements and text, and no view tag for text. Keyboard focus itself
+  works.
+  `scripts/test-notes-view.py` changed for the tags.
+- zgx 0.1.3 has no landmark roles.
+
+The 1,000-row mount was measured again with temporary switches in
+`function_components` (19 interleaved rounds, shared box, headless medians):
+
+| Rows | Plain | Portable |
+| --- | --- | --- |
+| 20 to a line | 7.6 ms, 9.2 MB | 16.0 ms, 11.2 MB |
+| One column, mostly outside the window | 6.0 ms, 7.0 MB | 13.9 ms, 9.0 MB |
+
+So the rise recorded above, when portable rows started to follow their parent,
+is the cost of painting every row, and plain pays it too: about 2 ms and 2.25 MB
+on both. Giving the plain row a flex column, as a portable `div` is, added about
+0.5 ms and 5 allocations a row. The flex box explains little of the remaining
+gap.
+

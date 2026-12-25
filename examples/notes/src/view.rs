@@ -5,12 +5,14 @@
 
 use crate::model::{MAX_BODY_BYTES, MAX_TITLE_BYTES};
 use crate::{CreateNote, EditNote, Library, Note, Notebook, Repository, SaveNotes};
+
 use screen::{
     Collection, Dispatch, Editors, Intent, NoteRow, NotesScreen, NotesScreenProps, OpenNote, Screen,
 };
 
 use futures::StreamExt;
 use futures::channel::mpsc;
+
 use rake::gpui::{
     self, AnyView, Bounds, ClipboardItem, Context, Entity, Focusable, Task, Window, WindowBounds,
     WindowOptions, div, point, prelude::*, px, rgb, size,
@@ -235,6 +237,8 @@ struct NotesView {
     query: String,
     /// Written by the sidebar and by a new note.
     collection: Signal<Collection>,
+    /// What the portable components show, described again at each render.
+    screen: Signal<Screen>,
     /// Owns the signals this view writes.
     neutral: Cx,
     /// Carries the screen's intents to [`Self::act`].
@@ -388,6 +392,7 @@ impl NotesView {
 
         let mut neutral = rake::portable::gpui::runtime(cx).root_cx().child();
         let collection = neutral.signal(Collection::All);
+        let screen = neutral.signal(Screen::default());
 
         cx.on_release(|view, _| view.neutral.owner().dispose(&view.neutral))
             .detach();
@@ -406,6 +411,7 @@ impl NotesView {
             search,
             query: String::new(),
             collection,
+            screen,
             neutral,
             send,
             _intents: pending,
@@ -530,6 +536,7 @@ impl NotesView {
             Intent::NewNote => self.new_note(window, cx),
             Intent::Open(id) => {
                 let _ = self.notebook.select(id);
+
                 self.sync(window, cx);
                 cx.notify();
             }
@@ -815,20 +822,23 @@ impl Render for NotesView {
             ..gpui::font("IBM Plex Sans")
         };
 
+        let collection = self.collection;
+        let screen = self.screen;
+        let next = self.describe(collection.get(&self.neutral));
+
+        screen.set_if_changed(&self.neutral, next);
+        // Conditionals and rows follow through effects. Run them now, so this
+        // frame already shows the new state. This has to come before the setup:
+        // a flush during it drops the reads it has tracked.
+        rake::portable::gpui::runtime(cx).flush();
+
         let editors = self.editors(cx);
         let send = Rc::clone(&self.send);
-        let collection = self.collection;
         let mut setup = rake::portable::gpui::setup(window, cx);
 
         setup.cx().provide(editors);
-
-        let screen = setup.signal(Screen::default());
-        let next = self.describe(collection.get(setup.cx()));
-
-        screen.set_if_changed(setup.cx(), next);
-        // Conditionals and rows follow through effects. Run them now, so this
-        // frame already shows the new state.
-        rake::portable::gpui::runtime(cx).flush();
+        // Choosing a collection renders this view again.
+        collection.get(setup.cx());
 
         rake::view!(gpui setup =>
             <div

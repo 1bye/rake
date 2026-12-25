@@ -13,9 +13,11 @@ use rake_view_conformance::{Harness, HarnessExt as _};
 use crate::completed::{Card, CardProps, Toggle, ToggleProps};
 use crate::converted::{Greeting, GreetingProps};
 use crate::guide::{Disclosure, DisclosureProps, Signup, SignupProps, Tally, TallyProps};
+
 use crate::notes::{
     Collection, Dispatch, Editors, Intent, NoteRow, NotesScreen, NotesScreenProps, OpenNote, Screen,
 };
+
 use crate::preview::{PreviewScreen, PreviewScreenProps};
 
 fn mounted<H: Harness>(
