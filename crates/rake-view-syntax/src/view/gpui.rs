@@ -449,7 +449,7 @@ impl Lower<'_> {
                 let value = self.read(expression);
                 let location = location(expression.span(), rake);
 
-                quote!(#views.push(#rake::portable::gpui::child(#value, #location));)
+                quote!(#views.push(#rake::portable::gpui::child(#value, #location, &mut *#cx));)
             }
             Node::If {
                 condition,

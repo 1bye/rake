@@ -1,5 +1,6 @@
 //! Replaces supported owned text before layout, restoring the original on each draw.
 
+use crate::portable_direct::MarkupText;
 use gpui::SharedString;
 use std::any::Any;
 
@@ -9,7 +10,7 @@ pub(super) enum Original {
 }
 
 pub(super) fn editable(value: &dyn Any) -> bool {
-    if value.is::<gpui::Text>() || value.is::<SharedString>() {
+    if value.is::<gpui::Text>() || value.is::<SharedString>() || value.is::<MarkupText>() {
         return true;
     }
     if value.is::<rake_ui::view::ParagraphText>() {
@@ -32,6 +33,12 @@ pub(super) fn replace(value: &mut dyn Any, replacement: &str) -> Option<Box<Orig
             replacement,
         ))));
     }
+    if let Some(node) = value.downcast_mut::<MarkupText>() {
+        return Some(Box::new(Original::Text(std::mem::replace(
+            &mut node.text,
+            replacement,
+        ))));
+    }
     if let Some(text) = value.downcast_mut::<rake_ui::view::ParagraphText>() {
         let mut content = rake_ui::view::ParagraphContent::default();
         content.push(&replacement, &rake_ui::view::RunStyle::default());
@@ -50,6 +57,8 @@ pub(super) fn restore(value: &mut dyn Any, original: Original) {
                 **text = original;
             } else if let Some(text) = value.downcast_mut::<SharedString>() {
                 *text = original;
+            } else if let Some(node) = value.downcast_mut::<MarkupText>() {
+                node.text = original;
             }
         }
         Original::Paragraph(original) => {
