@@ -391,19 +391,31 @@ impl Runtime {
 
         struct Guard<'a> {
             inner: &'a RuntimeInner,
-            /// Also discards any frame a panicking observer left behind.
-            outer: Vec<Vec<NodeKey>>,
+            /// The caller's tracking, if it holds any.
+            outer: Option<Vec<Vec<NodeKey>>>,
         }
 
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
-                *self.inner.tracking.borrow_mut() = std::mem::take(&mut self.outer);
+                let mut tracking = self.inner.tracking.borrow_mut();
+
+                match self.outer.take() {
+                    Some(outer) => *tracking = outer,
+                    // A panicking observer may have left a frame behind. The
+                    // stack keeps its capacity for the next flush.
+                    None => tracking.clear(),
+                }
+
                 self.inner.cleanups.borrow_mut().clear();
                 self.inner.flushing.set(false);
             }
         }
 
-        let outer = std::mem::take(&mut *self.inner.tracking.borrow_mut());
+        let outer = {
+            let mut tracking = self.inner.tracking.borrow_mut();
+
+            (!tracking.is_empty()).then(|| std::mem::take(&mut *tracking))
+        };
 
         let _guard = Guard {
             inner: &self.inner,

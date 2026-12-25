@@ -166,10 +166,14 @@ A handler is `|| …`, `|cx| …` or `|event, cx| …`, with the neutral events 
 
 ### Controls, roles and states
 
-- A `button` requires `on:click` and takes text and `{expression}` children. A
-  computed label follows the signals it reads and also names the button, unless
-  `aria-label` or `aria-labelledby` does. For markup inside a button use
-  `<div role="button" aria-label={…} on:click={…}>`.
+- A `button` requires `on:click`. Its text and `{expression}` children are its
+  label. A computed label follows the signals it reads and also names the
+  button, unless `aria-label` or `aria-labelledby` does.
+- A `button` can also hold markup, such as an icon and text or a whole card:
+  elements, `if`, `match`, `for`, components and `{children}`. Such a button
+  needs `aria-label` or `aria-labelledby`, lays its content out as a `div` does
+  (a column unless `flex-row`), and is one control, so put no button or input
+  inside it.
 - `<input>` is one line of text. `value` takes a `Signal<String>`; it needs
   `aria-label` or `aria-labelledby`, and accepts `placeholder` and `disabled`.
 - `role` accepts `button`, `checkbox`, `switch`, `link`, `heading`, `list`,
@@ -183,11 +187,39 @@ A handler is `|| …`, `|cx| …` or `|event, cx| …`, with the neutral events 
 - Buttons, inputs and elements with `on:click` take keyboard focus. Tab and
   Shift-Tab move it, and Enter and Space click.
 
+<!-- sample: tests/portable-matrix/src/guide.rs#button-markup -->
+
+```rust
+/// Markup in a button is laid out as in a `div`, and `aria-label` names it.
+#[rake::component]
+pub fn Star<B: Backend>(starred: Signal<bool>, cx: &mut Setup<B>) -> B::View {
+    let label = cx.memo(move |cx| if starred.get(cx) { "Unstar" } else { "Star" });
+
+    rake::view! { cx =>
+        <button
+            id="star"
+            aria-label={label.get(cx)}
+            class="flex flex-row items-center gap-2 px-3 py-2 rounded-control border border-line"
+            on:click={
+                move |cx| {
+                    starred.update(cx, |starred| *starred = !*starred);
+                }
+            }
+        >
+            <span class="text-accent">"★"</span>
+            <span>{label.get(cx)}</span>
+        </button>
+    }
+}
+```
+
 ### Differences from `view!`
 
-- A `<button>` is a plain box, not a centred flex row. Add
+- A `<button>` holding only text is a plain box, not a centred flex row. Add
   `flex flex-row items-center justify-center`.
-- A `role="button"` element needs `cursor-pointer`.
+- A `<button>` holding markup is a column unless it says `flex-row`. In `view!`
+  it stays a plain box.
+- A `role="button"` element needs `cursor-pointer`. A `<button>` has it.
 - A `<p>` or `<span>` is a flex row, so inline runs sit side by side. A
   paragraph of plain text needs `flex flex-col` to wrap.
 
@@ -335,9 +367,8 @@ impl Render for Toolbar {
 
 A change the host makes to portable signals while it renders reaches
 conditionals and loops once effects run. To show it in the same frame, call
-`rake::portable::gpui::runtime(cx).flush()` before `gpui::setup`. A flush
-during the setup drops the reads it has tracked, so the view no longer renders
-again when they change.
+`rake::portable::gpui::runtime(cx).flush()` after the change and before the
+`view!` that shows it. The flush leaves what `gpui::setup` is tracking alone.
 
 Plain `view!` still has the full GPUI syntax, for views that need none of this.
 
@@ -440,7 +471,9 @@ fn install_palette(window: &mut Window, cx: &mut App) {
 With `devtools`, the GPUI inspector lists the containers, buttons, inputs and
 text of portable components and of `view!(gpui)` markup, with their `id`, box,
 markup location, classes and handlers. A string from `{…}` in `view!(gpui)` is
-listed too. zgx has no inspection.
+listed too. A button reports its role, accessible name and focusability. Text
+reports its words as its name, and no role: GPUI gives a string no
+accessibility node, so a screen reader does not read it. zgx has no inspection.
 
 ## Run it
 
@@ -770,6 +803,7 @@ command renames both. There is no deprecation period.
 | --- | --- | --- | --- |
 | Scroll regions | scroll | one warning, no scrolling | one warning, no scrolling |
 | Box shadows | one warning, not painted | the same | the same |
+| Button paint | only its classes | zgx's button styles under its classes | only its classes |
 | Landmarks | reported | zgx has none: a named one is a group, an unnamed one is not reported | reported |
 | Changed keyed item | reactive nodes are kept and re-run | the row node is replaced; component state is kept | rebuilt under the same owner |
 | Context a component provides around its `{children}` | not seen by them | the same | the same |
@@ -787,4 +821,5 @@ that cannot take focus leaves focus where it was.
 Missing on every backend: textarea, selection and caret APIs, password and
 other input types, IME composition events, focus handles and autofocus, `<a>`
 with a destination, images and icons, `<label for>`, virtual lists, menus,
-tooltips, drag and drop, and a route or window contract for portable views.
+tooltips, drag and drop, a route or window contract for portable views, and, on
+GPUI, static text in the accessibility tree.
