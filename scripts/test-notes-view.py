@@ -33,7 +33,7 @@ if args.session and "notes.sidebar" not in nodes:
 for child, parent, tag in [
     ("notes.sidebar", "notes.workspace", "aside"),
     ("notes.collections", "notes.sidebar", "nav"),
-    ("notes.all", "notes.collections", "button"),
+    ("notes.all", "notes.collections", "div"),
     ("notes.list", "notes.workspace", "section"),
     ("notes.entries", "notes.list", "div"),
     ("notes.document", "notes.workspace", "main"),
@@ -48,7 +48,7 @@ for child, parent, tag in [
 for node in nodes.values():
     if node["semantic_id"].startswith("notes.note."):
         assert node["parent"] == nodes["notes.entries"]["id"], "Note rows must belong to the list"
-        assert node.get("view", {}).get("tag") == "button"
+        assert node.get("view", {}).get("tag") == "div"
         assert node["accessibility"]["role"] == "Button", node["semantic_id"]
         assert int(node["semantic_id"].rsplit(".", 1)[1]) > 0, node["semantic_id"]
 rows = [node for name, node in nodes.items() if name.startswith("notes.note.")]
@@ -64,5 +64,6 @@ assert nodes["notes.search"]["layout"]["x"] < nodes["notes.title"]["layout"]["x"
 assert nodes["notes.title"]["layout"]["y"] < nodes["notes.body"]["layout"]["y"]
 # Shared Input/Textarea mount as opaque GPUI children; their retained state and
 # accessibility adapters replace the snapshot's custom Editor entity wrapper.
-assert any(node.get("view", {}).get("tag") == "Text" for node in snapshot["elements"]), "Authored labels must have text children"
+# Portable text nodes carry their markup location, without a view tag.
+assert any(node.get("text") and node.get("source") for node in snapshot["elements"]), "Authored labels must have text children"
 print(f"Fieldnotes authored hierarchy verified: {len(snapshot['elements'])} captured nodes")

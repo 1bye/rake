@@ -11,6 +11,11 @@
 pub mod cases;
 pub mod guide;
 
+/// The screen of `examples/notes`. Its notebook and text editors stay in the
+/// GPUI host, so a case stands in for both.
+#[path = "../../../examples/notes/src/view/screen.rs"]
+pub mod notes;
+
 /// The screen of `examples/preview`, which its own crate builds for GPUI only.
 #[path = "../../../examples/preview/src/view.rs"]
 pub mod preview;
@@ -32,6 +37,7 @@ macro_rules! matrix_suite {
             migrated_component
             completed_components
             preview_screen
+            notes_screen
         );
     };
     (@cases $harness:ty; $($case:ident)+) => {

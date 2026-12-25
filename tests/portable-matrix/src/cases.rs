@@ -3,14 +3,21 @@
 //! Controls are reached by keyboard, so a case needs no knowledge of where a
 //! backend puts them.
 
+use std::rc::Rc;
+
 use portable_counter::{Counter, CounterProps};
 use portable_widgets::{Gallery, GalleryProps};
-use rake::portable::{Backend, Key, Setup};
+use rake::portable::{Backend, Cx, Key, Setup};
 use rake_view_conformance::{Harness, HarnessExt as _};
 
 use crate::completed::{Card, CardProps, Toggle, ToggleProps};
 use crate::converted::{Greeting, GreetingProps};
 use crate::guide::{Disclosure, DisclosureProps, Signup, SignupProps, Tally, TallyProps};
+
+use crate::notes::{
+    Collection, Dispatch, Editors, Intent, NoteRow, NotesScreen, NotesScreenProps, OpenNote, Screen,
+};
+
 use crate::preview::{PreviewScreen, PreviewScreenProps};
 
 fn mounted<H: Harness>(
@@ -215,4 +222,123 @@ pub fn preview_screen<H: Harness>() {
 
     assert_shows(&mut harness, "Backdrop: opaque");
     assert_shows(&mut harness, "Clicks: 1");
+}
+
+/// Two notes, the first of them pinned, with `open` in the editors.
+fn library(open: u64) -> Screen {
+    let row = |id: u64, title: &str| NoteRow {
+        id,
+        title: title.to_owned(),
+        preview: format!("Preview {id}"),
+        meta: format!("Meta {id}"),
+        pinned: id == 1,
+        selected: id == open,
+    };
+
+    Screen {
+        ready: true,
+        counts: [2, 1, 0],
+        rows: vec![row(1, "First note"), row(2, "Second note")],
+        open: Some(OpenNote {
+            id: open,
+            pinned: open == 1,
+            archived: false,
+            date: format!("Date {open}"),
+            counts: format!("Counts {open}"),
+        }),
+        ..Screen::default()
+    }
+}
+
+/// Stands in for the GPUI host: it keeps the notebook's state and writes down
+/// every intent.
+#[rake::component]
+fn NotesHost<B: Backend>(cx: &mut Setup<B>) -> B::View {
+    let screen = cx.signal(library(1));
+    let collection = cx.signal(Collection::All);
+    let log = cx.signal(String::new());
+
+    let send: Dispatch = Rc::new(move |intent: Intent, cx: &mut Cx| {
+        log.update(cx, |log| log.push_str(&format!("{intent:?};")));
+
+        match intent {
+            Intent::Open(id) => screen.set(cx, library(id)),
+            Intent::Pin(_) => {
+                screen.update(cx, |screen| {
+                    if let Some(open) = &mut screen.open {
+                        open.pinned = !open.pinned;
+                    }
+                });
+            }
+            _ => {}
+        }
+    });
+
+    rake::view! { cx =>
+        <div class="size-full flex flex-col">
+            <p>{log.get(cx)}</p>
+            <NotesScreen screen={screen} collection={collection} send={send.clone()} />
+        </div>
+    }
+}
+
+// A property cannot name the backend, so the host's editors are context.
+fn notes_host<B: Backend>(native: fn(&'static str) -> B::NativeView, cx: &mut Setup<B>) -> B::View {
+    cx.cx().provide(Editors::<B> {
+        search: Rc::new(move || native("Search field")),
+        title: Rc::new(move || native("Title field")),
+        body: Rc::new(move || native("Body field")),
+    });
+
+    rake::view! { portable cx =>
+        <NotesHost/>
+    }
+}
+
+/// `examples/notes`: a sidebar, a keyed note list and the open note, with the
+/// native editors between them.
+pub fn notes_screen<H: Harness + 'static>() {
+    let native = H::native_text;
+
+    let mut harness = mounted::<H>(move |cx| notes_host::<H::Backend>(native, cx));
+
+    for expected in [
+        "Fieldnotes",
+        "All notes",
+        "First note",
+        "Second note",
+        "\u{25c6}",
+        "Search field",
+        "Title field",
+        "Body field",
+        "Counts 1",
+        "Saved on this device",
+    ] {
+        assert_shows(&mut harness, expected);
+    }
+
+    // All, Pinned, Archive, New note.
+    activate(&mut harness, 4);
+    assert_shows(&mut harness, "NewNote;");
+
+    // About: local to the screen, so no intent.
+    activate(&mut harness, 1);
+    assert_shows(&mut harness, "A quiet place to think.");
+
+    // The second note. Its box changes under the control.
+    activate(&mut harness, 2);
+    assert_shows(&mut harness, "NewNote;Open(2);");
+    assert_shows(&mut harness, "Counts 2");
+
+    // Focus stayed on the row, so the next control is Save now.
+    activate(&mut harness, 1);
+    assert_shows(&mut harness, "Open(2);Save;");
+
+    // Pin, twice without moving: the button is the same element after its
+    // label changed.
+    activate(&mut harness, 1);
+    assert_shows(&mut harness, "\u{25c6} Pinned");
+    harness.press(Key::Enter);
+    assert_shows(&mut harness, "Save;Pin(2);Pin(2);");
+    assert_shows(&mut harness, "\u{25c7} Pin note");
 }
