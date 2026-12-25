@@ -108,6 +108,7 @@ pub fn inspect<E: IntoElement>(element: E) -> Inspected<E::Element> {
         scroll: None,
         definition: None,
         markup: None,
+        markup_text: false,
         view_key: None,
         style_reader: None,
         original_style: None,
@@ -136,6 +137,8 @@ pub struct Inspected<E: gpui::Element> {
     scroll: Option<gpui::ScrollHandle>,
     definition: Option<&'static authored::Definition>,
     markup: Option<Box<Markup>>,
+    /// Portable markup text, which is named by what it shows.
+    markup_text: bool,
     view_key: Option<ElementId>,
     style_reader: Option<fn(&mut E) -> gpui::StyleRefinement>,
     original_style: Option<gpui::StyleRefinement>,
@@ -251,6 +254,13 @@ impl<E: gpui::Element> Inspected<E> {
     pub(crate) fn markup(mut self, markup: Markup, style: Option<gpui::StyleRefinement>) -> Self {
         self.markup = Some(Box::new(markup));
         self.style = style;
+        self
+    }
+
+    /// Names this boundary by its text. A string has no accessibility role in
+    /// GPUI, so none is reported for it.
+    pub(crate) fn markup_text(mut self) -> Self {
+        self.markup_text = true;
         self
     }
 
@@ -806,6 +816,14 @@ impl<E: gpui::Element> gpui::Element for Inspected<E> {
             });
 
             metadata.message_key = key.map(|key| limited(key, 256, &mut a11y_truncated));
+
+            if self.markup_text
+                && metadata.name.is_none()
+                && let Some(text) = &text
+            {
+                metadata.name = Some(limited(text, 256, &mut a11y_truncated));
+                metadata.name_source = Some("text".into());
+            }
 
             (metadata, text)
         });

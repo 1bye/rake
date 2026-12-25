@@ -274,6 +274,34 @@ impl Backend for RecordBackend {
         )
     }
 
+    fn button_with_children(
+        cx: &mut Setup<Self>,
+        spec: ButtonSpec,
+        direction: Direction,
+        children: Vec<Self::View>,
+        events: EventHandlers,
+        _ext: Self::Ext,
+    ) -> Self::View {
+        let resolved = style::resolve(direction, &spec.style, cx.ambient());
+
+        element(
+            cx,
+            Element {
+                role: Some(spec.role()),
+                control: true,
+                semantics: spec.semantics,
+                kind: ElementKind::Button,
+                id: spec.id,
+                aria_label: spec.aria_label,
+                location: spec.location,
+                style: spec.style,
+                resolved,
+            },
+            children,
+            events,
+        )
+    }
+
     fn text_input(
         cx: &mut Setup<Self>,
         spec: TextInputSpec,

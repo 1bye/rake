@@ -2426,6 +2426,36 @@ pub mod portable {
             ext: Self::Ext,
         ) -> Self::View;
 
+        /// Builds a button around markup, such as an icon and text, or a card.
+        ///
+        /// Everything [`Self::button`] says applies. The children are laid out
+        /// as a container's are, along `direction` before class utilities.
+        /// `spec.label` is empty: the name is `spec.aria_label`, or
+        /// `spec.semantics.name` when it follows reactive state.
+        ///
+        /// The default skips the children with one warning per source site
+        /// and builds [`Self::button`] with the name as its label.
+        fn button_with_children(
+            cx: &mut Setup<Self>,
+            mut spec: ButtonSpec,
+            direction: Direction,
+            children: Vec<Self::View>,
+            events: EventHandlers,
+            ext: Self::Ext,
+        ) -> Self::View {
+            let _ = (direction, children);
+
+            warn_unsupported(Self::NAME, "button markup", &spec.location);
+
+            if let Some(name) = spec.semantics.name.clone() {
+                return Self::button(cx, spec.with_computed_label(name), events, ext);
+            }
+
+            spec.label = spec.aria_label.clone().unwrap_or_default();
+
+            Self::button(cx, spec, events, ext)
+        }
+
         /// Builds a single-line text field bound both ways to `value`.
         ///
         /// The field shows `value`, follows the application's writes to it,

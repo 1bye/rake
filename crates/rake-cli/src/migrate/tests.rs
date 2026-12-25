@@ -162,16 +162,19 @@ fn refuses_what_needs_a_person() {
     }
 }
 
-/// The listener and the markup inside are separate problems of one button.
+/// The listener and the missing name are separate problems of one button.
 #[test]
 fn a_refused_handler_does_not_hide_markup_in_a_button() {
     let text = messages(
-        "fn a() { view! { <button aria-label=\"Go\" on:click={cx.listener(Self::go)}><span>{label}</span></button> }; }\n",
+        "fn a() { view! { <button on:click={cx.listener(Self::go)}><span>{label}</span></button> }; }\n",
         &[],
     );
 
     assert!(text.contains("`cx.listener`"), "{text}");
-    assert!(text.contains("text and `{expression}` children"), "{text}");
+    assert!(
+        text.contains("needs aria-label or aria-labelledby"),
+        "{text}"
+    );
 }
 
 #[test]

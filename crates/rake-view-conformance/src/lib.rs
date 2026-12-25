@@ -341,6 +341,8 @@ macro_rules! conformance_suite {
             controls::roles_names_and_states_are_reported
             controls::states_and_computed_names_follow_signals
             controls::computed_button_labels_follow_signals
+            controls::buttons_with_markup_press_from_their_content
+            controls::button_markup_is_laid_out_and_named
             controls::disabled_controls_refuse_activation
             controls::disabled_controls_refuse_presses
             controls::tab_and_shift_tab_move_focus

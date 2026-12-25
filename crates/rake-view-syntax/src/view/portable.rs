@@ -586,6 +586,31 @@ pub(super) fn button_spec_tokens(
     })
 }
 
+/// What every portable button needs, whatever it holds.
+fn check_button(element: &Element) -> syn::Result<()> {
+    if !element
+        .attributes
+        .iter()
+        .any(|attribute| attribute.name == "on:click")
+    {
+        return Err(syn::Error::new_spanned(
+            &element.tag,
+            "portable buttons require on:click",
+        ));
+    }
+
+    for attribute in &element.attributes {
+        if attribute.name.starts_with("gpui:") {
+            return Err(syn::Error::new(
+                attribute.span,
+                "gpui: hooks need a concrete GPUI render; use `view!(gpui setup => …)` there, or the `<native>` element inside a backend-generic component",
+            ));
+        }
+    }
+
+    Ok(())
+}
+
 fn input_spec_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {
     let rake = lower.rake;
 
@@ -935,6 +960,10 @@ impl<'a> Lower<'a> {
             return self.inline_button(element).map(Expanded::single);
         }
 
+        if element.children.iter().any(|node| self.is_markup(node)) {
+            return self.markup_button(element);
+        }
+
         let rake = self.rake;
         let param = self.param;
         let cx = self.cx;
@@ -949,44 +978,17 @@ impl<'a> Lower<'a> {
                     label.push_str(&text.value());
                     parts.push(quote!(__rake_label.push_str(#text);));
                 }
-                Node::Expression(expression)
-                    if !self
-                        .children
-                        .is_some_and(|children| is_children_reference(expression, children)) =>
-                {
+                Node::Expression(expression) => {
                     computed = true;
                     parts.push(quote_spanned! {expression.span()=>
                         __rake_label.push_str(&#rake::portable::text_value(&(#expression)));
                     });
                 }
-                _ => {
-                    return Err(syn::Error::new_spanned(
-                        &element.tag,
-                        "portable buttons take text and `{expression}` children only; put markup in a `<div role=\"button\" aria-label={…} on:click={…}>`",
-                    ));
-                }
+                _ => unreachable!("a button with markup is lowered by `markup_button`"),
             }
         }
 
-        if !element
-            .attributes
-            .iter()
-            .any(|attribute| attribute.name == "on:click")
-        {
-            return Err(syn::Error::new_spanned(
-                &element.tag,
-                "portable buttons require on:click",
-            ));
-        }
-
-        for attribute in &element.attributes {
-            if attribute.name.starts_with("gpui:") {
-                return Err(syn::Error::new(
-                    attribute.span,
-                    "gpui: hooks need a concrete GPUI render; use `view!(gpui setup => …)` there, or the `<native>` element inside a backend-generic component",
-                ));
-            }
-        }
+        check_button(element)?;
 
         let events = events_tokens(self, element)?;
         let mut spec = button_spec_tokens(self, element, if computed { "" } else { &label })?;
@@ -1010,6 +1012,61 @@ impl<'a> Lower<'a> {
                 ::core::default::Default::default(),
             )
         }))
+    }
+
+    /// Whether a button child is more than a piece of the button's label.
+    fn is_markup(&self, node: &Node) -> bool {
+        match node {
+            Node::Text(_) => false,
+            Node::Expression(expression) => self
+                .children
+                .is_some_and(|children| is_children_reference(expression, children)),
+            _ => true,
+        }
+    }
+
+    /// Lowers a `<button>` with element children or control flow to
+    /// `Backend::button_with_children`.
+    fn markup_button(&mut self, element: &Element) -> syn::Result<Expanded> {
+        let rake = self.rake;
+        let param = self.param;
+        let cx = self.cx;
+
+        check_button(element)?;
+
+        // Text inside markup names nothing on every backend.
+        if attribute(element, "aria-label").is_none()
+            && attribute(element, "aria-labelledby").is_none()
+        {
+            return Err(syn::Error::new_spanned(
+                &element.tag,
+                "a portable button with markup inside needs aria-label or aria-labelledby",
+            ));
+        }
+
+        let events = events_tokens(self, element)?;
+        let spec = button_spec_tokens(self, element, "")?;
+        let layout = list_layout(self, element);
+        let outer = std::mem::replace(&mut self.list_layout, layout);
+        let children = self.expanded_children(&element.children);
+
+        self.list_layout = outer;
+
+        let vec = self.children_vec(&children?);
+
+        let direction = direction(self, element);
+
+        Ok(Expanded::single(quote! {{
+            let __rake_children = #vec;
+            <#param as #rake::portable::Backend>::button_with_children(
+                &mut *#cx,
+                #spec,
+                #direction.unwrap_or(#rake::portable::Direction::Column),
+                __rake_children,
+                #events,
+                ::core::default::Default::default(),
+            )
+        }}))
     }
 
     /// Lowers `<input>` to `Backend::text_input`, in both lowerings: the
