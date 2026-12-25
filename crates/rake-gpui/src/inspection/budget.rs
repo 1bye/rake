@@ -21,6 +21,18 @@ pub(super) fn size(value: &impl Serialize, limit: usize) -> usize {
     }
 }
 
+/// The serialized size itself. [`size`] rounds every float up to its widest
+/// spelling, which for a tree full of boxes overstates it by a third.
+pub(super) fn exact(value: &impl Serialize, limit: usize) -> usize {
+    let mut writer = Exact { bytes: 0, limit };
+
+    if serde_json::to_writer(&mut writer, value).is_ok() {
+        writer.bytes
+    } else {
+        limit.saturating_add(1)
+    }
+}
+
 struct Exact {
     bytes: usize,
     limit: usize,

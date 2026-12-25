@@ -209,33 +209,7 @@ impl Store {
     }
 
     pub(crate) fn snapshot(&self) -> Snapshot {
-        let full = self.full_snapshot();
-        let mut snapshot = Snapshot {
-            status: full.status,
-            capture: full.capture.clone(),
-            router_revision: full.router_revision,
-            locale: full.locale.clone(),
-            elements: Vec::new(),
-            omitted: full.omitted + full.elements.len().saturating_sub(TREE_PAGE_SIZE),
-            coverage: full.coverage.clone(),
-        };
-        let mut bytes = 4096;
-        for (index, element) in full.elements.iter().take(TREE_PAGE_SIZE).enumerate() {
-            let size = budget::size(element, MAX_SNAPSHOT_BYTES)
-                + full.details.get(index).map_or(0, snapshot::Details::bytes)
-                + 1;
-
-            if bytes + size >= MAX_SNAPSHOT_BYTES {
-                break;
-            }
-
-            bytes += size;
-            snapshot.elements.push(full.element(index));
-        }
-
-        snapshot.omitted += full.elements.len().min(TREE_PAGE_SIZE) - snapshot.elements.len();
-
-        snapshot
+        self.full_snapshot().reply()
     }
 
     pub(crate) fn window_page(

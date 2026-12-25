@@ -23,7 +23,7 @@ pub const MAX_ELEMENTS: usize = 8192;
 pub const TREE_PAGE_SIZE: usize = 256;
 /// Retained capture budget; transport responses remain independently bounded.
 pub const MAX_CAPTURE_BYTES: usize = 32 * 1024 * 1024;
-/// Maximum serialized snapshot size, below the transport's 1 MiB limit.
+/// Maximum serialized size of one tree reply, below the transport's 1 MiB limit.
 pub const MAX_SNAPSHOT_BYTES: usize = 512 * 1024;
 /// Maximum serialized resolved style per boundary, within the total snapshot budget.
 pub const MAX_RESOLVED_STYLE_BYTES: usize = 16 * 1024;
@@ -504,8 +504,10 @@ pub enum TextEdit {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Accessibility {
     /// AccessKit role spelling; None for a non-semantic inspection boundary.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
     /// GPUI label, including macro-generated control names; no name is inferred by the inspector.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
     /// Bounded accessible name from an explicit label, text, or captured descendants.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -524,6 +526,7 @@ pub struct Accessibility {
     #[serde(default, skip_serializing_if = "serde_json::Map::is_empty")]
     pub states: serde_json::Map<String, Value>,
     /// Explicit accessible description; text/value/password content is not collected.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     /// Whether GPUI marks this node disabled.
     pub disabled: bool,
@@ -532,14 +535,19 @@ pub struct Accessibility {
     /// GPUI exposes a focus action, excluding disabled nodes.
     pub focusable: bool,
     /// Actual keyboard focus, when its handle is registered.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub focused: Option<bool>,
     /// Whether this registered handle contains the current focus.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub contains_focus: Option<bool>,
     /// Current registered focus handle's tab index, otherwise unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tab_index: Option<isize>,
     /// Current registered handle's tab-stop flag, otherwise unknown.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub tab_stop: Option<bool>,
     /// Order among captured known tab stops; excludes opaque nodes and private tab groups.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub captured_tab_order: Option<usize>,
     /// Actions the real GPUI node advertises; no callback evaluation is supported.
     pub actions: Vec<String>,
