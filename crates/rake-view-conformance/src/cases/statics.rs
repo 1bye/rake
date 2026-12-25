@@ -102,6 +102,7 @@ pub fn landmark_roles_are_exposed<H: Harness>(h: &mut H) -> Outcome {
     h.mount(landmarks::<H::Backend>);
 
     let nodes = nodes(h)?;
+
     let roles = [
         "banner",
         "complementary",
