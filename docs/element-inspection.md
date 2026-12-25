@@ -119,12 +119,16 @@ They list authored declarations, including inline paragraph declarations and unt
 
 Generated macro site IDs and explicit loop keys keep presentation identities without changing GPUI state IDs. Component keys accept `ElementId`, strings, common integer keys, common named-integer tuples and UUIDs. Other typed `id` properties are accepted but provide no inspection key, and duplicate unkeyed sites stay ambiguous. Use `ElementId` for custom component keys when identity must survive reordering.
 
-Each resolved style, including layers, is bounded to 16 KiB and the remaining snapshot budget. If it doesn't fit, `resolved` is omitted and `metadata_truncated` is true, while the boundary and authored metadata stay. Chrome’s **Computed** tab refreshes while the exact ID is live, and **Styles** keeps the authored refinements.
+Each resolved style, including layers, is bounded to 16 KiB and the capture budget. Chrome’s **Computed** tab refreshes while the exact ID is live, and **Styles** keeps the authored refinements.
+
+`InspectTree`, which `rake ctl inspect tree` reads, answers with the whole tree in one reply below 512 KiB. To fit, its resolved styles carry no `default` layer (a property that no other layer lists is a default) and no unset properties. Boundaries go in first. If their resolved styles don't all fit, `resolved` is left off the later ones and their `metadata_truncated` is true; `inspect element` still returns them. Boundaries are dropped only when they don't fit without styles, and `omitted` counts them. In either case `coverage` starts by saying so. `InspectElement` returns the full style.
+
+Unset accessibility fields, such as `role` or `focused`, are absent from every reply, not `null`.
 
 | Limit | Value |
 | --- | --- |
 | Nodes | 8192, within a 32 MiB serialized metadata budget. Omitted nodes are counted |
-| Paged responses | Below 512 KiB, within the 1 MiB transport frame |
+| Tree replies | Below 512 KiB, within the 1 MiB transport frame. A page holds at most 256 boundaries |
 | Semantic IDs and type names | 256 UTF-8 bytes |
 | Source paths | 512 bytes |
 | Authored style data | 4 KiB per node. Oversized styles are unavailable |

@@ -24,6 +24,7 @@ else:
 
 snapshot = capture["value"]
 assert snapshot["status"] == "captured", snapshot["status"]
+assert snapshot["omitted"] == 0, snapshot["coverage"]
 nodes = {node["semantic_id"]: node for node in snapshot["elements"] if node.get("semantic_id")}
 if args.session and "notes.sidebar" not in nodes:
     runtime = json.loads(subprocess.check_output([str(cli), "ctl", "--instance", args.instance,
@@ -64,10 +65,11 @@ assert nodes["notes.search"]["layout"]["x"] < nodes["notes.title"]["layout"]["x"
 assert nodes["notes.title"]["layout"]["y"] < nodes["notes.body"]["layout"]["y"]
 # Shared Input/Textarea mount as opaque GPUI children; their retained state and
 # accessibility adapters replace the snapshot's custom Editor entity wrapper.
-# Portable text nodes carry their markup location, without a view tag. GPUI gives
-# them no role, and the inspector names them from their text.
+# Portable text nodes carry their markup location, without a view tag. They are
+# labels, which the inspector names from their text.
 assert any(
-    node.get("text") and node.get("source") and node["accessibility"].get("name_source") == "text"
+    node.get("text") and node.get("source") and node["accessibility"].get("role") == "Label"
+    and node["accessibility"].get("name_source") == "text"
     for node in snapshot["elements"]
 ), "Authored labels must have named text children"
 for button in ["notes.new", "notes.save", "notes.pin", "notes.all"]:

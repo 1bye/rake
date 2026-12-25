@@ -1645,9 +1645,23 @@ gap.
   style. It is now reported inside that view, which also covers `view!(gpui)`
   elements with `on:focus`. Markup text is named by its words.
 
-Still open: GPUI has no accessibility node for a string, so portable static text
-is not in the platform accessibility tree, and the inspector reports no role for
-it. `view!` wraps its text in `gpui::Text`, which needs a stable id for each
-node. Doing the same for portable text changes the mount path and needs its own
-measurement.
+- **Strings in the accessibility tree.** GPUI has no node for a bare string, so
+  portable text was missing from the platform tree. A portable string now builds
+  the `gpui::Text` that `view!` uses, under an id from its slot (computed text)
+  or its owner, location and occurrence (fixed text). It does so only on frames
+  where `Window::is_a11y_active` holds, so other frames pay no id. With 100 and
+  1,000 `function_components` rows, mount and update allocations and live memory
+  are unchanged, with computed text and with a fixed string added to each row.
+  The cost while a screen reader is attached is not measured. Checked against
+  AT-SPI with `examples/notes`, which had no label nodes before and 33 after.
+- **Inspector capture size.** `InspectTree` is one reply under 512 KiB and held
+  256 boundaries at most. Its budget counted every float as 32 bytes, so it
+  dropped boundaries from about 380 KB of JSON. It now measures the reply, omits
+  the default style layer and unset values, gives up resolved styles before
+  boundaries and has no boundary count of its own. `coverage` starts by naming
+  anything left out. Notes with five notes went from 23 boundaries missing to
+  none.
+
+Still open: a portable `<p>` or `<h1>` has a label for each piece of text, where
+`view!` composes one, and a portable heading is not named by its text.
 
