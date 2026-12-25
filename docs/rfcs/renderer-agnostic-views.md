@@ -1157,7 +1157,8 @@ Limits of `view!` and `#[component]` that shaped the API:
 
 - A built `B::View` cannot be spliced into markup, so widgets that take views
   are functions and only components accept `{children}`.
-- `class` must be a literal, and a button takes static text only.
+- `class` must be a literal. A button took static text only; it now takes
+  computed labels and markup.
 - A component tag needs its generated `Props` type in scope and every field
   set. Boxed event props cannot be `Clone`, and `list` is generic in more than
   the backend, so it has no tag.
@@ -1603,16 +1604,15 @@ Friction, roughly by cost:
 - No conditional classes or selected state. Notes writes the box twice under
   `if`, inside an element that stays put so that focus does.
 - A changed keyed item is rebuilt on zgx and record, which loses focus.
-- `flush` during `gpui::setup` clears the host's tracking. Only a debug warning
-  says so.
+- `flush` during `gpui::setup` cleared the host's tracking, and only a debug
+  warning said so. *Resolved, see the follow-ups below.*
 - `<p>` is a flex row and `<button>` is not centred, unlike `view!`. Wrapped
   text stopped wrapping until notes asked for `flex-col`.
 - A one-argument handler wrapped in a block, `{ let x = …; move |cx| … }`, is
   taken for two arguments and fails to compile. `move |_, cx|` works.
-- The inspector reports no role, name or keyboard focus for portable
-  `<button>` elements and text, and no view tag for text. Keyboard focus itself
-  works.
-  `scripts/test-notes-view.py` changed for the tags.
+- The inspector reported no role, name or keyboard focus for portable
+  `<button>` elements and text. *Resolved, see the follow-ups below.* Text
+  still has no view tag.
 - zgx 0.1.3 has no landmark roles.
 
 The 1,000-row mount was measured again with temporary switches in
@@ -1628,4 +1628,26 @@ is the cost of painting every row, and plain pays it too: about 2 ms and 2.25 MB
 on both. Giving the plain row a flex column, as a portable `div` is, added about
 0.5 ms and 5 allocations a row. The flex box explains little of the remaining
 gap.
+
+### Follow-ups from the notes migration (resolved)
+
+- **Flush during a setup.** `Runtime::flush` cleared the whole tracking stack
+  when it returned, including a frame the caller had opened with `Cx::track`,
+  which is how `gpui::setup` follows what a render reads. A flush now sets the
+  caller's frames aside and restores them.
+- **Markup in a `<button>`.** `Backend::button_with_children` takes element
+  children on GPUI, zgx and record. Its default, for other backends, warns and
+  builds a text button from the name. Such a button needs `aria-label` or
+  `aria-labelledby`, and is laid out as a container. Text-only buttons are
+  unchanged. Notes' cards and collection entries are `<button>` again.
+- **Inspector.** A portable button was wrapped in a view that reports focus
+  changes before the inspector saw it, so the boundary had no role, name or
+  style. It is now reported inside that view, which also covers `view!(gpui)`
+  elements with `on:focus`. Markup text is named by its words.
+
+Still open: GPUI has no accessibility node for a string, so portable static text
+is not in the platform accessibility tree, and the inspector reports no role for
+it. `view!` wraps its text in `gpui::Text`, which needs a stable id for each
+node. Doing the same for portable text changes the mount path and needs its own
+measurement.
 

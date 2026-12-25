@@ -381,22 +381,46 @@ impl Runtime {
 
     /// Runs dirty memos, resource inputs, and effects in creation order until
     /// the runtime is clean. Writes made by observers join the same flush.
+    ///
+    /// A caller may be collecting reads with [`Cx::track`]: its tracking is set
+    /// aside, so it neither gains the observers' reads nor loses its own.
     pub fn flush(&self) {
         if self.inner.batch_depth.get() != 0 || self.inner.flushing.replace(true) {
             return;
         }
 
-        struct Guard<'a>(&'a RuntimeInner);
+        struct Guard<'a> {
+            inner: &'a RuntimeInner,
+            /// The caller's tracking, if it holds any.
+            outer: Option<Vec<Vec<NodeKey>>>,
+        }
 
         impl Drop for Guard<'_> {
             fn drop(&mut self) {
-                self.0.tracking.borrow_mut().clear();
-                self.0.cleanups.borrow_mut().clear();
-                self.0.flushing.set(false);
+                let mut tracking = self.inner.tracking.borrow_mut();
+
+                match self.outer.take() {
+                    Some(outer) => *tracking = outer,
+                    // A panicking observer may have left a frame behind. The
+                    // stack keeps its capacity for the next flush.
+                    None => tracking.clear(),
+                }
+
+                self.inner.cleanups.borrow_mut().clear();
+                self.inner.flushing.set(false);
             }
         }
 
-        let _guard = Guard(&self.inner);
+        let outer = {
+            let mut tracking = self.inner.tracking.borrow_mut();
+
+            (!tracking.is_empty()).then(|| std::mem::take(&mut *tracking))
+        };
+
+        let _guard = Guard {
+            inner: &self.inner,
+            outer,
+        };
 
         loop {
             let id = {
@@ -2354,6 +2378,42 @@ mod tests {
         tracked.set(&runtime.root_cx(), 1);
         runtime.flush();
         assert_eq!(runs.get(), 2);
+    }
+
+    #[test]
+    fn flushing_keeps_the_callers_tracking() {
+        let runtime = Runtime::new();
+        let mut root = runtime.root_cx();
+        let before = root.signal(0_u32);
+        let after = root.signal(0_u32);
+        let effect_only = root.signal(0_u32);
+        let changes = Rc::new(Cell::new(0));
+
+        root.effect(move |cx| {
+            effect_only.get(cx);
+        });
+
+        let subscribe = || {
+            let tracking = root.track();
+
+            before.get(&root);
+            runtime.flush();
+            after.get(&root);
+
+            let changes = Rc::clone(&changes);
+
+            tracking.subscribe(move || changes.set(changes.get() + 1))
+        };
+
+        for (written, expected) in [(before, 1), (after, 2), (effect_only, 2)] {
+            let subscription = subscribe();
+
+            written.update(&root, |value| *value += 1);
+            runtime.flush();
+            drop(subscription);
+
+            assert_eq!(changes.get(), expected);
+        }
     }
 
     #[test]

@@ -1154,6 +1154,51 @@ fn apply_zgx_semantics(
 /// The zgx backend type for portable components.
 pub struct ZgxBackend;
 
+/// Styles, names and wires the zgx button around its content.
+fn build_button(
+    cx: &mut Setup<ZgxBackend>,
+    spec: ButtonSpec,
+    events: EventHandlers,
+    mut view: View,
+) -> View {
+    let runtime = cx.cx().runtime();
+    let ncx = cx.cx().clone();
+    let zgx = cx.ambient().clone();
+
+    view = apply_zgx_style(cx.cx(), &zgx, view, &spec.style);
+
+    let authored_background = spec.style.items.iter().any(|item| {
+        matches!(
+            item.property,
+            StyleProperty::Background(_) | StyleProperty::ThemedBackground(_)
+        )
+    });
+
+    // zgx's default button styles repaint the background on hover and
+    // press. As on the web, an authored background wins over them.
+    view = apply_zgx_variants(cx.cx(), &zgx, view, &spec.style, authored_background);
+
+    if let Some(id) = spec.id.clone() {
+        view = view.id(id);
+    }
+
+    let role = spec.semantics.role;
+
+    // The id is an identity, never the accessible name.
+    let label = spec.aria_label.unwrap_or(spec.label);
+
+    let view = apply_zgx_semantics(cx, view, role, Some(label), &spec.semantics);
+
+    // The button keeps its own role unless one was authored.
+    let view = if role.is_none() {
+        view.role(zgx::semantics::Role::Button)
+    } else {
+        view
+    };
+
+    attach_events(view, events, None, ncx, runtime)
+}
+
 impl Backend for ZgxBackend {
     type View = View;
     type NativeView = View;
@@ -1301,43 +1346,27 @@ impl Backend for ZgxBackend {
             Some(label) => Self::bound_text(cx, spec.location.clone(), move |cx| label.get(cx)),
             None => compose::text(spec.label.clone()),
         };
-        let runtime = cx.cx().runtime();
-        let ncx = cx.cx().clone();
-        let zgx = cx.ambient().clone();
-        let mut view = compose::button().child(text);
 
-        view = apply_zgx_style(cx.cx(), &zgx, view, &spec.style);
+        build_button(cx, spec, events, compose::button().child(text))
+    }
 
-        let authored_background = spec.style.items.iter().any(|item| {
-            matches!(
-                item.property,
-                StyleProperty::Background(_) | StyleProperty::ThemedBackground(_)
-            )
-        });
+    fn button_with_children(
+        cx: &mut Setup<Self>,
+        spec: ButtonSpec,
+        direction: Direction,
+        children: Vec<Self::View>,
+        events: EventHandlers,
+        _ext: Self::Ext,
+    ) -> Self::View {
+        // A zgx button is a centred row. Markup is laid out as in a container.
+        let view = compose::button().items_stretch().justify_start();
 
-        // zgx's default button styles repaint the background on hover and
-        // press. As on the web, an authored background wins over them.
-        view = apply_zgx_variants(cx.cx(), &zgx, view, &spec.style, authored_background);
-
-        if let Some(id) = spec.id.clone() {
-            view = view.id(id);
-        }
-
-        let role = spec.semantics.role;
-
-        // The id is an identity, never the accessible name.
-        let label = spec.aria_label.unwrap_or(spec.label);
-
-        let view = apply_zgx_semantics(cx, view, role, Some(label), &spec.semantics);
-
-        // The button keeps its own role unless one was authored.
-        let view = if role.is_none() {
-            view.role(zgx::semantics::Role::Button)
-        } else {
-            view
+        let view = match direction {
+            Direction::Column => view.flex_col(),
+            _ => view,
         };
 
-        attach_events(view, events, None, ncx, runtime)
+        build_button(cx, spec, events, view.children(children))
     }
 
     fn text_input(

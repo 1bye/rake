@@ -145,6 +145,30 @@ pub fn Disclosure<B: Backend>(open: Signal<bool>, cx: &mut Setup<B>) -> B::View 
 }
 // end snippet
 
+// snippet:button-markup
+/// Markup in a button is laid out as in a `div`, and `aria-label` names it.
+#[rake::component]
+pub fn Star<B: Backend>(starred: Signal<bool>, cx: &mut Setup<B>) -> B::View {
+    let label = cx.memo(move |cx| if starred.get(cx) { "Unstar" } else { "Star" });
+
+    rake::view! { cx =>
+        <button
+            id="star"
+            aria-label={label.get(cx)}
+            class="flex flex-row items-center gap-2 px-3 py-2 rounded-control border border-line"
+            on:click={
+                move |cx| {
+                    starred.update(cx, |starred| *starred = !*starred);
+                }
+            }
+        >
+            <span class="text-accent">"★"</span>
+            <span>{label.get(cx)}</span>
+        </button>
+    }
+}
+// end snippet
+
 // snippet:children-after
 #[rake::component]
 pub fn Card<B: Backend>(

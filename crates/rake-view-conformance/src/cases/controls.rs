@@ -546,3 +546,147 @@ pub fn computed_button_labels_follow_signals<H: Harness>(harness: &mut H) -> Out
 
     Ok(())
 }
+
+#[derive(Clone, Copy)]
+struct Card {
+    pressed: Signal<u32>,
+    unread: Signal<u32>,
+    off: Signal<bool>,
+}
+
+fn cards<B: Backend>(cx: &mut Setup<B>, card: Card) -> B::View {
+    let Card {
+        pressed,
+        unread,
+        off,
+    } = card;
+
+    rake::view! { portable cx =>
+        <div class="flex flex-col">
+            <button
+                aria-label="Open card"
+                disabled={off.get(cx)}
+                on:click={
+                    move |cx| {
+                        pressed.update(cx, |pressed| *pressed += 1);
+                    }
+                }
+            >
+                <div class="bg-accent w-20 h-6"></div>
+                <span>"Title"</span>
+                if unread.get(cx) > 0 {
+                    <div class="bg-danger w-20 h-6"></div>
+                }
+                <span>{format!("{} unread", unread.get(cx))}</span>
+            </button>
+            <button
+                aria-label={format!("Star {}", unread.get(cx))}
+                class="flex flex-row"
+                on:click={move || {}}
+            >
+                <div class="bg-line w-6 h-6"></div>
+                <div class="bg-ink-muted w-6 h-6"></div>
+            </button>
+        </div>
+    }
+}
+
+fn mount_cards<H: Harness>(harness: &mut H) -> Card {
+    let card = Card {
+        pressed: harness.cx().signal(0),
+        unread: harness.cx().signal(2),
+        off: harness.cx().signal(false),
+    };
+
+    harness.mount(move |cx| cards(cx, card));
+
+    card
+}
+
+/// The names of the buttons, sorted.
+fn button_names<H: Harness>(harness: &mut H) -> Result<Vec<String>, String> {
+    let mut names = harness
+        .accessibility()
+        .ok_or("no accessibility tree is exposed headlessly")?
+        .into_iter()
+        .filter(|node| node.role == "button")
+        .map(|node| node.name)
+        .collect::<Vec<_>>();
+
+    names.sort_unstable();
+
+    Ok(names)
+}
+
+pub fn buttons_with_markup_press_from_their_content<H: Harness>(harness: &mut H) -> Outcome {
+    let card = mount_cards(harness);
+
+    harness.click_marked(ThemeColor::Accent, 0)?;
+    ensure_eq!(
+        card.pressed.get(&harness.cx()),
+        1,
+        "a click on the content presses the button"
+    );
+
+    harness.press(Key::Enter);
+    harness.press(Key::Space);
+    ensure_eq!(
+        card.pressed.get(&harness.cx()),
+        3,
+        "Enter and Space press the focused button"
+    );
+
+    card.off.set(&harness.cx(), true);
+    harness.settle();
+    harness.click_marked(ThemeColor::Accent, 0)?;
+    harness.press(Key::Enter);
+    ensure_eq!(card.pressed.get(&harness.cx()), 3, "disabled presses");
+
+    Ok(())
+}
+
+pub fn button_markup_is_laid_out_and_named<H: Harness>(harness: &mut H) -> Outcome {
+    let card = mount_cards(harness);
+
+    ensure!(harness.has_text("Title"), "the content is not presented");
+    ensure!(
+        harness.has_text("2 unread"),
+        "bound content is not presented"
+    );
+    ensure_eq!(
+        button_names(harness)?,
+        ["Open card", "Star 2"],
+        "each button is one named button"
+    );
+
+    let above = harness.marked(ThemeColor::Accent);
+    let below = harness.marked(ThemeColor::Danger);
+    let left = harness.marked(ThemeColor::Line);
+    let right = harness.marked(ThemeColor::InkMuted);
+
+    ensure!(
+        above.len() == 1 && below.len() == 1 && left.len() == 1 && right.len() == 1,
+        "the content is not painted: {above:?} {below:?} {left:?} {right:?}"
+    );
+    let stacked = below[0].y >= above[0].y + above[0].height;
+    let beside = right[0].x >= left[0].x + left[0].width && right[0].y == left[0].y;
+
+    ensure!(stacked, "markup is a column: {above:?} {below:?}");
+    ensure!(beside, "`flex-row` makes it a row: {left:?} {right:?}");
+
+    card.unread.set(&harness.cx(), 0);
+    harness.settle();
+
+    ensure!(harness.has_text("0 unread"), "bound content is stale");
+    ensure!(
+        harness.marked(ThemeColor::Danger).is_empty(),
+        "a branch inside a button did not follow its condition"
+    );
+    ensure_eq!(
+        button_names(harness)?,
+        ["Open card", "Star 0"],
+        "a computed name follows its signal"
+    );
+
+    Ok(())
+}

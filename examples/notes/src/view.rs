@@ -828,8 +828,7 @@ impl Render for NotesView {
 
         screen.set_if_changed(&self.neutral, next);
         // Conditionals and rows follow through effects. Run them now, so this
-        // frame already shows the new state. This has to come before the setup:
-        // a flush during it drops the reads it has tracked.
+        // frame already shows the new state.
         rake::portable::gpui::runtime(cx).flush();
 
         let editors = self.editors(cx);

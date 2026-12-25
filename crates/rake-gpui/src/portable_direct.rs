@@ -657,15 +657,16 @@ fn text_element(text: String) -> AnyElement {
     SharedString::from(text).into_any_element()
 }
 
-/// Reports one markup element to the inspector, under its authored `id` and at
+/// Reports one markup text to the inspector, under its authored `id` and at
 /// its authored location. Without devtools this only erases the type.
 fn boundary(
     element: impl IntoElement,
     id: Option<String>,
     location: &SourceLocation,
 ) -> AnyElement {
-    let element =
-        inspection::inspect(element).authored_at(&location.file, location.line, location.column);
+    let element = inspection::inspect(element)
+        .authored_at(&location.file, location.line, location.column)
+        .markup_text();
 
     match id {
         Some(id) => element.semantic_id(id).into_any_element(),
@@ -1665,67 +1666,37 @@ impl Backend for GpuiDirectBackend {
         events: EventHandlers,
         _ext: Self::Ext,
     ) -> Self::View {
-        let role = accesskit_role(spec.role());
-        let values = semantic_values(cx, &spec.semantics, &spec.location);
-        let disabled = values.disabled == Some(true);
+        build_button(cx, spec, events, |cx, spec| {
+            let content = match spec.computed_label.take() {
+                Some(label) => Self::bound_text(cx, spec.location.clone(), move |cx| label.get(cx)),
+                None => boundary(
+                    SharedString::from(std::mem::take(&mut spec.label)),
+                    None,
+                    &spec.location,
+                ),
+            };
 
-        let described = Described::new(
-            Some(ElementKind::Button),
-            spec.id.as_deref(),
-            spec.class.as_deref(),
-            &spec.style,
-            events.names(),
-            &spec.location,
-        );
+            div().child(content)
+        })
+    }
 
-        let id = element_id(cx, spec.id, &spec.location);
+    fn button_with_children(
+        cx: &mut Setup<Self>,
+        spec: ButtonSpec,
+        direction: Direction,
+        children: Vec<Self::View>,
+        events: EventHandlers,
+        _ext: Self::Ext,
+    ) -> Self::View {
+        build_button(cx, spec, events, |_, _| {
+            let element = match direction {
+                Direction::Row => div().flex().flex_row(),
+                Direction::Column => div().flex().flex_col(),
+                _ => div().flex(),
+            };
 
-        let label = values
-            .name
-            .clone()
-            .or(spec.aria_label)
-            .or_else(|| Some(spec.label.clone()).filter(|label| !label.is_empty()));
-
-        let ncx = cx.cx().clone();
-        let ambient = cx.ambient().clone();
-        let focus_key = format!("{}/{id}", scoped_id(&ncx, &spec.location.display()));
-        let theme = rake_theme::resolve(cx.cx());
-
-        let mut element = div();
-
-        element = match spec.computed_label {
-            Some(label) => element.child(Self::bound_text(cx, spec.location.clone(), move |cx| {
-                label.get(cx)
-            })),
-            None => element.child(boundary(
-                SharedString::from(spec.label),
-                None,
-                &spec.location,
-            )),
-        };
-
-        if !disabled {
-            element = element.cursor_pointer();
-        }
-
-        let element = apply_style(element, &spec.style, &theme)
-            .id(id)
-            // Focusable, so the keyboard can reach and activate it.
-            .focusable()
-            .tab_stop(!disabled);
-
-        let element = apply_variants(element, &spec.style, &theme, disabled);
-        let element = apply_semantics(element, Some(role), None, label, &values);
-
-        ambient.log_accessibility(&element, disabled);
-
-        let dispatch = Dispatch::new(Rc::new(RefCell::new(events)), &ncx, &ambient)
-            .refusing(spec.semantics.disabled);
-
-        let mut element = listen(element, &dispatch);
-        let described = described.styled(&mut element);
-
-        described.report(observe_focus(element, focus_key, &dispatch))
+            element.children(children)
+        })
     }
 
     fn text_input(
@@ -1814,6 +1785,66 @@ impl Backend for GpuiDirectBackend {
 
         conditional_materialized(&conditional, ncx)
     }
+}
+
+/// One button around the element `content` returns, which carries the
+/// button's box.
+fn build_button(
+    cx: &mut Setup<GpuiDirectBackend>,
+    mut spec: ButtonSpec,
+    events: EventHandlers,
+    content: impl FnOnce(&mut Setup<GpuiDirectBackend>, &mut ButtonSpec) -> Div,
+) -> AnyElement {
+    let role = accesskit_role(spec.role());
+    let values = semantic_values(cx, &spec.semantics, &spec.location);
+    let disabled = values.disabled == Some(true);
+
+    let described = Described::new(
+        Some(ElementKind::Button),
+        spec.id.as_deref(),
+        spec.class.as_deref(),
+        &spec.style,
+        events.names(),
+        &spec.location,
+    );
+
+    let id = element_id(cx, spec.id.take(), &spec.location);
+
+    let name = values
+        .name
+        .clone()
+        .or_else(|| spec.aria_label.take())
+        .or_else(|| Some(spec.label.clone()).filter(|label| !label.is_empty()));
+
+    let ncx = cx.cx().clone();
+    let ambient = cx.ambient().clone();
+    let focus_key = format!("{}/{id}", scoped_id(&ncx, &spec.location.display()));
+    let theme = rake_theme::resolve(cx.cx());
+
+    let mut element = content(cx, &mut spec);
+
+    if !disabled {
+        element = element.cursor_pointer();
+    }
+
+    let element = apply_style(element, &spec.style, &theme)
+        .id(id)
+        // Focusable, so the keyboard can reach and activate it.
+        .focusable()
+        .tab_stop(!disabled);
+
+    let element = apply_variants(element, &spec.style, &theme, disabled);
+    let element = apply_semantics(element, Some(role), None, name, &values);
+
+    ambient.log_accessibility(&element, disabled);
+
+    let dispatch = Dispatch::new(Rc::new(RefCell::new(events)), &ncx, &ambient)
+        .refusing(spec.semantics.disabled);
+
+    let mut element = listen(element, &dispatch);
+    let described = described.styled(&mut element);
+
+    observe_focus(element, focus_key, &dispatch, described)
 }
 
 fn keyed_node<T, K>(
@@ -2192,6 +2223,42 @@ mod tests {
                         Default::default(),
                     );
 
+                    let watched = GpuiDirectBackend::button(
+                        setup,
+                        ButtonSpec {
+                            id: Some("watched".into()),
+                            label: "Watched".into(),
+                            location: SourceLocation::new("markup.rs", 19, 9),
+                            ..ButtonSpec::default()
+                        },
+                        EventHandlers {
+                            on_click: Some(Box::new(|_, _| {})),
+                            on_focus: Some(Box::new(|_, _| {})),
+                            ..EventHandlers::default()
+                        },
+                        Default::default(),
+                    );
+
+                    let caption = GpuiDirectBackend::located_text(
+                        setup,
+                        SourceLocation::new("markup.rs", 23, 13),
+                        "Card words",
+                    );
+
+                    let open = GpuiDirectBackend::button_with_children(
+                        setup,
+                        ButtonSpec {
+                            id: Some("open".into()),
+                            aria_label: Some("Open card".into()),
+                            location: SourceLocation::new("markup.rs", 21, 9),
+                            ..ButtonSpec::default()
+                        },
+                        Direction::Column,
+                        vec![caption],
+                        EventHandlers::click(|_, _| {}),
+                        Default::default(),
+                    );
+
                     // What `view!(gpui …)` emits for one element and child.
                     let mut spec = styled("gap-2", "inline");
 
@@ -2215,7 +2282,7 @@ mod tests {
                     GpuiDirectBackend::container(
                         setup,
                         card,
-                        vec![text, fixed, save, inline],
+                        vec![text, fixed, save, inline, watched, open],
                         EventHandlers::default(),
                         Default::default(),
                     )
@@ -2247,13 +2314,44 @@ mod tests {
 
         assert_eq!(line(text), ("markup.rs".to_owned(), 9));
 
-        for (words, written) in [("Fixed words", 11), ("Save", 13), ("Inline words", 17)] {
+        for (words, written) in [
+            ("Fixed words", 11),
+            ("Save", 13),
+            ("Inline words", 17),
+            ("Watched", 19),
+            ("Card words", 23),
+        ] {
             let text = elements
                 .iter()
                 .find(|element| element.text.as_deref() == Some(words))
                 .unwrap_or_else(|| panic!("the text {words}"));
 
             assert_eq!(line(text), ("markup.rs".to_owned(), written), "{words}");
+
+            let a11y = text.accessibility.as_ref().expect("accessibility");
+
+            assert_eq!(a11y.name.as_deref(), Some(words), "{words}");
+            assert_eq!(a11y.name_source.as_deref(), Some("text"), "{words}");
+            assert_eq!(a11y.role, None, "GPUI gives a string no role");
+            assert!(!a11y.focusable, "{words}");
+        }
+
+        for (id, name) in [
+            ("save", "Save"),
+            ("watched", "Watched"),
+            ("open", "Open card"),
+        ] {
+            let element = elements
+                .iter()
+                .find(|element| element.semantic_id.as_deref() == Some(id))
+                .unwrap_or_else(|| panic!("the button {id}"));
+
+            let a11y = element.accessibility.as_ref().expect("accessibility");
+
+            assert_eq!(a11y.role.as_deref(), Some("Button"), "{id}");
+            assert_eq!(a11y.name.as_deref(), Some(name), "{id}");
+            assert!(a11y.focusable, "{id}");
+            assert!(element.box_model.is_some(), "{id}");
         }
 
         for (id, tag, classes, handlers) in [

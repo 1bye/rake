@@ -47,6 +47,13 @@ mod view {
             self
         }
 
+        /// Returns the original value without retaining a text marker.
+        #[doc(hidden)]
+        #[inline(always)]
+        fn markup_text(self) -> Self {
+            self
+        }
+
         /// Returns the original value without retaining handler metadata.
         #[inline(always)]
         fn inspect_handler(self, _: impl Into<String>) -> Self {

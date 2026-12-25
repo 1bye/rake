@@ -253,10 +253,11 @@ impl Lower<'_> {
         let hooks = self.hooks(element)?;
         let children = self.child_vec(&element.children)?;
 
+        // A focus observer reports the element itself, from inside its view.
         let finished = if observes_focus(element) {
-            quote!(#rake::portable::gpui::observe_focus(__rake_node, __rake_focus))
+            quote!(#rake::portable::gpui::observe_focus(__rake_node, __rake_focus, __rake_described))
         } else {
-            quote!(__rake_node)
+            quote!(__rake_described.report(__rake_node))
         };
 
         Ok(quote! {{
@@ -268,7 +269,7 @@ impl Lower<'_> {
                 #rake::gpui::ParentElement::children(__rake_node, __rake_children);
             let __rake_described = __rake_described.styled(&mut __rake_node);
 
-            __rake_described.report(#finished)
+            #finished
         }})
     }
 

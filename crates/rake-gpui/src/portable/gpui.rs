@@ -445,6 +445,7 @@ pub fn child<E: IntoElement>(value: E, location: SourceLocation) -> AnyElement {
         if (&element as &dyn std::any::Any).is::<SharedString>() {
             return crate::inspection::inspect(element)
                 .authored_at(&location.file, location.line, location.column)
+                .markup_text()
                 .into_any_element();
         }
 
@@ -575,8 +576,12 @@ pub fn focus_events(
 
 /// Finishes an element built by [`focus_events`].
 #[doc(hidden)]
-pub fn observe_focus(element: Stateful<Div>, target: FocusTarget) -> AnyElement {
-    crate::portable_direct::observe_focus(element, target.key, &target.dispatch)
+pub fn observe_focus(
+    element: Stateful<Div>,
+    target: FocusTarget,
+    described: Described,
+) -> AnyElement {
+    crate::portable_direct::observe_focus(element, target.key, &target.dispatch, described)
 }
 
 /// Warns when `view!(gpui …)` is built where nothing observes its reads.

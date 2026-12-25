@@ -325,11 +325,10 @@ fn CollectionButton<B: Backend>(
     let count = cx.memo(move |cx| screen.with(cx, |screen| screen.counts[chosen as usize]));
 
     rake::view! { cx =>
-        <div
+        <button
             id={chosen.id()}
-            role="button"
             aria-label={chosen.label()}
-            class="w-full flex flex-col mb-1 rounded-md cursor-pointer"
+            class="w-full flex flex-col mb-1 rounded-md"
             on:click={move |cx| collection.set(cx, chosen)}
         >
             if selected.get(cx) {
@@ -347,7 +346,7 @@ fn CollectionButton<B: Backend>(
                     <span class="text-[11px]">{count.get(cx)}</span>
                 </div>
             }
-        </div>
+        </button>
     }
 }
 
@@ -431,11 +430,10 @@ fn NoteCard<B: Backend>(
     let selected = cx.memo(move |cx| row.get(cx).selected);
 
     rake::view! { cx =>
-        <div
+        <button
             id={format!("notes.note.{note}")}
-            role="button"
             aria-label={row.get(cx).title}
-            class="w-full shrink-0 flex flex-col mb-2 rounded-lg cursor-pointer"
+            class="w-full shrink-0 flex flex-col mb-2 rounded-lg"
             on:click={click(&send, Intent::Open(note))}
         >
             if selected.get(cx) {
@@ -451,7 +449,7 @@ fn NoteCard<B: Backend>(
                     <NoteBody row={row} />
                 </div>
             }
-        </div>
+        </button>
     }
 }
 

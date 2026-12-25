@@ -12,7 +12,7 @@ use rake_reactive::Cx;
 
 use rake_view_core::portable::{Bound, EventHandlers, FocusEvent, KeyEventKind};
 
-use super::GpuiAmbient;
+use super::{Described, GpuiAmbient};
 use crate::portable::{portable_click, portable_key, portable_pointer};
 
 /// The portable handlers of one element and what it takes to run one.
@@ -226,6 +226,13 @@ pub(super) struct FocusObserved {
     element: Stateful<Div>,
     key: ElementId,
     dispatch: Dispatch,
+    /// Reported around the element once it tracks focus: the inspector reads
+    /// an element's role and name, which a wrapper of this view would not have.
+    #[cfg_attr(
+        not(feature = "devtools"),
+        expect(dead_code, reason = "without an inspector nothing is reported")
+    )]
+    described: Described,
 }
 
 struct FocusState {
@@ -281,7 +288,17 @@ impl RenderOnce for FocusObserved {
             state.handle.clone()
         });
 
-        self.element.track_focus(&handle)
+        let element = self.element.track_focus(&handle);
+
+        #[cfg(feature = "devtools")]
+        {
+            self.described.report(element)
+        }
+
+        #[cfg(not(feature = "devtools"))]
+        {
+            element
+        }
     }
 }
 
@@ -291,6 +308,7 @@ pub(crate) fn observe_focus(
     element: Stateful<Div>,
     key: String,
     dispatch: &Dispatch,
+    described: Described,
 ) -> AnyElement {
     let observes = {
         let events = dispatch.events.borrow();
@@ -299,13 +317,14 @@ pub(crate) fn observe_focus(
     };
 
     if !observes {
-        return element.into_any_element();
+        return described.report(element);
     }
 
     ViewElement::new(FocusObserved {
         element,
         key: ElementId::Name(key.into()),
         dispatch: dispatch.clone(),
+        described,
     })
     .into_any_element()
 }
