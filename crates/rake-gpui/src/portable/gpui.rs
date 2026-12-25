@@ -434,29 +434,27 @@ pub fn describe_button(
     )
 }
 
-/// One `{expression}` child of `view!(gpui …)`. A string is reported to the
-/// inspector where it was written; an element already reports itself.
+/// One `{expression}` child of `view!(gpui …)`. A string becomes a text node,
+/// as literal text does; an element already reports itself.
 #[doc(hidden)]
-pub fn child<E: IntoElement>(value: E, location: SourceLocation) -> AnyElement {
-    #[cfg(feature = "devtools")]
-    {
-        let element = value.into_element();
+pub fn child<E: IntoElement>(
+    value: E,
+    location: SourceLocation,
+    cx: &mut Setup<GpuiDirectBackend>,
+) -> AnyElement {
+    let element = value.into_element();
+    let any = &element as &dyn std::any::Any;
 
-        if (&element as &dyn std::any::Any).is::<SharedString>() {
-            return crate::inspection::inspect(element)
-                .authored_at(&location.file, location.line, location.column)
-                .markup_text()
-                .into_any_element();
-        }
+    let text = match any.downcast_ref::<SharedString>() {
+        Some(text) => Some(text.clone()),
+        None => any
+            .downcast_ref::<&'static str>()
+            .map(|text| SharedString::new_static(text)),
+    };
 
-        element.into_any_element()
-    }
-
-    #[cfg(not(feature = "devtools"))]
-    {
-        let _ = location;
-
-        value.into_any_element()
+    match text {
+        Some(text) => crate::portable_direct::markup_text(cx, text, &location),
+        None => element.into_any_element(),
     }
 }
 

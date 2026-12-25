@@ -648,8 +648,12 @@ fn tree_pages_retain_large_indices_and_pin_capture_during_redraw() {
             .iter()
             .all(|element| element.styles.is_none())
     );
-    assert_eq!(store.snapshot().elements.len(), TREE_PAGE_SIZE);
-    assert_eq!(store.snapshot().omitted, 1000 - TREE_PAGE_SIZE);
+    // One reply holds as many boundaries as fit its bytes, past one page.
+    let whole = store.snapshot();
+
+    assert_eq!(whole.elements.len(), 1000);
+    assert_eq!(whole.omitted, 0);
+    assert!(serde_json::to_vec(&whole).unwrap().len() < MAX_SNAPSHOT_BYTES);
     let next = store.begin(1);
     store.publish(WindowId(1), next);
     let second = store

@@ -466,14 +466,24 @@ fn install_palette(window: &mut Window, cx: &mut App) {
 }
 ```
 
+### Text and screen readers
+
+On GPUI, every string of portable markup is a `Label` in the accessibility tree,
+as it is in `view!`: literal text, `{…}` strings and button labels. A string is
+given its element id only while something reads the window, so it costs no id
+otherwise.
+
+Two things still differ from `view!`. A `<p>` or `<h1>` there composes its
+pieces into one label, and names the heading with it. A portable one has a label
+for each piece, and a heading takes its name only from `aria-label`.
+
 ### Inspector
 
 With `devtools`, the GPUI inspector lists the containers, buttons, inputs and
 text of portable components and of `view!(gpui)` markup, with their `id`, box,
 markup location, classes and handlers. A string from `{…}` in `view!(gpui)` is
 listed too. A button reports its role, accessible name and focusability. Text
-reports its words as its name, and no role: GPUI gives a string no
-accessibility node, so a screen reader does not read it. zgx has no inspection.
+reports the `Label` role and its words as its name. zgx has no inspection.
 
 ## Run it
 
@@ -822,4 +832,4 @@ Missing on every backend: textarea, selection and caret APIs, password and
 other input types, IME composition events, focus handles and autofocus, `<a>`
 with a destination, images and icons, `<label for>`, virtual lists, menus,
 tooltips, drag and drop, a route or window contract for portable views, and, on
-GPUI, static text in the accessibility tree.
+GPUI, composed paragraphs and heading names taken from their text.

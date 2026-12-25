@@ -42,7 +42,7 @@ use std::rc::{Rc, Weak};
 use gpui::{
     AnyElement, App, AsyncApp, Bounds, Context, Div, Element, ElementId, Entity, EntityId,
     GlobalElementId, InspectorElementId, IntoElement, LayoutId, Pixels, Render, RenderOnce,
-    SharedString, Stateful, TextLayout, ViewElement, Window, accesskit, div, prelude::*,
+    SharedString, Stateful, ViewElement, Window, accesskit, div, prelude::*,
 };
 
 use rake_reactive::{Cx, Owner, OwnerId, Runtime, Signal};
@@ -65,8 +65,10 @@ use super::portable::{
 
 mod events;
 mod input;
+mod text;
 
 pub(crate) use events::{Dispatch, add_events, listen, observe_focus};
+pub(crate) use text::{MarkupText, TextBody, TextKey};
 
 /// Per-node extension payload built from `gpui:`-namespaced attributes.
 ///
@@ -235,6 +237,27 @@ impl DirectNodes {
 
     /// Drops every registry entry owned by `owner` and marks its descendants'
     /// entries for [`Self::sweep`].
+    /// Adds the node GPUI would build for `element`, while a test collects them.
+    fn record_accessibility(&mut self, element: &impl Element, disabled: bool) {
+        let Some(log) = self.accessibility.as_mut() else {
+            return;
+        };
+
+        let Some(role) = element.a11y_role() else {
+            return;
+        };
+
+        let mut node = accesskit::Node::new(role);
+
+        element.write_a11y_info(&mut node);
+
+        if disabled {
+            node.set_disabled();
+        }
+
+        log.push(node);
+    }
+
     fn purge_owner(&mut self, owner: OwnerId) -> Purged {
         self.stale = true;
 
@@ -392,25 +415,16 @@ impl GpuiAmbient {
     }
 
     pub(crate) fn log_accessibility(&self, element: &Stateful<Div>, disabled: bool) {
-        let mut nodes = self.nodes.borrow_mut();
+        self.nodes
+            .borrow_mut()
+            .record_accessibility(element, disabled);
+    }
 
-        let Some(log) = nodes.accessibility.as_mut() else {
-            return;
-        };
+    /// Where a text records its node, which it only builds once laid out.
+    fn text_log(&self) -> Option<Rc<RefCell<DirectNodes>>> {
+        let logging = self.nodes.borrow().accessibility.is_some();
 
-        let Some(role) = element.a11y_role() else {
-            return;
-        };
-
-        let mut node = accesskit::Node::new(role);
-
-        element.write_a11y_info(&mut node);
-
-        if disabled {
-            node.set_disabled();
-        }
-
-        log.push(node);
+        logging.then(|| Rc::clone(&self.nodes))
     }
 
     /// Logs a text field. Its node is built by the field itself, so this one is
@@ -535,12 +549,13 @@ struct BoundTextSlot {
 struct BoundText {
     slot: Rc<BoundTextSlot>,
     ncx: Cx,
+    log: Option<Rc<RefCell<DirectNodes>>>,
 }
 
 /// What a [`BoundText`] draws. Only the inspector needs a boundary around the
 /// text; a second element layer would cost every other build a dispatch node.
 enum BoundTextBody {
-    Text(SharedString, TextLayout),
+    Text(MarkupText, TextBody),
     Inspected(AnyElement),
 }
 
@@ -588,7 +603,9 @@ impl Element for BoundText {
             drawn => *drawn = Some(text.clone()),
         }
 
-        let mut text = SharedString::from(text);
+        // The slot outlives its draws, so its address names the text.
+        let key = TextKey::Computed(Rc::as_ptr(&self.slot).addr());
+        let mut text = MarkupText::new(SharedString::from(text), key, self.log.clone());
 
         match &self.slot.location {
             // Not erased first: the inspector reads text from the text element.
@@ -599,9 +616,9 @@ impl Element for BoundText {
                 (layout_id, BoundTextBody::Inspected(element))
             }
             None => {
-                let (layout_id, layout) = text.request_layout(id, inspector_id, window, cx);
+                let (layout_id, body) = text.request_layout(id, inspector_id, window, cx);
 
-                (layout_id, BoundTextBody::Text(text, layout))
+                (layout_id, BoundTextBody::Text(text, body))
             }
         }
     }
@@ -616,8 +633,8 @@ impl Element for BoundText {
         cx: &mut App,
     ) {
         match body {
-            BoundTextBody::Text(text, layout) => {
-                text.prepaint(id, inspector_id, bounds, layout, window, cx);
+            BoundTextBody::Text(text, body) => {
+                text.prepaint(id, inspector_id, bounds, body, window, cx);
             }
             BoundTextBody::Inspected(element) => {
                 element.prepaint(window, cx);
@@ -636,25 +653,31 @@ impl Element for BoundText {
         cx: &mut App,
     ) {
         match body {
-            BoundTextBody::Text(text, layout) => {
-                text.paint(id, inspector_id, bounds, layout, prepaint, window, cx);
+            BoundTextBody::Text(text, body) => {
+                text.paint(id, inspector_id, bounds, body, prepaint, window, cx);
             }
             BoundTextBody::Inspected(element) => element.paint(window, cx),
         }
     }
 }
 
-fn bound_text_materialized(slot: &Rc<BoundTextSlot>, ncx: Cx) -> AnyElement {
+fn bound_text_materialized(slot: &Rc<BoundTextSlot>, ncx: Cx, ambient: &GpuiAmbient) -> AnyElement {
     BoundText {
         slot: Rc::clone(slot),
         ncx,
+        log: ambient.text_log(),
     }
     .into_any_element()
 }
 
-/// A text node: the string itself, so it costs one layout node and no wrapper.
-fn text_element(text: String) -> AnyElement {
-    SharedString::from(text).into_any_element()
+/// A fixed string of markup, reported to the inspector where it was written.
+pub(crate) fn markup_text(
+    cx: &mut Setup<GpuiDirectBackend>,
+    text: SharedString,
+    location: &SourceLocation,
+) -> AnyElement {
+    // Not erased first: the inspector reads text from the text element.
+    boundary(MarkupText::written(cx, text, location), None, location)
 }
 
 /// Reports one markup text to the inspector, under its authored `id` and at
@@ -1611,13 +1634,15 @@ impl Backend for GpuiDirectBackend {
         described.styled(&mut element).report(element)
     }
 
-    fn text(_cx: &mut Setup<Self>, text: &str) -> Self::View {
-        text_element(text.to_owned())
+    fn text(cx: &mut Setup<Self>, text: &str) -> Self::View {
+        // Written nowhere in markup, so these are told apart by their order.
+        let location = SourceLocation::new("rake::text", 0, 0);
+
+        MarkupText::written(cx, SharedString::from(text.to_owned()), &location).into_any_element()
     }
 
-    fn located_text(_cx: &mut Setup<Self>, location: SourceLocation, text: &str) -> Self::View {
-        // Not erased first: the inspector reads text from the text element.
-        boundary(SharedString::from(text.to_owned()), None, &location)
+    fn located_text(cx: &mut Setup<Self>, location: SourceLocation, text: &str) -> Self::View {
+        markup_text(cx, SharedString::from(text.to_owned()), &location)
     }
 
     fn bound_text(
@@ -1638,7 +1663,7 @@ impl Backend for GpuiDirectBackend {
         if let Some(slot) = existing {
             *slot.compute.borrow_mut() = compute;
 
-            return bound_text_materialized(&slot, ncx);
+            return bound_text_materialized(&slot, ncx, &ambient);
         }
 
         #[cfg(test)]
@@ -1657,7 +1682,7 @@ impl Backend for GpuiDirectBackend {
 
         register_bound_text_effect(&slot, &ncx, &ambient);
 
-        bound_text_materialized(&slot, ncx)
+        bound_text_materialized(&slot, ncx, &ambient)
     }
 
     fn button(
@@ -1669,11 +1694,15 @@ impl Backend for GpuiDirectBackend {
         build_button(cx, spec, events, |cx, spec| {
             let content = match spec.computed_label.take() {
                 Some(label) => Self::bound_text(cx, spec.location.clone(), move |cx| label.get(cx)),
-                None => boundary(
-                    SharedString::from(std::mem::take(&mut spec.label)),
-                    None,
-                    &spec.location,
-                ),
+                None => {
+                    let label = MarkupText::new(
+                        SharedString::from(std::mem::take(&mut spec.label)),
+                        TextKey::Label,
+                        cx.ambient().text_log(),
+                    );
+
+                    boundary(label, None, &spec.location)
+                }
             };
 
             div().child(content)
@@ -2271,6 +2300,7 @@ mod tests {
                         base_container(setup, &spec).child(crate::portable::gpui::child(
                             "Inline words".to_owned(),
                             SourceLocation::new("markup.rs", 17, 13),
+                            setup,
                         ));
 
                     let inline = described.styled(&mut host).report(host);
@@ -2332,7 +2362,7 @@ mod tests {
 
             assert_eq!(a11y.name.as_deref(), Some(words), "{words}");
             assert_eq!(a11y.name_source.as_deref(), Some("text"), "{words}");
-            assert_eq!(a11y.role, None, "GPUI gives a string no role");
+            assert_eq!(a11y.role.as_deref(), Some("Label"), "{words}");
             assert!(!a11y.focusable, "{words}");
         }
 
@@ -2377,6 +2407,316 @@ mod tests {
 
             assert_eq!(named, handlers, "{id}");
         }
+    }
+
+    /// The text nodes GPUI is handed for one draw, sorted by what they say.
+    fn spoken(
+        ambient: &GpuiAmbient,
+        cx: &mut gpui::VisualTestContext,
+    ) -> Vec<(accesskit::Role, String)> {
+        ambient.start_accessibility_log();
+
+        cx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+
+        let mut spoken: Vec<_> = ambient
+            .take_accessibility_log()
+            .iter()
+            .filter(|node| node.role() == accesskit::Role::Label)
+            .map(|node| (node.role(), node.value().unwrap_or_default().to_owned()))
+            .collect();
+
+        spoken.sort_by(|a, b| a.1.cmp(&b.1));
+
+        spoken
+    }
+
+    /// Every way portable markup shows a string gives the node `view!` gives
+    /// one: a label whose value is the string.
+    #[gpui::test]
+    fn portable_strings_are_accessibility_text(cx: &mut gpui::TestAppContext) {
+        let (ncx, ambient) = cx.update(|app| {
+            let hooks = GpuiHooks::new(app);
+            let ambient = hooks.ambient();
+
+            (hooks.runtime().root_cx(), ambient)
+        });
+
+        let mut ncx = ncx;
+        let count = ncx.signal(0_u32);
+        let root_ambient = ambient.clone();
+        let root_ncx = ncx.clone();
+
+        let (_view, cx) = cx.add_window_view(move |_window, _cx| {
+            DirectRoot::new(root_ncx, root_ambient, move |setup| {
+                let at = |line| SourceLocation::new("spoken.rs", line, 1);
+                let fixed = GpuiDirectBackend::located_text(setup, at(1), "Fixed");
+
+                // One site, twice: both are read.
+                let again = [
+                    GpuiDirectBackend::located_text(setup, at(2), "Again"),
+                    GpuiDirectBackend::located_text(setup, at(2), "Again"),
+                ];
+
+                let unplaced = GpuiDirectBackend::text(setup, "Unplaced");
+
+                let computed = GpuiDirectBackend::bound_text(setup, at(3), move |cx| {
+                    format!("Count {}", count.get(cx))
+                });
+
+                let inline = crate::portable::gpui::child("Inline", at(4), setup);
+                let owned = crate::portable::gpui::child("Owned".to_owned(), at(5), setup);
+
+                // Not a string, so it speaks for itself.
+                let element = crate::portable::gpui::child(div(), at(6), setup);
+
+                let button = GpuiDirectBackend::button(
+                    setup,
+                    ButtonSpec {
+                        label: "Save".into(),
+                        location: at(7),
+                        ..ButtonSpec::default()
+                    },
+                    EventHandlers::click(|_, _| {}),
+                    Default::default(),
+                );
+
+                let computed_button = GpuiDirectBackend::button(
+                    setup,
+                    ButtonSpec {
+                        location: at(8),
+                        ..ButtonSpec::default()
+                    }
+                    .with_computed_label(
+                        rake_view_core::portable::Bound::computed(move |cx| {
+                            format!("Add {}", count.get(cx))
+                        }),
+                    ),
+                    EventHandlers::click(|_, _| {}),
+                    Default::default(),
+                );
+
+                let mut children = vec![
+                    fixed,
+                    unplaced,
+                    computed,
+                    inline,
+                    owned,
+                    element,
+                    button,
+                    computed_button,
+                ];
+
+                children.extend(again);
+
+                GpuiDirectBackend::container(
+                    setup,
+                    ContainerSpec::default(),
+                    children,
+                    EventHandlers::default(),
+                    Default::default(),
+                )
+            })
+        });
+
+        let labels = |words: &[&str]| {
+            words
+                .iter()
+                .map(|words| (accesskit::Role::Label, (*words).to_owned()))
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(
+            spoken(&ambient, cx),
+            labels(&[
+                "Add 0", "Again", "Again", "Count 0", "Fixed", "Inline", "Owned", "Save",
+                "Unplaced",
+            ])
+        );
+
+        count.set(&ncx, 1);
+        cx.run_until_parked();
+
+        assert_eq!(
+            spoken(&ambient, cx),
+            labels(&[
+                "Add 1", "Again", "Again", "Count 1", "Fixed", "Inline", "Owned", "Save",
+                "Unplaced",
+            ])
+        );
+    }
+
+    /// The shape of `examples/notes` with `notes` notes in its list: a sidebar
+    /// of buttons, a button of three texts per note and a document of
+    /// paragraphs.
+    #[cfg(feature = "devtools")]
+    fn notebook(notes: usize, setup: &mut Setup<GpuiDirectBackend>) -> AnyElement {
+        fn text(setup: &mut Setup<GpuiDirectBackend>, words: String) -> AnyElement {
+            let location = SourceLocation::new("notebook.rs", 1, 1);
+
+            GpuiDirectBackend::located_text(setup, location, &words)
+        }
+
+        fn div(
+            setup: &mut Setup<GpuiDirectBackend>,
+            class: &str,
+            children: Vec<AnyElement>,
+        ) -> AnyElement {
+            let mut spec = styled(class, "");
+
+            spec.id = None;
+            spec.class = Some(class.to_owned().into());
+
+            GpuiDirectBackend::container(
+                setup,
+                spec,
+                children,
+                EventHandlers::default(),
+                Default::default(),
+            )
+        }
+
+        fn button(
+            setup: &mut Setup<GpuiDirectBackend>,
+            name: String,
+            children: Vec<AnyElement>,
+        ) -> AnyElement {
+            GpuiDirectBackend::button_with_children(
+                setup,
+                ButtonSpec {
+                    id: Some(name.clone().into()),
+                    aria_label: Some(name.into()),
+                    class: Some("flex flex-col gap-1 p-2".into()),
+                    style: styled("flex flex-col gap-1 p-2", "").style,
+                    location: SourceLocation::new("notebook.rs", 2, 1),
+                    ..ButtonSpec::default()
+                },
+                Direction::Column,
+                children,
+                EventHandlers::click(|_, _| {}),
+                Default::default(),
+            )
+        }
+
+        let mut sidebar = Vec::new();
+
+        for name in ["All notes", "Pinned", "Archive", "New note"] {
+            let words = text(setup, name.to_owned());
+
+            sidebar.push(button(setup, name.to_owned(), vec![words]));
+        }
+
+        let mut list = Vec::new();
+
+        for note in 0..notes {
+            let mut lines = Vec::new();
+
+            for line in [
+                format!("Note {note}"),
+                "A preview of what the note says".to_owned(),
+                "Edited today".to_owned(),
+            ] {
+                let words = text(setup, line);
+
+                lines.push(div(setup, "flex flex-col", vec![words]));
+            }
+
+            list.push(button(setup, format!("Note {note}"), lines));
+        }
+
+        let mut document = Vec::new();
+
+        for name in ["Save", "Pin", "Archive note", "Copy"] {
+            let words = text(setup, name.to_owned());
+
+            document.push(button(setup, name.to_owned(), vec![words]));
+        }
+
+        for line in 0..8 {
+            let words = text(setup, format!("Paragraph {line} of the document"));
+
+            document.push(div(setup, "flex flex-col p-2", vec![words]));
+        }
+
+        let sidebar = div(setup, "flex flex-col gap-2 p-4", sidebar);
+        let list = div(setup, "flex flex-col gap-1", list);
+        let document = div(setup, "flex flex-col gap-4 p-4", document);
+
+        div(
+            setup,
+            "flex flex-row size-full",
+            vec![sidebar, list, document],
+        )
+    }
+
+    /// The one reply `rake ctl inspect tree` reads, for a notebook of `notes`.
+    #[cfg(feature = "devtools")]
+    fn notebook_reply(notes: usize, cx: &mut gpui::TestAppContext) -> crate::inspection::Snapshot {
+        let (ncx, ambient) = cx.update(|app| {
+            let hooks = GpuiHooks::new(app);
+            let ambient = hooks.ambient();
+
+            (hooks.runtime().root_cx(), ambient)
+        });
+
+        let store = crate::inspection::Store::default();
+
+        store.attach();
+
+        let attached = store.clone();
+
+        let (_view, cx) = cx.add_window_view(move |_window, cx| InspectedRoot {
+            store: attached,
+            root: cx.new(|_| DirectRoot::new(ncx, ambient, move |setup| notebook(notes, setup))),
+        });
+
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+
+        store.snapshot()
+    }
+
+    #[cfg(feature = "devtools")]
+    #[gpui::test]
+    fn a_notebook_of_two_dozen_notes_is_captured_whole(cx: &mut gpui::TestAppContext) {
+        let reply = notebook_reply(24, cx);
+
+        // `examples/notes` shows about 170 boundaries with six rows in view.
+        assert!(reply.elements.len() > 200, "{}", reply.elements.len());
+        assert_eq!(reply.omitted, 0, "{}", reply.coverage);
+
+        for note in 0..24 {
+            let words = format!("Note {note}");
+
+            assert!(
+                reply
+                    .elements
+                    .iter()
+                    .any(|element| element.text.as_deref() == Some(&words)),
+                "{words}"
+            );
+        }
+
+        assert!(serde_json::to_vec(&reply).unwrap().len() < crate::inspection::MAX_SNAPSHOT_BYTES);
+    }
+
+    #[cfg(feature = "devtools")]
+    #[gpui::test]
+    fn a_tree_too_big_for_one_reply_says_what_it_left_out(cx: &mut gpui::TestAppContext) {
+        let reply = notebook_reply(120, cx);
+        let styled = |element: &crate::inspection::Element| element.resolved.is_some();
+
+        assert!(reply.omitted > 0);
+        assert!(
+            reply.coverage.starts_with("INCOMPLETE: "),
+            "{}",
+            reply.coverage
+        );
+        assert!(reply.coverage.contains("Resolved styles are left out"));
+        // Styles go before boundaries do.
+        assert!(!reply.elements.iter().any(styled));
+        assert!(serde_json::to_vec(&reply).unwrap().len() < crate::inspection::MAX_SNAPSHOT_BYTES);
     }
 
     /// Keeps GPUI element state under an id every instance shares, and records
@@ -2803,8 +3143,8 @@ mod tests {
         );
     }
 
-    /// Text nodes are bare strings; they must lay out as `div`-wrapped text
-    /// does.
+    /// A text node is one element, with or without its accessibility node; both
+    /// forms must lay out as `div`-wrapped text does.
     #[gpui::test]
     fn bare_text_lays_out_like_wrapped_text(cx: &mut gpui::TestAppContext) {
         const SHORT: &str = "42";
@@ -2835,10 +3175,17 @@ mod tests {
             ("grid", |d| d.grid()),
         ];
 
+        #[derive(Clone, Copy)]
+        enum Form {
+            Wrapped,
+            Bare,
+            Named,
+        }
+
         struct Case {
             layout: Layout,
             text: &'static str,
-            wrapped: bool,
+            form: Form,
         }
 
         impl Render for Case {
@@ -2850,10 +3197,14 @@ mod tests {
                         .debug_selector(move || name.to_owned())
                 };
 
-                let text = if self.wrapped {
-                    div().child(self.text).into_any_element()
-                } else {
-                    text_element(self.text.to_owned())
+                let markup =
+                    |log| MarkupText::new(self.text.into(), TextKey::Label, log).into_any_element();
+
+                // A log, as a screen reader would, asks for the named form.
+                let text = match self.form {
+                    Form::Wrapped => div().child(self.text).into_any_element(),
+                    Form::Bare => markup(None),
+                    Form::Named => markup(Some(Rc::default())),
                 };
 
                 // The outer column lets the box shrink to fit its content, so
@@ -2874,12 +3225,8 @@ mod tests {
         }
 
         for (name, layout) in layouts {
-            let mut bounds = |text, wrapped| {
-                let (_, cx) = cx.add_window_view(move |_, _| Case {
-                    layout,
-                    text,
-                    wrapped,
-                });
+            let mut bounds = |text, form| {
+                let (_, cx) = cx.add_window_view(move |_, _| Case { layout, text, form });
 
                 cx.run_until_parked();
 
@@ -2888,12 +3235,15 @@ mod tests {
             };
 
             for text in [SHORT, LONG] {
-                assert_eq!(bounds(text, false), bounds(text, true), "{name}: {text:?}");
+                let wrapped = bounds(text, Form::Wrapped);
+
+                assert_eq!(bounds(text, Form::Bare), wrapped, "{name}: {text:?}");
+                assert_eq!(bounds(text, Form::Named), wrapped, "{name}: {text:?}");
             }
 
             assert_ne!(
-                bounds(SHORT, false),
-                bounds(LONG, false),
+                bounds(SHORT, Form::Bare),
+                bounds(LONG, Form::Bare),
                 "{name}: the text's size must be observable"
             );
         }
