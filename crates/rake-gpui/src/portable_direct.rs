@@ -798,6 +798,11 @@ fn markup_tag(kind: Option<ElementKind>) -> String {
         Some(ElementKind::Button) => "button",
         Some(ElementKind::TextInput) => "input",
         Some(ElementKind::TextArea) => "textarea",
+        Some(ElementKind::Nav) => "nav",
+        Some(ElementKind::Header) => "header",
+        Some(ElementKind::Footer) => "footer",
+        Some(ElementKind::Main) => "main",
+        Some(ElementKind::Aside) => "aside",
     };
 
     tag.to_owned()

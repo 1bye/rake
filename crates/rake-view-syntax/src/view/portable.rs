@@ -294,6 +294,11 @@ fn kind_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream>
         ElementKind::Container(_) | ElementKind::Inline => match element.display_name() {
             "section" => quote!(#rake::portable::ElementKind::Section),
             "article" => quote!(#rake::portable::ElementKind::Article),
+            "nav" => quote!(#rake::portable::ElementKind::Nav),
+            "header" => quote!(#rake::portable::ElementKind::Header),
+            "footer" => quote!(#rake::portable::ElementKind::Footer),
+            "main" => quote!(#rake::portable::ElementKind::Main),
+            "aside" => quote!(#rake::portable::ElementKind::Aside),
             "span" => quote!(#rake::portable::ElementKind::Span),
             "strong" => quote!(#rake::portable::ElementKind::Strong),
             "em" => quote!(#rake::portable::ElementKind::Emphasis),
@@ -355,7 +360,7 @@ fn literal_text(element: &Element) -> Option<String> {
         .map(|text| text.join(" "))
 }
 
-const ROLES: [(&str, &str); 11] = [
+const ROLES: [(&str, &str); 17] = [
     ("button", "Button"),
     ("checkbox", "Checkbox"),
     ("switch", "Switch"),
@@ -367,6 +372,12 @@ const ROLES: [(&str, &str); 11] = [
     ("group", "Group"),
     ("textbox", "TextBox"),
     ("tab", "Tab"),
+    ("navigation", "Navigation"),
+    ("banner", "Banner"),
+    ("contentinfo", "ContentInfo"),
+    ("main", "Main"),
+    ("complementary", "Complementary"),
+    ("alert", "Alert"),
 ];
 
 fn role_tokens(lower: &Lower<'_>, element: &Element) -> syn::Result<TokenStream> {

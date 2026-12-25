@@ -301,6 +301,8 @@ macro_rules! conformance_suite {
         $crate::conformance_suite!(@cases $harness, $gaps;
             statics::static_primitives_present_text
             statics::semantic_roles_are_exposed
+            statics::landmark_roles_are_exposed
+            statics::alert_role_is_exposed
             statics::button_accessible_names
             statics::native_embed_renders_between_siblings
             reactivity::bound_text_follows_signals

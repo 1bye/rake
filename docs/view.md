@@ -710,9 +710,9 @@ GPUI-only hooks take the `gpui:` prefix: `gpui:focus`, `gpui:key-context`,
 `gpui:aria-keyshortcuts`, `gpui:aria-expanded`, `gpui:scroll`, `gpui:tooltip`,
 `gpui:tab-navigation` and `gpui:on-<event>`.
 
-This is the portable subset, not the full syntax above: it has no landmark
-roles, `a`, `img`, `svg`, `<view>`, action handlers, group or drag variants, or
-inspection metadata. Use plain `view!` when a view needs those. The
+This is the portable subset, not the full syntax above: it has no `a`, `img`,
+`svg`, `<view>`, action handlers, group or drag variants, or inspection
+metadata. Use plain `view!` when a view needs those. The
 [portable views guide](guides/portable-views.md) describes the subset.
 
 ## Current limits

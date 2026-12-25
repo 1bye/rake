@@ -73,6 +73,92 @@ pub fn semantic_roles_are_exposed<H: Harness>(h: &mut H) -> Outcome {
     Ok(())
 }
 
+fn landmarks<B: Backend>(cx: &mut Setup<B>) -> B::View {
+    rake::view! { portable cx =>
+        <div class="flex flex-col">
+            <header aria-label="Site">
+                <span>"Title"</span>
+            </header>
+            <nav aria-label="Sections">
+                <span>"Links"</span>
+            </nav>
+            <main>
+                <span>"Body"</span>
+            </main>
+            <aside aria-label="Related">
+                <span>"More"</span>
+            </aside>
+            <footer>
+                <span>"Legal"</span>
+            </footer>
+            <div role="navigation" aria-label="Pages">
+                <span>"Next"</span>
+            </div>
+        </div>
+    }
+}
+
+pub fn landmark_roles_are_exposed<H: Harness>(h: &mut H) -> Outcome {
+    h.mount(landmarks::<H::Backend>);
+
+    let nodes = nodes(h)?;
+
+    let roles = [
+        "banner",
+        "complementary",
+        "contentinfo",
+        "main",
+        "navigation",
+    ];
+
+    let mut found = nodes
+        .iter()
+        .filter(|node| roles.contains(&node.role.as_str()))
+        .map(|node| (node.role.as_str(), node.name.as_str()))
+        .collect::<Vec<_>>();
+
+    found.sort_unstable();
+    ensure_eq!(
+        found,
+        vec![
+            ("banner", "Site"),
+            ("complementary", "Related"),
+            ("contentinfo", ""),
+            ("main", ""),
+            ("navigation", "Pages"),
+            ("navigation", "Sections"),
+        ],
+        "landmark nodes in {nodes:?}"
+    );
+
+    Ok(())
+}
+
+fn alert<B: Backend>(cx: &mut Setup<B>) -> B::View {
+    rake::view! { portable cx =>
+        <div class="flex flex-col">
+            <div role="alert" aria-label="Saving failed">
+                <p>"Saving failed"</p>
+            </div>
+        </div>
+    }
+}
+
+pub fn alert_role_is_exposed<H: Harness>(h: &mut H) -> Outcome {
+    h.mount(alert::<H::Backend>);
+
+    let nodes = nodes(h)?;
+
+    ensure!(
+        nodes
+            .iter()
+            .any(|node| node.role == "alert" && node.name == "Saving failed"),
+        "no named alert in {nodes:?}"
+    );
+
+    Ok(())
+}
+
 fn buttons<B: Backend>(cx: &mut Setup<B>) -> B::View {
     rake::view! { portable cx =>
         <div class="flex flex-col">

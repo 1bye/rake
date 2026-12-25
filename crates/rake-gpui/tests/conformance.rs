@@ -219,6 +219,12 @@ fn accessible(node: &accesskit::Node) -> Accessible {
         accesskit::Role::Group => "group".to_owned(),
         accesskit::Role::TextInput => "textbox".to_owned(),
         accesskit::Role::Tab => "tab".to_owned(),
+        accesskit::Role::Navigation => "navigation".to_owned(),
+        accesskit::Role::Banner => "banner".to_owned(),
+        accesskit::Role::ContentInfo => "contentinfo".to_owned(),
+        accesskit::Role::Main => "main".to_owned(),
+        accesskit::Role::Complementary => "complementary".to_owned(),
+        accesskit::Role::Alert => "alert".to_owned(),
         other => format!("{other:?}"),
     };
 

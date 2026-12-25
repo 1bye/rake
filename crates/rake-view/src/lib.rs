@@ -1333,8 +1333,8 @@ pub mod portable {
 
     /// The semantic role of an element, reported to assistive technology.
     ///
-    /// Buttons, headings, lists, list items and articles have the role of
-    /// their tag; `role="…"` sets one on any element.
+    /// Buttons, headings, lists, list items, articles and the landmark tags
+    /// have the role of their tag; `role="…"` sets one on any element.
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
     pub enum Role {
         /// Activation control.
@@ -1359,6 +1359,18 @@ pub mod portable {
         TextBox,
         /// One tab of a tab list.
         Tab,
+        /// The navigation landmark, the role of `nav`.
+        Navigation,
+        /// The banner landmark, the role of `header`.
+        Banner,
+        /// The content information landmark, the role of `footer`.
+        ContentInfo,
+        /// The main landmark, the role of `main`.
+        Main,
+        /// The complementary landmark, the role of `aside`.
+        Complementary,
+        /// A message that matters at once.
+        Alert,
     }
 
     impl Role {
@@ -1376,6 +1388,12 @@ pub mod portable {
                 Self::Group => "group",
                 Self::TextBox => "textbox",
                 Self::Tab => "tab",
+                Self::Navigation => "navigation",
+                Self::Banner => "banner",
+                Self::ContentInfo => "contentinfo",
+                Self::Main => "main",
+                Self::Complementary => "complementary",
+                Self::Alert => "alert",
             }
         }
 
@@ -1555,6 +1573,16 @@ pub mod portable {
         TextInput,
         /// Multi-line text input. Governed by [`Capability::TextArea`].
         TextArea,
+        /// Navigation links.
+        Nav,
+        /// Introductory content.
+        Header,
+        /// Closing content.
+        Footer,
+        /// The main content.
+        Main,
+        /// Content beside the main content.
+        Aside,
     }
 
     impl ElementKind {
@@ -1567,6 +1595,11 @@ pub mod portable {
                 Self::Heading(_) => Some(Role::Heading),
                 Self::Button => Some(Role::Button),
                 Self::TextInput | Self::TextArea => Some(Role::TextBox),
+                Self::Nav => Some(Role::Navigation),
+                Self::Header => Some(Role::Banner),
+                Self::Footer => Some(Role::ContentInfo),
+                Self::Main => Some(Role::Main),
+                Self::Aside => Some(Role::Complementary),
                 _ => None,
             }
         }
